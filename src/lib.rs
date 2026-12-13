@@ -12,6 +12,10 @@ pub mod bilibili {
     pub use crate::platforms::bilibili::*;
 }
 
+pub mod coolapk {
+    pub use crate::platforms::coolapk::*;
+}
+
 pub mod douyin {
     pub use crate::platforms::douyin::*;
 }
@@ -38,11 +42,12 @@ pub use model::{
     ContentKind, MediaItem, MediaSource, MediaSourceKind, PlatformId, ResolvedPost, VideoCodec,
 };
 pub use platforms::bilibili::REVIEWED_BILIBILI_MEDIA_HOSTS;
+pub use platforms::coolapk::REVIEWED_COOLAPK_MEDIA_HOSTS;
 pub use platforms::douyin::REVIEWED_DOUYIN_MEDIA_HOSTS;
 pub use platforms::jandan::REVIEWED_JANDAN_MEDIA_HOSTS;
 pub use platforms::weixin_article::REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS;
 pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::{
-    BilibiliResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS, Platform, PlatformResolver,
-    PlatformSpec, WeixinArticleResolver, WeixinChannelsResolver, platform_spec,
+    BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS, Platform,
+    PlatformResolver, PlatformSpec, WeixinArticleResolver, WeixinChannelsResolver, platform_spec,
 };

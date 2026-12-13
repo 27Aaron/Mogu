@@ -7,8 +7,8 @@ use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
-        self, BilibiliResolver, DouyinResolver, JandanResolver, Platform, WeixinArticleResolver,
-        WeixinChannelsResolver,
+        self, BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, Platform,
+        WeixinArticleResolver, WeixinChannelsResolver,
     },
 };
 
@@ -40,6 +40,13 @@ impl MoguBuilder {
     pub fn bilibili_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Bilibili(BilibiliResolver::with_cookie(cookie)?));
+        Ok(self)
+    }
+
+    /// Registers anonymous Coolapk resolution.
+    pub fn coolapk(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Coolapk(CoolapkResolver::new()?));
         Ok(self)
     }
 
@@ -87,11 +94,12 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Douyin, Jandan, WeChat Official Account articles,
-    /// and WeChat Channels resolution in default order.
+    /// Registers Bilibili, Coolapk, Douyin, Jandan, WeChat Official Account
+    /// articles, and WeChat Channels resolution in default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?
+            .coolapk()?
             .douyin()?
             .jandan()?
             .weixin_article()?
@@ -110,11 +118,11 @@ impl Mogu {
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
         let span = tracing::info_span!("mogu.resolve_text");
         async move {
-            let (platform, share_url) = self.matching_platform(input)?;
+            let (platform, _) = self.matching_platform(input)?;
             let spec = platform.spec();
             let id = platform.platform_id().as_str();
             let mut post = platform
-                .resolve_url(&share_url)
+                .resolve_text(input)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
             crate::media::enrich_missing_size_hints(
@@ -133,11 +141,11 @@ impl Mogu {
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         let span = tracing::info_span!("mogu.resolve_url");
         async move {
-            let (platform, normalized_url) = self.matching_platform(url.as_str())?;
+            let (platform, _) = self.matching_platform(url.as_str())?;
             let spec = platform.spec();
             let id = platform.platform_id().as_str();
             let mut post = platform
-                .resolve_url(&normalized_url)
+                .resolve_url(url)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
             crate::media::enrich_missing_size_hints(
@@ -166,6 +174,10 @@ impl Mogu {
 
     pub fn bilibili(&self) -> Option<&BilibiliResolver> {
         self.platforms.iter().find_map(Platform::as_bilibili)
+    }
+
+    pub fn coolapk(&self) -> Option<&CoolapkResolver> {
+        self.platforms.iter().find_map(Platform::as_coolapk)
     }
 
     pub fn douyin(&self) -> Option<&DouyinResolver> {
@@ -228,6 +240,7 @@ mod tests {
     fn new_registers_every_default_platform_in_order() {
         let hub = Mogu::new("hy_user=test; token=test").unwrap();
         assert!(hub.bilibili().is_some());
+        assert!(hub.coolapk().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.jandan().is_some());
         assert!(hub.weixin_article().is_some());
@@ -239,6 +252,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 crate::PlatformId::Bilibili,
+                crate::PlatformId::Coolapk,
                 crate::PlatformId::Douyin,
                 crate::PlatformId::Jandan,
                 crate::PlatformId::WeixinArticle,

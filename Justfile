@@ -42,6 +42,10 @@ check: fmt-check clippy clippy-lib test test-lib doc doc-all
 test-bilibili:
     cargo test --locked --test bilibili -- --ignored --nocapture
 
+# Ignored live test; set COOLAPK_URL to a public post link with images.
+test-coolapk:
+    cargo test --locked --test coolapk -- --ignored --nocapture
+
 test-douyin:
     cargo test --locked --test douyin -- --ignored --nocapture
 
@@ -61,7 +65,7 @@ test-weixin-channels:
 test-wechat: test-weixin-channels
 test-wechat-article: test-weixin-article
 
-test-live: test-bilibili test-douyin test-jandan test-weixin-article test-weixin-channels
+test-live: test-bilibili test-coolapk test-douyin test-jandan test-weixin-article test-weixin-channels
 
 # Builds
 

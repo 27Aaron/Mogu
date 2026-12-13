@@ -21,6 +21,8 @@ pub(crate) fn format_title(title: Option<&str>, fallback: &str) -> String {
 pub enum PlatformId {
     #[serde(rename = "bilibili")]
     Bilibili,
+    #[serde(rename = "coolapk")]
+    Coolapk,
     #[serde(rename = "douyin")]
     Douyin,
     #[serde(rename = "jandan")]
@@ -32,8 +34,9 @@ pub enum PlatformId {
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Bilibili,
+        Self::Coolapk,
         Self::Douyin,
         Self::Jandan,
         Self::WeixinArticle,
@@ -43,6 +46,7 @@ impl PlatformId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Bilibili => "bilibili",
+            Self::Coolapk => "coolapk",
             Self::Douyin => "douyin",
             Self::Jandan => "jandan",
             Self::WeixinArticle => "weixin_article",
@@ -54,6 +58,7 @@ impl PlatformId {
     pub const fn file_prefix(self) -> &'static str {
         match self {
             Self::Bilibili => "Bilibili",
+            Self::Coolapk => "Coolapk",
             Self::Douyin => "Douyin",
             Self::Jandan => "Jandan",
             Self::WeixinArticle => "WeixinArticle",
@@ -64,6 +69,7 @@ impl PlatformId {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Bilibili => "哔哩哔哩",
+            Self::Coolapk => "酷安",
             Self::Douyin => "抖音",
             Self::Jandan => "煎蛋",
             Self::WeixinArticle => "微信公众号",
@@ -74,6 +80,7 @@ impl PlatformId {
     pub const fn default_title(self) -> &'static str {
         match self {
             Self::Bilibili => "哔哩哔哩视频",
+            Self::Coolapk => "酷安动态",
             Self::Douyin => "抖音视频",
             Self::Jandan => "煎蛋文章",
             Self::WeixinArticle => "微信公众号文章",
@@ -84,6 +91,7 @@ impl PlatformId {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "bilibili" => Some(Self::Bilibili),
+            "coolapk" => Some(Self::Coolapk),
             "douyin" => Some(Self::Douyin),
             "jandan" => Some(Self::Jandan),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
