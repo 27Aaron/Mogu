@@ -213,12 +213,15 @@ fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
         if !seen.insert(url.clone()) {
             continue;
         }
+        let display_image = image.get("display_image");
         let width = image
             .get("width")
+            .or_else(|| display_image.and_then(|display| display.get("width")))
             .and_then(Value::as_u64)
             .and_then(|value| u32::try_from(value).ok());
         let height = image
             .get("height")
+            .or_else(|| display_image.and_then(|display| display.get("height")))
             .and_then(Value::as_u64)
             .and_then(|value| u32::try_from(value).ok());
         sources.push(MediaSource {
@@ -243,26 +246,30 @@ fn collect_video_sources(video: &Value) -> Result<Vec<MediaSource>> {
     if let Some(bit_rates) = video.get("bit_rate").and_then(Value::as_array) {
         for item in bit_rates {
             let play = item.get("play_addr").unwrap_or(item);
-            if let Some(mut source) = play_addr_to_source(play) {
-                let bitrate = item.get("bit_rate").and_then(Value::as_u64);
+            let score = quality_score(item, play);
+            let bitrate = item.get("bit_rate").and_then(Value::as_u64);
+            let label = gear_label(item, play);
+            let codec = codec_from_bitrate_item(item);
+            for mut source in play_addr_sources(play) {
                 source.bitrate_bps = bitrate;
-                source.label = gear_label(item, play);
+                source.label = label.clone();
                 if source.codec == VideoCodec::Unknown {
-                    source.codec = codec_from_bitrate_item(item);
+                    source.codec = codec;
                 }
-                ranked.push((quality_score(item, play), source));
+                ranked.push((score, source));
             }
         }
     }
 
     if ranked.is_empty()
         && let Some(play_addr) = video.get("play_addr")
-        && let Some(mut source) = play_addr_to_source(play_addr)
     {
-        source.label = crate::model::resolution_tier_label(source.width, source.height)
-            .map(str::to_owned)
-            .or_else(|| Some("web".into()));
-        ranked.push(((0, 0, 0), source));
+        for mut source in play_addr_sources(play_addr) {
+            source.label = crate::model::resolution_tier_label(source.width, source.height)
+                .map(str::to_owned)
+                .or_else(|| Some("web".into()));
+            ranked.push(((0, 0, 0), source));
+        }
     }
 
     if ranked.is_empty()
@@ -324,16 +331,11 @@ fn quality_score(item: &Value, play: &Value) -> (u64, u64, u64) {
     (width.saturating_mul(height), bitrate, size)
 }
 
-fn play_addr_to_source(play_addr: &Value) -> Option<MediaSource> {
-    let url = play_addr
-        .get("url_list")?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|raw| !raw.is_empty())
-        .filter_map(|raw| Url::parse(raw).ok())
-        .map(remove_video_watermark)
-        .find(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS))?;
+/// Collects the primary URL and every reviewed CDN mirror for one play address.
+fn play_addr_sources(play_addr: &Value) -> Vec<MediaSource> {
+    let Some(urls) = play_addr.get("url_list").and_then(Value::as_array) else {
+        return Vec::new();
+    };
     let width = play_addr
         .get("width")
         .and_then(Value::as_u64)
@@ -343,17 +345,27 @@ fn play_addr_to_source(play_addr: &Value) -> Option<MediaSource> {
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok());
     let size_hint = play_addr.get("data_size").and_then(Value::as_u64);
-    Some(MediaSource {
-        url,
-        codec: VideoCodec::Unknown,
-        provenance: MediaSourceKind::Direct,
-        width,
-        height,
-        size_hint,
-        decode_key: None,
-        label: crate::model::resolution_tier_label(width, height).map(str::to_owned),
-        bitrate_bps: None,
-    })
+    let label = crate::model::resolution_tier_label(width, height).map(str::to_owned);
+    let mut seen = HashSet::with_capacity(urls.len());
+    urls.iter()
+        .filter_map(Value::as_str)
+        .filter(|raw| !raw.is_empty())
+        .filter_map(|raw| Url::parse(raw).ok())
+        .map(remove_video_watermark)
+        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS))
+        .filter(|url| seen.insert(url.clone()))
+        .map(|url| MediaSource {
+            url,
+            codec: VideoCodec::Unknown,
+            provenance: MediaSourceKind::Direct,
+            width,
+            height,
+            size_hint,
+            decode_key: None,
+            label: label.clone(),
+            bitrate_bps: None,
+        })
+        .collect()
 }
 
 fn gear_label(item: &Value, play: &Value) -> Option<String> {
