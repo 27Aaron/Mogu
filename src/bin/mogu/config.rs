@@ -60,6 +60,7 @@ pub fn build_kit() -> Result<Mogu> {
     builder = builder.jandan()?;
     builder = builder.pipix()?;
     builder = builder.tieba()?;
+    builder = builder.weibo()?;
     builder = builder.weixin_article()?;
     if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
         builder = builder.weixin_channels(cookie)?;

@@ -61,6 +61,10 @@ test-pipix:
 test-tieba:
     cargo test --locked --test tieba -- --ignored --nocapture
 
+# Ignored live test; set WEIBO_URL to a public status or TV link.
+test-weibo:
+    cargo test --locked --test weibo -- --ignored --nocapture
+
 # Ignored live test; set WEIXIN_ARTICLE_URL to a public article link.
 test-weixin-article:
     cargo test --locked --test weixin_article -- --ignored --nocapture
@@ -77,7 +81,7 @@ test-zuiyou:
 test-wechat: test-weixin-channels
 test-wechat-article: test-weixin-article
 
-test-live: test-bilibili test-coolapk test-douyin test-jandan test-pipix test-tieba test-weixin-article test-weixin-channels test-zuiyou
+test-live: test-bilibili test-coolapk test-douyin test-jandan test-pipix test-tieba test-weibo test-weixin-article test-weixin-channels test-zuiyou
 
 # Builds
 

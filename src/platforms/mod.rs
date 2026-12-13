@@ -16,6 +16,7 @@ pub mod jandan;
 pub mod pipix;
 pub mod tieba;
 pub(crate) mod util;
+pub mod weibo;
 pub mod weixin_article;
 pub mod weixin_channels;
 pub mod zuiyou;
@@ -26,6 +27,7 @@ pub use douyin::DouyinResolver;
 pub use jandan::JandanResolver;
 pub use pipix::PipixResolver;
 pub use tieba::TiebaResolver;
+pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
 pub use zuiyou::ZuiyouResolver;
@@ -105,6 +107,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &jandan::SPEC,
     &pipix::SPEC,
     &tieba::SPEC,
+    &weibo::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
     &zuiyou::SPEC,
@@ -119,6 +122,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Jandan => &jandan::SPEC,
         PlatformId::Pipix => &pipix::SPEC,
         PlatformId::Tieba => &tieba::SPEC,
+        PlatformId::Weibo => &weibo::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
         PlatformId::Zuiyou => &zuiyou::SPEC,
@@ -156,6 +160,7 @@ pub enum Platform {
     Jandan(JandanResolver),
     Pipix(PipixResolver),
     Tieba(TiebaResolver),
+    Weibo(WeiboResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
     Zuiyou(ZuiyouResolver),
@@ -170,6 +175,7 @@ impl Platform {
             Self::Jandan(resolver) => resolver.spec(),
             Self::Pipix(resolver) => resolver.spec(),
             Self::Tieba(resolver) => resolver.spec(),
+            Self::Weibo(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
             Self::Zuiyou(resolver) => resolver.spec(),
@@ -202,6 +208,7 @@ impl Platform {
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Weibo(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
@@ -216,6 +223,7 @@ impl Platform {
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Weibo(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
@@ -260,6 +268,13 @@ impl Platform {
     pub fn as_tieba(&self) -> Option<&TiebaResolver> {
         match self {
             Self::Tieba(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_weibo(&self) -> Option<&WeiboResolver> {
+        match self {
+            Self::Weibo(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -345,6 +360,13 @@ mod tests {
         let url = extract_share_url("https://tieba.baidu.com/p/9939510114?pn=2")
             .expect("tieba url should match");
         assert_eq!(url.as_str(), "https://tieba.baidu.com/p/9939510114");
+    }
+
+    #[test]
+    fn extract_share_url_accepts_weibo() {
+        let url = extract_share_url("https://m.weibo.cn/status/4588187286771006")
+            .expect("weibo url should match");
+        assert_eq!(url.as_str(), "https://weibo.com/detail/4588187286771006");
     }
 
     #[test]
