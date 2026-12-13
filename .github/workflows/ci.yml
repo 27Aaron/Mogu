@@ -44,6 +44,49 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # `check` runs on Ubuntu only, but the release workflow ships five targets
+  # and the CLI has platform-specific code. Every shipped target is therefore
+  # compile-checked here, so a tag push cannot hit a build that never compiled.
+  compile:
+    name: Compile (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: linux-arm
+            os: ubuntu-24.04-arm
+            targets: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: compile-${{ matrix.name }}
+
+      # Warnings are errors here as well: code that is only unused or broken
+      # on one platform surfaces solely when that platform is compiled.
+      - name: Check every target
+        shell: bash
+        env:
+          RUSTFLAGS: -Dwarnings
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo check --locked --all-targets --all-features --target "$target"
+            cargo check --locked --no-default-features --lib --target "$target"
+          done
+
   msrv:
     name: MSRV (1.99.1)
     runs-on: ubuntu-latest
