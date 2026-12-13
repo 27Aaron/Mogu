@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use url::Url;
 
-use crate::{Error, Result, url::trim_url_candidate};
+use crate::{Error, Result, platforms::util::is_embedded_match, url::trim_url_candidate};
 
 const STATUS_HOST: &str = "weibo.com";
 const STATUS_HOST_WWW: &str = "www.weibo.com";
@@ -186,13 +186,6 @@ fn with_default_scheme(candidate: &str) -> String {
 }
 
 /// Rejects a match that is actually the tail of another host or identifier.
-fn is_embedded_match(input: &str, start: usize) -> bool {
-    input[..start]
-        .chars()
-        .next_back()
-        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '/'))
-}
-
 /// Validates the authority and upgrades `http` to HTTPS.
 fn normalize_https_url(url: &Url) -> Result<Url> {
     if !matches!(url.scheme(), "http" | "https") {
