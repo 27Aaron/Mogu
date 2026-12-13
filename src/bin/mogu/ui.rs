@@ -161,11 +161,13 @@ pub async fn reveal_sub(detail: impl AsRef<str>) {
 }
 
 pub fn platform_row(id: &str, name: &str, note: &str) {
+    // Wide enough for the longest platform id so every column stays aligned.
+    const ID_WIDTH: usize = 16;
     let name_aligned = pad_display(name, 14);
     if stdout_color() {
-        println!("{GREEN}{ICON_OK}{RESET}  {id:<10}  {name_aligned}  ·  {DIM}{note}{RESET}");
+        println!("{GREEN}{ICON_OK}{RESET}  {id:<ID_WIDTH$}  {name_aligned}  ·  {DIM}{note}{RESET}");
     } else {
-        println!("{ICON_OK}  {id:<10}  {name_aligned}  ·  {note}");
+        println!("{ICON_OK}  {id:<ID_WIDTH$}  {name_aligned}  ·  {note}");
     }
 }
 
