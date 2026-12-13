@@ -19,9 +19,9 @@ use super::http::{check_response_status, parse_content_range};
 use super::ssrf::{is_forbidden_ip, normalize_allowed_hosts, validate_media_url};
 use super::write::{
     MIN_FREE_DISK_BYTES, PendingFile, acquire_path_claim, claim_file_is_current,
-    disk_space_is_sufficient, effective_resume_offset, existing_complete_download,
-    extension_from_content_type, extension_from_url, looks_like_media_header, media_task_path,
-    path_with_better_extension, safe_file_stem, write_chunks,
+    discard_stale_partials, disk_space_is_sufficient, effective_resume_offset, existing_media_file,
+    extension_from_content_type, extension_from_url, is_trusted_own_file, looks_like_media_header,
+    media_task_path, partial_task_path, path_with_better_extension, safe_file_stem, write_chunks,
 };
 use super::*;
 use crate::{MediaSourceKind, VideoCodec};
@@ -409,7 +409,7 @@ async fn reused_download_keeps_competing_calls_serialized() {
     ];
     bytes.resize(2048, 0);
     let path = dir.join("WeixinChannels_demo.mp4");
-    std::fs::write(&path, bytes).unwrap();
+    write_private(&path, bytes);
     let downloader = MediaDownloader::with_allowed_hosts(&dir, ["example.com"])
         .unwrap()
         .with_file_stem("WeixinChannels_demo");
@@ -823,61 +823,40 @@ fn path_with_better_extension_only_upgrades_bin() {
 }
 
 #[tokio::test]
-async fn existing_complete_download_requires_exact_known_size() {
+async fn existing_media_file_reports_only_regular_files_with_a_media_header() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();
-    let mut bytes = vec![
-        0, 0, 0, 16, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 0, 0,
-    ];
-    bytes.resize(2048, 0);
     let path = dir.join("weixin_channels_demo.mp4");
-    std::fs::write(&path, &bytes).unwrap();
+    write_private(&path, jpeg(2048));
 
+    // The length is reported as-is: the caller confirms it before reuse.
+    let found = existing_media_file(dir.as_path(), Some("weixin_channels_demo"), 0, "mp4")
+        .await
+        .expect("should find a local media file");
+    assert_eq!(found, (path, 2048));
     assert!(
-        existing_complete_download(dir.as_path(), Some("weixin_channels_demo"), 0, "mp4", None)
+        existing_media_file(dir.as_path(), None, 0, "mp4")
             .await
             .is_none()
     );
-    assert!(
-        existing_complete_download(
-            dir.as_path(),
-            Some("weixin_channels_demo"),
-            0,
-            "mp4",
-            Some(1024)
-        )
-        .await
-        .is_none()
-    );
 
-    let found = existing_complete_download(
-        dir.as_path(),
-        Some("weixin_channels_demo"),
-        0,
-        "mp4",
-        Some(2048),
-    )
-    .await
-    .expect("should reuse an exact-size local file");
-    assert_eq!(found.0, path);
-    assert_eq!(found.1, 2048);
-
-    assert!(
-        existing_complete_download(
-            dir.as_path(),
-            Some("weixin_channels_demo"),
-            0,
-            "mp4",
-            Some(4096)
-        )
+    // The preferred extension is tried first, then every known extension.
+    write_private(dir.join("weixin_channels_demo_2.jpg"), jpeg(64));
+    let found = existing_media_file(dir.as_path(), Some("weixin_channels_demo"), 2, "bin")
         .await
-        .is_none()
-    );
+        .unwrap();
+    assert_eq!(found, (dir.join("weixin_channels_demo_2.jpg"), 64));
 
     let invalid = dir.join("invalid.mp4");
     std::fs::write(&invalid, vec![b'x'; 2048]).unwrap();
     assert!(
-        existing_complete_download(dir.as_path(), Some("invalid"), 0, "mp4", Some(2048))
+        existing_media_file(dir.as_path(), Some("invalid"), 0, "mp4")
+            .await
+            .is_none()
+    );
+    std::fs::write(dir.join("empty.mp4"), []).unwrap();
+    assert!(
+        existing_media_file(dir.as_path(), Some("empty"), 0, "mp4")
             .await
             .is_none()
     );
@@ -887,27 +866,584 @@ async fn existing_complete_download_requires_exact_known_size() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn existing_complete_download_never_reuses_a_symlink() {
+async fn existing_media_file_never_reuses_a_symlink() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("outside.mp4");
-    std::fs::write(&target, vec![0_u8; 2048]).unwrap();
-    let link = dir.join("weixin_channels_demo.mp4");
-    std::os::unix::fs::symlink(&target, &link).unwrap();
+    std::fs::write(&target, jpeg(2048)).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("weixin_channels_demo.mp4")).unwrap();
 
     assert!(
-        existing_complete_download(
-            dir.as_path(),
-            Some("weixin_channels_demo"),
-            0,
-            "mp4",
-            Some(1024)
-        )
-        .await
-        .is_none()
+        existing_media_file(dir.as_path(), Some("weixin_channels_demo"), 0, "mp4",)
+            .await
+            .is_none()
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Writes a file the way the downloader leaves it: owned by this user and
+/// readable by nobody else.
+fn write_private(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) {
+    std::fs::write(&path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn files_other_users_could_have_written_are_never_reused_or_resumed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = slot_url(SLOT_URL);
+    // A file anyone could have written, sitting under the slot's final name...
+    std::fs::write(dir.join("slot.mp4"), jpeg(2048)).unwrap();
+    std::fs::set_permissions(dir.join("slot.mp4"), std::fs::Permissions::from_mode(0o666)).unwrap();
+    // ...and one sitting on the resume path of this exact URL.
+    let partial = partial_task_path(&media_task_path(&dir, &url, Some("slot"), 0), &url);
+    std::fs::write(&partial, b"AAAA").unwrap();
+    std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "6")],
+        b"BBCCDE",
+    )]);
+
+    let media = transfer(&slot_downloader(&dir), &url, None, None, &origin)
+        .await
+        .unwrap();
+
+    // Neither plant was trusted: the transfer started from zero and replaced
+    // the planted file instead of reusing or appending to it.
+    assert!(!media.skipped);
+    assert_eq!(origin.requested(), [0]);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"BBCCDE");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn trusted_own_files_may_be_readable_but_never_writable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("probe");
+    std::fs::write(&path, b"x").unwrap();
+    for mode in [0o600, 0o640, 0o644, 0o755] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert!(
+            is_trusted_own_file(&std::fs::symlink_metadata(&path).unwrap()),
+            "mode {mode:o} belongs to this user alone"
+        );
+    }
+    for mode in [0o620, 0o660, 0o666, 0o775, 0o777] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert!(
+            !is_trusted_own_file(&std::fs::symlink_metadata(&path).unwrap()),
+            "mode {mode:o} lets another user write the file"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_download_made_readable_for_others_is_still_reused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    // Sharing a download does not make it somebody else's file.
+    std::fs::set_permissions(dir.join("slot.mp4"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let origin = ScriptedOrigin::new([]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        Some(2048),
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(media.skipped);
+    assert!(origin.requested().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A minimal JPEG: enough for the local-file reuse check.
+fn jpeg(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0];
+    bytes.resize(len, 0x5a);
+    bytes
+}
+
+/// Names of the in-progress files left in `dir`.
+fn partial_files(dir: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".part"))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+enum Step {
+    /// A response carrying only a status.
+    Status(StatusCode),
+    /// A response with headers and an in-memory body.
+    Body(
+        StatusCode,
+        &'static [(&'static str, &'static str)],
+        &'static [u8],
+    ),
+}
+
+/// Offline stand-in for `follow_redirects` that records every resume offset.
+struct ScriptedOrigin {
+    steps: Mutex<std::collections::VecDeque<Step>>,
+    requested: Mutex<Vec<u64>>,
+}
+
+impl ScriptedOrigin {
+    fn new(steps: impl IntoIterator<Item = Step>) -> Arc<Self> {
+        Arc::new(Self {
+            steps: Mutex::new(steps.into_iter().collect()),
+            requested: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn fetch(self: &Arc<Self>) -> Fetch<'static> {
+        let origin = Arc::clone(self);
+        Arc::new(move |resume_from: u64| {
+            let origin = Arc::clone(&origin);
+            Box::pin(async move { origin.respond(resume_from) })
+                as BoxFuture<'static, Result<Response>>
+        })
+    }
+
+    fn respond(&self, resume_from: u64) -> Result<Response> {
+        self.requested.lock().unwrap().push(resume_from);
+        let step = self
+            .steps
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Step::Status(StatusCode::INTERNAL_SERVER_ERROR));
+        let (status, headers, body): (StatusCode, &[(&str, &str)], &[u8]) = match step {
+            Step::Status(status) => (status, &[], &[]),
+            Step::Body(status, headers, body) => (status, headers, body),
+        };
+        let mut builder = ::http::Response::builder().status(status);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        Ok(Response::from(
+            builder
+                .body(Vec::from(body))
+                .expect("synthetic response headers are valid"),
+        ))
+    }
+
+    fn requested(&self) -> Vec<u64> {
+        self.requested.lock().unwrap().clone()
+    }
+}
+
+const SLOT_URL: &str = "https://example.com/clip.mp4";
+
+fn slot_url(raw: &str) -> Url {
+    Url::parse(raw).unwrap()
+}
+
+fn slot_downloader(dir: &Path) -> MediaDownloader {
+    MediaDownloader::with_allowed_hosts(dir, ["example.com"])
+        .unwrap()
+        .with_file_stem("slot")
+}
+
+async fn transfer(
+    downloader: &MediaDownloader,
+    url: &Url,
+    size_hint: Option<u64>,
+    decode_key: Option<u64>,
+    origin: &Arc<ScriptedOrigin>,
+) -> Result<DownloadedMedia> {
+    downloader
+        .download_slot(url, size_hint, None, decode_key, 0, origin.fetch())
+        .await
+}
+
+/// Writes the in-progress file an interrupted transfer of `url` would leave.
+fn write_interrupted_partial(dir: &Path, url: &Url, bytes: &[u8]) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let final_path = media_task_path(dir, url, Some("slot"), 0);
+    let partial = partial_task_path(&final_path, url);
+    write_private(&partial, bytes);
+    partial
+}
+
+#[tokio::test]
+async fn publishes_only_complete_transfers_under_the_final_name() {
+    let dir = test_workspace();
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "6")],
+        b"abcdef",
+    )]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        Some(6),
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(!media.skipped);
+    assert_eq!(media.bytes, 6);
+    assert_eq!(media.keep(), dir.join("slot.mp4"));
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"abcdef");
+    assert!(partial_files(&dir).is_empty());
+    assert_eq!(origin.requested(), [0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn reuses_a_file_confirmed_by_a_trusted_size_without_a_request() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    // A stale partial from an interrupted forced re-download is cleaned up too.
+    std::fs::write(dir.join("slot.mp4.0000000000000001.part"), b"stale").unwrap();
+    let origin = ScriptedOrigin::new([]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        Some(2048),
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(media.skipped);
+    assert_eq!(media.keep(), dir.join("slot.mp4"));
+    assert!(origin.requested().is_empty());
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn asks_the_origin_before_reusing_an_unconfirmed_local_file() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    // No size hint is available; the origin confirms the local length.
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::RANGE_NOT_SATISFIABLE,
+        &[("content-range", "bytes */2048")],
+        b"",
+    )]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        None,
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(media.skipped);
+    assert_eq!(media.bytes, 2048);
+    assert_eq!(origin.requested(), [2048]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn replaces_an_unconfirmed_local_file_only_after_a_complete_transfer() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    // The hint disagrees with the local file, so the origin decides: the local
+    // copy is a prefix of a different rendition and must be replaced.
+    let origin = ScriptedOrigin::new([
+        Step::Body(
+            StatusCode::PARTIAL_CONTENT,
+            &[("content-range", "bytes 2048-4095/4096")],
+            b"",
+        ),
+        Step::Body(StatusCode::OK, &[("content-length", "8")], b"newdata!"),
+    ]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        Some(1024),
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(!media.skipped);
+    assert_eq!(origin.requested(), [2048, 0]);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"newdata!");
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn never_removes_the_existing_file_when_the_replacement_fails() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    let origin = ScriptedOrigin::new([Step::Status(StatusCode::NOT_FOUND)]);
+
+    let error = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        None,
+        None,
+        &origin,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(error, Error::NotFound));
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), jpeg(2048));
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_different_source_never_appends_to_an_interrupted_partial() {
+    let dir = test_workspace();
+    let first = slot_url("https://example.com/clip.mp4?variant=first");
+    let second = slot_url("https://example.com/clip.mp4?variant=second");
+    write_interrupted_partial(&dir, &first, b"AAAA");
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "6")],
+        b"BBCCDE",
+    )]);
+    let downloader = slot_downloader(&dir).with_skip_existing(false);
+
+    let media = transfer(&downloader, &second, None, None, &origin)
+        .await
+        .unwrap();
+
+    // The second variant starts from zero; none of the first variant's bytes
+    // survive, and its stale partial is discarded.
+    assert_eq!(origin.requested(), [0]);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"BBCCDE");
+    assert!(partial_files(&dir).is_empty());
+    drop(media);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn resumes_only_a_partial_written_for_the_same_url() {
+    let dir = test_workspace();
+    let url = slot_url(SLOT_URL);
+    write_interrupted_partial(&dir, &url, b"ABCD");
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::PARTIAL_CONTENT,
+        &[("content-range", "bytes 4-7/8"), ("content-length", "4")],
+        b"EFGH",
+    )]);
+
+    let media = transfer(&slot_downloader(&dir), &url, None, None, &origin)
+        .await
+        .unwrap();
+
+    assert_eq!(origin.requested(), [4]);
+    assert_eq!(media.bytes, 8);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"ABCDEFGH");
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn restarts_when_the_origin_rejects_the_partial() {
+    let dir = test_workspace();
+    let url = slot_url(SLOT_URL);
+    write_interrupted_partial(&dir, &url, b"ABCD");
+    let origin = ScriptedOrigin::new([
+        Step::Status(StatusCode::RANGE_NOT_SATISFIABLE),
+        Step::Body(StatusCode::OK, &[("content-length", "3")], b"XYZ"),
+    ]);
+
+    let media = transfer(&slot_downloader(&dir), &url, None, None, &origin)
+        .await
+        .unwrap();
+
+    assert_eq!(origin.requested(), [4, 0]);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"XYZ");
+    drop(media);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn keyed_media_is_validated_before_it_is_published() {
+    let dir = test_workspace();
+    let url = slot_url("https://example.com/stodownload?encfilekey=k");
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "9")],
+        b"encrypted",
+    )]);
+
+    let error = transfer(
+        &slot_downloader(&dir).with_decryptor(Some(reject_decrypt)),
+        &url,
+        None,
+        Some(1),
+        &origin,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(matches!(error, Error::InvalidMedia(_)));
+    // An undecryptable transfer never reaches the final name.
+    assert!(!dir.join("slot.mp4").exists());
+    assert!(partial_files(&dir).is_empty());
+
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "9")],
+        b"encrypted",
+    )]);
+    let media = transfer(
+        &slot_downloader(&dir).with_decryptor(Some(write_valid_bmff)),
+        &url,
+        None,
+        Some(1),
+        &origin,
+    )
+    .await
+    .unwrap();
+    let path = media.keep();
+    assert_eq!(path, dir.join("slot.mp4"));
+    assert_eq!(&std::fs::read(&path).unwrap()[4..8], b"ftyp");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn partial_paths_bind_the_slot_to_one_source_url() {
+    let dir = test_workspace();
+    let first = slot_url("https://example.com/clip.mp4?variant=first");
+    let second = slot_url("https://example.com/clip.mp4?variant=second");
+    let final_path = media_task_path(&dir, &first, Some("slot"), 0);
+    let partial = partial_task_path(&final_path, &first);
+
+    assert_eq!(final_path, dir.join("slot.mp4"));
+    assert_eq!(partial, partial_task_path(&final_path, &first));
+    assert_ne!(partial, partial_task_path(&final_path, &second));
+    assert_eq!(partial.parent(), Some(dir.as_path()));
+    let name = partial.file_name().unwrap().to_str().unwrap();
+    assert!(
+        name.starts_with("slot.mp4.") && name.ends_with(".part"),
+        "{name}"
+    );
+    // The final name never carries the partial suffix.
+    assert!(!final_path.to_string_lossy().ends_with(".part"));
+}
+
+#[tokio::test]
+async fn stale_partials_of_other_urls_are_discarded() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "slot.mp4.0000000000000001.part",
+        "slot.mp4.0000000000000002.part",
+        "slot_1.mp4.0000000000000001.part",
+        "slot.mp4",
+    ] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let keep = dir.join("slot.mp4.0000000000000002.part");
+
+    discard_stale_partials(&dir.join("slot.mp4"), Some(&keep)).await;
+
+    assert!(!dir.join("slot.mp4.0000000000000001.part").exists());
+    assert!(keep.is_file());
+    // Other sequences and the finished file are untouched.
+    assert!(dir.join("slot_1.mp4.0000000000000001.part").is_file());
+    assert!(dir.join("slot.mp4").is_file());
+
+    discard_stale_partials(&dir.join("slot.mp4"), None).await;
+    assert!(!keep.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rejects_a_transfer_that_cannot_fit_before_writing() {
+    let dir = test_workspace();
+    let origin = ScriptedOrigin::new([Step::Body(
+        StatusCode::OK,
+        &[("content-length", "18446744073709551615")],
+        b"",
+    )]);
+
+    let error = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        None,
+        None,
+        &origin,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, Error::Storage { source, .. } if source.to_string().contains("磁碟可用空間不足")),
+        "{error:?}"
+    );
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn public_download_futures_stay_send() {
+    fn assert_send<T: Send>(_: impl FnOnce() -> T) {}
+
+    let downloader = slot_downloader(&test_workspace());
+    let source = MediaSource {
+        url: slot_url(SLOT_URL),
+        codec: VideoCodec::H264,
+        provenance: MediaSourceKind::Direct,
+        width: None,
+        height: None,
+        size_hint: None,
+        decode_key: None,
+        label: None,
+        bitrate_bps: None,
+    };
+    assert_send(|| downloader.download(&source));
+    assert_send(|| downloader.download_indexed(&source, 1));
+    assert_send(|| downloader.download_all([&source]));
+    assert_send(|| downloader.download_playable([&source]));
+    assert_send(|| downloader.download_url(&source.url));
+    let callback = |_: DownloadProgress| {};
+    assert_send(|| downloader.download_with_progress(&source, callback));
+    assert_send(|| downloader.download_playable_with_progress([&source], |_| {}));
 }
 
 #[test]

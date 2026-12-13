@@ -1,7 +1,9 @@
 //! Private file creation, resumable writes, and disk-space guards.
 
 use std::{
+    collections::hash_map::DefaultHasher,
     fs::{File, OpenOptions},
+    hash::{Hash, Hasher},
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex},
@@ -18,6 +20,25 @@ use super::{DiskWriteBudget, DownloadedMedia};
 
 pub(super) const MIN_FREE_DISK_BYTES: u64 = 512 * 1024 * 1024;
 const DISK_CHECK_INTERVAL_BYTES: u64 = 16 * 1024 * 1024;
+const PARTIAL_SUFFIX: &str = ".part";
+
+/// Final name of a media slot: `{stem}`, `{stem}_{sequence}`, or a fresh UUID.
+///
+/// The stem is sanitized and extensions come from a fixed table, so the name
+/// can never leave the workspace directory.
+fn slot_path(directory: &Path, file_stem: Option<&str>, sequence: u32) -> PathBuf {
+    let name = match file_stem.and_then(safe_file_stem) {
+        Some(stem) => {
+            if sequence == 0 {
+                stem
+            } else {
+                format!("{stem}_{sequence}")
+            }
+        }
+        _ => Uuid::new_v4().hyphenated().to_string(),
+    };
+    directory.join(name)
+}
 
 pub(super) fn media_task_path(
     directory: &Path,
@@ -25,18 +46,52 @@ pub(super) fn media_task_path(
     file_stem: Option<&str>,
     sequence: u32,
 ) -> PathBuf {
-    let ext = extension_from_url(url);
-    let name = match file_stem.and_then(safe_file_stem) {
-        Some(stem) => {
-            if sequence == 0 {
-                format!("{stem}.{ext}")
-            } else {
-                format!("{stem}_{sequence}.{ext}")
-            }
-        }
-        _ => format!("{}.{ext}", Uuid::new_v4().hyphenated()),
+    slot_path(directory, file_stem, sequence).with_extension(extension_from_url(url))
+}
+
+/// In-progress file for `final_path`, bound to one exact source URL.
+///
+/// The final name only ever holds complete files, so a transfer in progress
+/// lives beside it under a `.part` name. The name embeds a fingerprint of the
+/// source URL: a partial is resumed only by the URL that created it, and a
+/// different variant (or a rotated signature) in the same slot restarts from
+/// zero instead of appending its bytes to a foreign file. The fingerprint is a
+/// non-cryptographic std hash; it guards against accidental mismatches only.
+pub(super) fn partial_task_path(final_path: &Path, url: &url::Url) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    url.as_str().hash(&mut hasher);
+    let mut name = final_path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{:016x}{PARTIAL_SUFFIX}", hasher.finish()));
+    final_path.with_file_name(name)
+}
+
+/// Deletes in-progress files left in this slot by other source URLs.
+///
+/// `keep` preserves the partial that may be resumed. Stale files appear
+/// whenever a slot is requested with a new signed URL, so each download under
+/// the slot's claim collapses them back to at most one.
+pub(super) async fn discard_stale_partials(slot: &Path, keep: Option<&Path>) {
+    let Some(prefix) = slot
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| format!("{name}."))
+    else {
+        return;
     };
-    directory.join(name)
+    let Ok(mut entries) = tokio::fs::read_dir(slot.parent().unwrap_or(slot)).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let is_stale_partial = entry.file_type().await.is_ok_and(|kind| kind.is_file())
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(PARTIAL_SUFFIX))
+            && Some(entry.path().as_path()) != keep;
+        if is_stale_partial {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
+    }
 }
 
 pub(super) fn safe_file_stem(raw: &str) -> Option<String> {
@@ -115,7 +170,7 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
         if let Ok(metadata) = std::fs::symlink_metadata(&lock_path)
             && (!metadata.is_file() || metadata.file_type().is_symlink())
         {
-            return Err(std::io::Error::other("media lock is not a regular file"));
+            return Err(std::io::Error::other("媒體鎖檔案必須是普通檔案"));
         }
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -127,13 +182,13 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
         let file = options.open(&lock_path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Err(std::io::Error::other("media lock is not a regular file"));
+            return Err(std::io::Error::other("媒體鎖檔案必須是普通檔案"));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             if metadata.nlink() != 1 {
-                return Err(std::io::Error::other("media lock has multiple hard links"));
+                return Err(std::io::Error::other("媒體鎖檔案不可有多個硬連結"));
             }
         }
         Ok(file)
@@ -171,21 +226,19 @@ const EXISTING_MEDIA_EXTS: &[&str] = &[
     "webp", "gif", "avif", "heic", "mp3", "m4a", "aac", "ogg", "bin",
 ];
 
-/// Finds a reusable `{stem}` or `{stem}_{n}` file in `directory`.
-pub(super) async fn existing_complete_download(
+/// Finds a regular `{stem}` or `{stem}_{n}` media file in `directory`.
+///
+/// The file is only reported, not judged complete: the caller confirms its
+/// length against a trusted size hint or the origin before reusing it.
+pub(super) async fn existing_media_file(
     directory: &Path,
     file_stem: Option<&str>,
     sequence: u32,
     preferred_ext: &str,
-    size_hint: Option<u64>,
 ) -> Option<(PathBuf, u64)> {
-    let stem = file_stem.and_then(safe_file_stem)?;
-    let expected_size = size_hint?;
-    let base = if sequence == 0 {
-        stem
-    } else {
-        format!("{stem}_{sequence}")
-    };
+    // Unnamed slots get a fresh UUID per download, so nothing can be reused.
+    file_stem.and_then(safe_file_stem)?;
+    let slot = slot_path(directory, file_stem, sequence);
 
     let mut exts = Vec::with_capacity(EXISTING_MEDIA_EXTS.len() + 1);
     exts.push(preferred_ext);
@@ -196,20 +249,41 @@ pub(super) async fn existing_complete_download(
     }
 
     for ext in exts {
-        let path = directory.join(format!("{base}.{ext}"));
+        let path = slot.with_extension(ext);
         // Reuse only regular files owned by the workspace path.
         let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
             continue;
         };
-        if !meta.is_file() || meta.file_type().is_symlink() {
+        if !meta.is_file() || meta.file_type().is_symlink() || !is_trusted_own_file(&meta) {
             continue;
         }
         let len = meta.len();
-        if len == expected_size && has_recognizable_media_header(&path).await {
+        if len > 0 && has_recognizable_media_header(&path).await {
             return Some((path, len));
         }
     }
     None
+}
+
+/// Whether a workspace file belongs to this user alone.
+///
+/// In a group- or world-writable directory another user could pre-create a
+/// slot's name. Only a file this user owns that nobody else may write is
+/// trusted for reuse or resume; anything else is replaced, never appended to.
+/// Read permission does not matter: a download the user made readable with
+/// `chmod` is still the user's own file.
+#[cfg(unix)]
+pub(super) fn is_trusted_own_file(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // SAFETY: `geteuid` takes no arguments and dereferences nothing.
+    let effective_user = unsafe { libc::geteuid() };
+    metadata.uid() == effective_user && metadata.permissions().mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+pub(super) fn is_trusted_own_file(_metadata: &std::fs::Metadata) -> bool {
+    true
 }
 
 async fn has_recognizable_media_header(path: &Path) -> bool {
@@ -471,18 +545,18 @@ pub(super) async fn open_private_file_append(
         }
         let file = options.open(&path)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() != expected_length {
-            return Err(std::io::Error::other(
-                "media destination is not a regular file",
-            ));
+        if !metadata.is_file() {
+            return Err(std::io::Error::other("媒體下載目的地必須是普通檔案"));
+        }
+        if metadata.len() != expected_length {
+            // Between the resume check and this open the partial changed.
+            return Err(std::io::Error::other("媒體續傳檔案在下載期間被更改"));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             if metadata.nlink() != 1 {
-                return Err(std::io::Error::other(
-                    "media destination has multiple hard links",
-                ));
+                return Err(std::io::Error::other("媒體下載目的地不可有多個硬連結"));
             }
         }
         Ok(PendingFile::new(path, file))

@@ -40,9 +40,11 @@ use self::http::{
 use self::progress::ProgressReporter;
 use self::ssrf::{normalize_allowed_hosts, resolve_public_addresses, validate_media_url};
 use self::write::{
-    PathClaim, WrittenMedia, acquire_path_claim, create_private_file, effective_resume_offset,
-    existing_complete_download, extension_from_content_type, extension_from_url, media_task_path,
-    open_private_file_append, path_with_better_extension, safe_file_stem, write_chunks,
+    PathClaim, WrittenMedia, acquire_path_claim, create_private_file, discard_stale_partials,
+    effective_resume_offset, ensure_free_disk_space, existing_media_file,
+    extension_from_content_type, extension_from_url, is_trusted_own_file, media_task_path,
+    open_private_file_append, partial_task_path, path_with_better_extension, safe_file_stem,
+    write_chunks,
 };
 
 const MAX_REDIRECTS: usize = 5;
@@ -83,6 +85,22 @@ pub type DecryptFn =
 
 struct ClaimedMediaPath {
     path: PathBuf,
+    path_claim: Option<Arc<PathClaim>>,
+}
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Performs the validated request for one media URL at a resume offset.
+///
+/// Production uses [`MediaDownloader::follow_redirects`]; tests substitute a
+/// scripted origin so the transfer state machine runs offline.
+type Fetch<'a> = Arc<dyn Fn(u64) -> BoxFuture<'a, Result<Response>> + Send + Sync + 'a>;
+
+struct DownloadTarget<'a> {
+    /// In-progress file bound to the source URL.
+    partial_path: &'a Path,
+    /// Name the transfer takes only once it is complete and validated.
+    final_path: &'a Path,
     path_claim: Option<Arc<PathClaim>>,
 }
 
@@ -317,15 +335,15 @@ impl MediaDownloader {
     }
 
     /// Downloads one source; a non-zero `sequence` adds a multi-file suffix.
+    ///
+    /// Keyed sources are decrypted and validated before the file is published.
     pub async fn download_indexed(
         &self,
         source: &MediaSource,
         sequence: u32,
     ) -> Result<DownloadedMedia> {
-        let media = self
-            .download_source_with_callback(source, None, sequence)
-            .await?;
-        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
+        self.download_source_with_callback(source, None, sequence)
+            .await
     }
 
     pub async fn download_url(&self, url: &Url) -> Result<DownloadedMedia> {
@@ -344,16 +362,10 @@ impl MediaDownloader {
             for (index, source) in sources.into_iter().enumerate() {
                 let sequence = u32::try_from(index)
                     .map_err(|_| Error::Config("媒體源數量超出支援範圍".into()))?;
-                let result = match self
+                match self
                     .download_source_with_callback(source, None, sequence)
                     .await
                 {
-                    Ok(media) => {
-                        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
-                    }
-                    Err(error) => Err(error),
-                };
-                match result {
                     Ok(media) => saved.push(media),
                     Err(error) => {
                         for media in saved.drain(..) {
@@ -392,6 +404,22 @@ impl MediaDownloader {
         I: IntoIterator<Item = &'a MediaSource>,
         F: Fn(DownloadProgress) + Send + Sync + 'static,
     {
+        self.download_playable_indexed_with_progress(sources, 0, on_progress)
+            .await
+    }
+
+    /// Adds a sequence suffix to [`Self::download_playable_with_progress`],
+    /// for one video among several independent media items.
+    pub async fn download_playable_indexed_with_progress<'a, I, F>(
+        &self,
+        sources: I,
+        sequence: u32,
+        on_progress: F,
+    ) -> Result<DownloadedMedia>
+    where
+        I: IntoIterator<Item = &'a MediaSource>,
+        F: Fn(DownloadProgress) + Send + Sync + 'static,
+    {
         let callback: ProgressCallback = Arc::new(on_progress);
         let span = tracing::info_span!("media.download_playable");
         async move {
@@ -404,17 +432,11 @@ impl MediaDownloader {
                     has_decode_key = source.decode_key.is_some()
                 );
                 match self
-                    .download_source_with_callback(source, Some(Arc::clone(&callback)), 0)
+                    .download_source_with_callback(source, Some(Arc::clone(&callback)), sequence)
                     .instrument(attempt)
                     .await
                 {
-                    Ok(media) => {
-                        match decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
-                        {
-                            Ok(media) => return Ok(media),
-                            Err(error) => last_error = Some(error),
-                        }
-                    }
+                    Ok(media) => return Ok(media),
                     Err(error) => last_error = Some(error),
                 }
             }
@@ -449,10 +471,8 @@ impl MediaDownloader {
     where
         F: Fn(DownloadProgress) + Send + Sync + 'static,
     {
-        let media = self
-            .download_source_with_callback(source, Some(Arc::new(on_progress)), sequence)
-            .await?;
-        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
+        self.download_source_with_callback(source, Some(Arc::new(on_progress)), sequence)
+            .await
     }
 
     async fn download_source_with_callback(
@@ -479,6 +499,34 @@ impl MediaDownloader {
         decode_key: Option<u64>,
         sequence: u32,
     ) -> Result<DownloadedMedia> {
+        self.download_slot(
+            url,
+            size_hint,
+            progress_callback,
+            decode_key,
+            sequence,
+            follow_redirects_fetcher(self, url),
+        )
+        .await
+    }
+
+    /// Downloads `url` into its slot without ever damaging a finished file.
+    ///
+    /// A slot is the final name derived from the stem and sequence. The final
+    /// name only ever holds complete files: transfers run in a URL-bound
+    /// partial, and the partial takes the final name through one rename once it
+    /// is complete, decrypted, and validated. An existing file is reused when a
+    /// trusted size confirms it, otherwise the origin is asked, and it is
+    /// replaced only by a transfer that finished.
+    async fn download_slot<'a>(
+        &self,
+        url: &Url,
+        size_hint: Option<u64>,
+        progress_callback: Option<ProgressCallback>,
+        decode_key: Option<u64>,
+        sequence: u32,
+        fetch: Fetch<'a>,
+    ) -> Result<DownloadedMedia> {
         let path_claim = timeout(
             self.request_timeout,
             acquire_path_claim(
@@ -491,62 +539,85 @@ impl MediaDownloader {
         .map_err(|_| Error::Download("等待同名媒體下載完成逾時".to_owned()))??
         .map(Arc::new);
 
-        // Stable paths enable resume; encrypted prefixes always restart.
-        let preferred_ext = extension_from_url(url);
-        if self.skip_existing
-            && let Some((existing, bytes)) = existing_complete_download(
-                self.workspace_dir.as_path(),
-                self.file_stem.as_deref(),
-                sequence,
-                preferred_ext,
-                size_hint,
-            )
-            .await
-        {
-            tracing::info!(
-                path = %existing.display(),
-                bytes,
-                "reusing complete local media file"
-            );
-            return Ok(DownloadedMedia::reused(existing, bytes).with_path_claim(path_claim));
-        }
-
-        let path = media_task_path(
+        let final_path = media_task_path(
             self.workspace_dir.as_path(),
             url,
             self.file_stem.as_deref(),
             sequence,
         );
-        let path = Arc::new(path);
+        let existing = if self.skip_existing {
+            existing_media_file(
+                self.workspace_dir.as_path(),
+                self.file_stem.as_deref(),
+                sequence,
+                extension_from_url(url),
+            )
+            .await
+        } else {
+            None
+        };
+        if let Some((path, bytes)) = existing
+            .as_ref()
+            .filter(|(_, bytes)| Some(*bytes) == size_hint)
+        {
+            if self.file_stem.is_some() {
+                discard_stale_partials(&final_path, None).await;
+            }
+            tracing::info!(
+                path = %path.display(),
+                bytes,
+                "reusing complete local media file"
+            );
+            return Ok(DownloadedMedia::reused(path.clone(), *bytes).with_path_claim(path_claim));
+        }
+
+        let partial_path = partial_task_path(&final_path, url);
+        if self.file_stem.is_some() {
+            discard_stale_partials(&final_path, Some(&partial_path)).await;
+        }
+        let final_path = Arc::new(final_path);
+        let partial_path = Arc::new(partial_path);
+        let fetch = Arc::new(fetch);
+        // Stable paths enable resume; encrypted prefixes always restart.
         let allow_resume = decode_key.is_none();
 
         let result = timeout(
             self.request_timeout,
             retry_transient_downloads(
                 || {
-                    let path = Arc::clone(&path);
+                    let partial_path = Arc::clone(&partial_path);
+                    let final_path = Arc::clone(&final_path);
+                    let existing = existing.clone();
+                    let fetch = Arc::clone(&fetch);
                     let progress_callback = progress_callback.clone();
                     let path_claim = path_claim.clone();
                     async move {
                         let resume_from = if allow_resume {
-                            tokio::fs::symlink_metadata(path.as_path())
+                            // Resume only a partial this user wrote for this URL.
+                            tokio::fs::symlink_metadata(partial_path.as_path())
                                 .await
                                 .ok()
-                                .filter(|meta| meta.is_file() && !meta.file_type().is_symlink())
+                                .filter(|meta| {
+                                    meta.is_file()
+                                        && !meta.file_type().is_symlink()
+                                        && is_trusted_own_file(meta)
+                                })
                                 .map_or(0, |meta| meta.len())
                         } else {
-                            let _ = tokio::fs::remove_file(path.as_path()).await;
+                            let _ = tokio::fs::remove_file(partial_path.as_path()).await;
                             0
                         };
                         self.download_url_within_deadline(
-                            url,
-                            progress_callback,
                             decode_key,
-                            ClaimedMediaPath {
-                                path: path.as_path().to_path_buf(),
+                            existing.as_ref(),
+                            DownloadTarget {
+                                partial_path: partial_path.as_path(),
+                                final_path: final_path.as_path(),
                                 path_claim,
                             },
+                            progress_callback,
                             resume_from,
+                            fetch.as_ref(),
                         )
                         .await
                     }
@@ -558,27 +629,62 @@ impl MediaDownloader {
         .map_err(|_| Error::Download("媒體下載總逾時".to_owned()))?;
 
         if result.is_err() {
-            let _ = tokio::fs::remove_file(path.as_path()).await;
+            let _ = tokio::fs::remove_file(partial_path.as_path()).await;
         }
         result
     }
 
-    async fn download_url_within_deadline(
+    async fn download_url_within_deadline<'a>(
         &self,
-        url: &Url,
-        progress_callback: Option<ProgressCallback>,
         decode_key: Option<u64>,
-        target: ClaimedMediaPath,
+        existing: Option<&(PathBuf, u64)>,
+        target: DownloadTarget<'_>,
+        progress_callback: Option<ProgressCallback>,
         mut resume_from: u64,
+        fetch: &Fetch<'a>,
     ) -> Result<DownloadedMedia> {
-        let ClaimedMediaPath { path, path_claim } = target;
+        let DownloadTarget {
+            partial_path,
+            final_path,
+            path_claim,
+        } = target;
+        let mut existing = existing;
         // Permit one clean restart when resume is unsupported.
         for _ in 0..2 {
-            let response = self.follow_redirects(url.clone(), resume_from).await?;
+            if resume_from == 0
+                && let Some((existing_path, existing_bytes)) = existing
+            {
+                // A finished file is in the slot but no trusted size confirms
+                // it belongs to this URL. Ask the origin instead of overwriting
+                // it on faith: a 416 whose total equals the local length proves
+                // the copy is complete.
+                let probe = fetch(*existing_bytes).await?;
+                existing = None;
+                let complete = probe.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+                    && parse_content_range(probe.headers()).is_some_and(|range| {
+                        range.start.is_none() && range.total == Some(*existing_bytes)
+                    });
+                if complete {
+                    tracing::info!(
+                        path = %existing_path.display(),
+                        bytes = existing_bytes,
+                        "reusing complete local media file"
+                    );
+                    return Ok(
+                        DownloadedMedia::reused(existing_path.clone(), *existing_bytes)
+                            .with_path_claim(path_claim),
+                    );
+                }
+                if !probe.status().is_success() {
+                    // The real request would only repeat this failure.
+                    check_response_status(probe.status())?;
+                }
+            }
+            let response = fetch(resume_from).await?;
             let status = response.status();
             if resume_from > 0 && status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
                 // A 416 makes the local partial untrustworthy.
-                let _ = tokio::fs::remove_file(&path).await;
+                let _ = tokio::fs::remove_file(&partial_path).await;
                 resume_from = 0;
                 continue;
             }
@@ -588,7 +694,7 @@ impl MediaDownloader {
             };
             if resume_from > 0 && next_resume == 0 {
                 // The server ignored `Range`; retry without the partial file.
-                let _ = tokio::fs::remove_file(&path).await;
+                let _ = tokio::fs::remove_file(&partial_path).await;
                 resume_from = 0;
                 continue;
             }
@@ -599,7 +705,7 @@ impl MediaDownloader {
             reject_encoded_response(&response)?;
 
             // Rename extension-less files only after a complete transfer.
-            let mut completed_path = path.clone();
+            let mut completed_path = final_path.to_path_buf();
             if let Some(ext) = response
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
@@ -624,7 +730,7 @@ impl MediaDownloader {
                 });
                 if !valid_range {
                     // Never append a non-conforming range response.
-                    let _ = tokio::fs::remove_file(&path).await;
+                    let _ = tokio::fs::remove_file(&partial_path).await;
                     resume_from = 0;
                     continue;
                 }
@@ -634,7 +740,7 @@ impl MediaDownloader {
                 (content_length, None)
             };
             if total_hint == Some(0) {
-                return Err(Error::InvalidMedia("媒體響應為空".to_owned()));
+                return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
             }
 
             let media = self
@@ -642,14 +748,16 @@ impl MediaDownloader {
                     response,
                     (total_hint, ranged_response_length),
                     progress_callback,
-                    decode_key,
+                    decode_key.is_none(),
                     ClaimedMediaPath {
-                        path,
+                        path: partial_path.to_path_buf(),
                         path_claim: path_claim.clone(),
                     },
                     resume_from,
                 )
                 .await?;
+            // Nothing takes the final name until it is complete and decrypted.
+            let media = decrypt_downloaded_media(media, decode_key, self.decrypt).await?;
             return media.relocate(completed_path).await;
         }
         Err(Error::Download("媒體下載重試邏輯失敗".into()))
@@ -682,22 +790,22 @@ impl MediaDownloader {
             }
 
             if redirect_count == MAX_REDIRECTS {
-                return Err(Error::Download("媒體重定向次數過多".to_owned()));
+                return Err(Error::Download("媒體重新導向次數過多".to_owned()));
             }
 
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
-                .ok_or_else(|| Error::Download("媒體重定向缺少 Location".to_owned()))?
+                .ok_or_else(|| Error::Download("媒體重新導向缺少 Location".to_owned()))?
                 .to_str()
-                .map_err(|_| Error::Download("媒體重定向位址無效".to_owned()))?;
+                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
 
             current = current
                 .join(location)
-                .map_err(|_| Error::Download("媒體重定向位址無效".to_owned()))?;
+                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
         }
 
-        Err(Error::Download("媒體重定向次數過多".to_owned()))
+        Err(Error::Download("媒體重新導向次數過多".to_owned()))
     }
 
     async fn request_with_client(
@@ -733,7 +841,7 @@ impl MediaDownloader {
         mut response: Response,
         length_hints: (Option<u64>, Option<u64>),
         progress_callback: Option<ProgressCallback>,
-        decode_key: Option<u64>,
+        retain_partial: bool,
         target: ClaimedMediaPath,
         resume_from: u64,
     ) -> Result<DownloadedMedia> {
@@ -747,6 +855,10 @@ impl MediaDownloader {
                     path: parent.to_path_buf(),
                     source,
                 })?;
+            // Fail before moving gigabytes when the remainder cannot fit.
+            if let Some(total) = content_length {
+                ensure_free_disk_space(parent, total.saturating_sub(resume_from))?;
+            }
         }
         let pending_file = if resume_from > 0 {
             open_private_file_append(path.clone(), resume_from).await?
@@ -776,7 +888,7 @@ impl MediaDownloader {
             loop {
                 let chunk = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
                     .await
-                    .map_err(|_| Error::Network("媒體響應讀取逾時".to_owned()))?
+                    .map_err(|_| Error::Network("媒體回應讀取逾時".to_owned()))?
                     .map_err(map_reqwest_download_error)?;
                 let Some(chunk) = chunk else {
                     break;
@@ -806,8 +918,7 @@ impl MediaDownloader {
         // Prefer the writer's concrete storage error.
         let outcome = writer_result?;
         if let Err(error) = stream_result {
-            if decode_key.is_none() && outcome.media.bytes > 0 && matches!(error, Error::Network(_))
-            {
+            if retain_partial && outcome.media.bytes > 0 && matches!(error, Error::Network(_)) {
                 // Retain an unencrypted prefix for the next retry.
                 let _ = outcome.media.into_path();
             }
@@ -820,11 +931,11 @@ impl MediaDownloader {
         if let Some(expected) = ranged_response_length {
             let transferred = streamed_bytes.saturating_sub(resume_from);
             if transferred != expected {
-                if decode_key.is_none() && transferred < expected {
+                if retain_partial && transferred < expected {
                     let _ = outcome.media.into_path();
                 }
                 return Err(Error::Network(
-                    "媒體分段響應大小與 Content-Range 不一致".to_owned(),
+                    "媒體分段回應大小與 Content-Range 不一致".to_owned(),
                 ));
             }
         }
@@ -851,13 +962,13 @@ impl MediaDownloader {
         }
 
         if disk_bytes == 0 {
-            return Err(Error::InvalidMedia("媒體響應為空".to_owned()));
+            return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
         }
 
         if let Some(expected) = content_length
             && disk_bytes != expected
         {
-            if decode_key.is_none() && disk_bytes < expected {
+            if retain_partial && disk_bytes < expected {
                 let _ = outcome.media.into_path();
             }
             return Err(Error::Network(
@@ -911,6 +1022,14 @@ async fn decrypt_downloaded_media(
             Err(error)
         }
     }
+}
+
+/// Production [`Fetch`]: every request goes through the SSRF boundary.
+fn follow_redirects_fetcher<'a>(downloader: &'a MediaDownloader, url: &'a Url) -> Fetch<'a> {
+    Arc::new(move |resume_from: u64| {
+        Box::pin(downloader.follow_redirects(url.clone(), resume_from))
+            as BoxFuture<'a, Result<Response>>
+    })
 }
 
 fn validate_request_identity(identity: &DownloadRequestIdentity) -> Result<()> {

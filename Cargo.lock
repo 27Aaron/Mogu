@@ -1033,6 +1033,7 @@ dependencies = [
  "ego-tree",
  "hex",
  "htmd",
+ "http",
  "jpeg-decoder",
  "libc",
  "md-5",
