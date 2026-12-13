@@ -1,0 +1,24 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "示例影片貼文",
+      "content": [{ "type": 0, "text": "影片正文。" }],
+      "media": [
+        {
+          "big_pic": "https://imgsrc.baidu.com/forum/pic/item/ignored.jpg",
+          "small_pic": "https://imgsrc.baidu.com/forum/abpic/item/ignored.jpg",
+          "width": 10,
+          "height": 10
+        }
+      ]
+    },
+    "video_info": {
+      "video_url": "http://tb-video.bdstatic.com/tieba-video/example.mp4?auth=1",
+      "thumbnail_url": "https://tiebapic.baidu.com/forum/thumb/example.jpg?tbpicau=1",
+      "video_width": 720,
+      "video_height": 1280,
+      "video_duration": 9
+    }
+  }
+}

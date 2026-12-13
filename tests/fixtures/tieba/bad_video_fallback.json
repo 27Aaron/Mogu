@@ -1,0 +1,24 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "影片網址無法安全升級",
+      "content": [{ "type": 0, "text": "退回圖片集。" }],
+      "media": [
+        {
+          "big_pic": "https://tiebapic.baidu.com/forum/pic/item/fallback.jpg",
+          "small_pic": "https://tiebapic.baidu.com/forum/abpic/item/fallback.jpg",
+          "width": 320,
+          "height": 240
+        }
+      ]
+    },
+    "video_info": {
+      "video_url": "http://unreviewed.example.com/video.mp4",
+      "thumbnail_url": "https://tiebapic.baidu.com/forum/thumb/fallback.jpg",
+      "video_width": 320,
+      "video_height": 240,
+      "video_duration": 5
+    }
+  }
+}
