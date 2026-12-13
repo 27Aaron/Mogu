@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, time::Duration};
 
-use parse_kit::{
+use mogu::{
     PlatformId,
     media::{MediaDownloader, probe_media},
     model::{MediaSource, MediaSourceKind, ResolvedPost},
@@ -107,10 +107,8 @@ struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let path = env::temp_dir().join(format!(
-            "parse-kit-wechat-live-{}",
-            Uuid::new_v4().hyphenated()
-        ));
+        let path =
+            env::temp_dir().join(format!("mogu-wechat-live-{}", Uuid::new_v4().hyphenated()));
         std::fs::create_dir_all(&path)
             .unwrap_or_else(|_| panic!("failed to create live test directory"));
         Self(path)

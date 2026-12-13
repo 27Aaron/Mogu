@@ -1,6 +1,6 @@
 //! Render human-readable and JSON output.
 
-use parse_kit::{Error, MediaSource, ResolvedPost, Result};
+use mogu::{Error, MediaSource, ResolvedPost, Result};
 
 use crate::{sources::source_kind_label, ui};
 

@@ -1,4 +1,4 @@
-//! Percent-step download progress reporting.
+//! Whole-percent download progress reporting.
 
 use std::sync::{
     Arc,

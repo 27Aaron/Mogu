@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use parse_kit::PlatformId;
+use mogu::PlatformId;
 
 const REQUIRED_MODULES: &[&str] = &[
     "mod.rs",

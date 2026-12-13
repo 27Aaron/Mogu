@@ -47,33 +47,18 @@ pub struct MobileDevice {
 }
 
 impl MobileDevice {
+    /// Returns a device pinned by `DOUYIN_DEVICE_ID` and `DOUYIN_IID`.
+    ///
+    /// Both variables are required; `DOUYIN_CDID` and `DOUYIN_OPENUDID` are
+    /// optional and generated when absent.
     pub fn from_env() -> Option<Self> {
-        let device_id = first_env(&[
-            "PARSE_KIT_DOUYIN_DEVICE_ID",
-            "PARSEHUB_DOUYIN_DEVICE_ID",
-            "DOUYIN_DEVICE_ID",
-        ])?;
-        let iid = first_env(&[
-            "PARSE_KIT_DOUYIN_IID",
-            "PARSEHUB_DOUYIN_IID",
-            "PARSEHUB_DOUYIN_INSTALL_ID",
-            "DOUYIN_IID",
-        ])?;
+        let device_id = first_env(&["DOUYIN_DEVICE_ID"])?;
+        let iid = first_env(&["DOUYIN_IID"])?;
         Some(Self {
             device_id,
             iid,
-            cdid: first_env(&[
-                "PARSE_KIT_DOUYIN_CDID",
-                "PARSEHUB_DOUYIN_CDID",
-                "DOUYIN_CDID",
-            ])
-            .unwrap_or_else(new_cdid),
-            openudid: first_env(&[
-                "PARSE_KIT_DOUYIN_OPENUDID",
-                "PARSEHUB_DOUYIN_OPENUDID",
-                "DOUYIN_OPENUDID",
-            ])
-            .unwrap_or_else(new_openudid),
+            cdid: first_env(&["DOUYIN_CDID"]).unwrap_or_else(new_cdid),
+            openudid: first_env(&["DOUYIN_OPENUDID"]).unwrap_or_else(new_openudid),
         })
     }
 

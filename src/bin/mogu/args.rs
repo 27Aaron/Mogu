@@ -6,9 +6,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "pk",
+    name = "mogu",
     version,
-    about = "ParseKit CLI — resolve and download social media posts"
+    about = "Mogu CLI — resolve and download social media posts"
 )]
 pub struct Cli {
     /// Enable tracing; uses RUST_LOG when set.
@@ -41,13 +41,13 @@ pub enum Commands {
     Download {
         /// Share URL or pasted share text.
         input: String,
-        /// Output directory; defaults to `PARSE_KIT_OUTPUT_DIR` or `./downloads`.
+        /// Output directory; defaults to `OUTPUT_DIR` or `./downloads`.
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Order for automatic source selection.
         #[arg(long, value_enum, default_value_t = Prefer::Best)]
         prefer: Prefer,
-        /// Download one source by its zero-based `pk resolve` index.
+        /// Download one source by its zero-based `mogu resolve` index.
         #[arg(long)]
         source: Option<usize>,
         /// Download only the first image in an image set.
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn wechat_login_rejects_manual_cookie_arguments() {
-        let error = Cli::try_parse_from(["pk", "wechat", "login", "hy_user=manual"])
+        let error = Cli::try_parse_from(["mogu", "wechat", "login", "hy_user=manual"])
             .expect_err("login must be QR-only");
         assert_eq!(error.kind(), ErrorKind::UnknownArgument);
     }

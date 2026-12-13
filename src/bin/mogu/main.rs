@@ -75,7 +75,7 @@ fn init_tracing(verbose: bool) {
     }
     let filter = std::env::var("RUST_LOG").unwrap_or_else(|_| {
         if verbose {
-            "info,parse_kit=debug,pk=debug".into()
+            "info,mogu=debug".into()
         } else {
             "info".into()
         }

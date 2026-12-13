@@ -20,7 +20,7 @@ pub fn resolver_http_client(timeout: Duration, config_error: &str) -> Result<Cli
         .map_err(|_| Error::Config(config_error.to_owned()))
 }
 
-/// Applies a resolver-wide timeout.
+/// Wraps a resolver future with a wall-clock timeout.
 pub async fn resolve_with_timeout<T>(
     timeout: Duration,
     future: impl Future<Output = Result<T>>,

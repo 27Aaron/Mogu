@@ -86,7 +86,7 @@ struct ClaimedMediaPath {
     path_claim: Option<Arc<PathClaim>>,
 }
 
-/// Downloaded file that removes new data on drop unless explicitly kept.
+/// Temporary download that deletes itself on drop unless retained.
 #[derive(Debug)]
 #[must_use = "downloaded media must be uploaded, kept, or explicitly cleaned up"]
 pub struct DownloadedMedia {
@@ -316,7 +316,7 @@ impl MediaDownloader {
         self.download_indexed(source, 0).await
     }
 
-    /// Downloads one source with a multi-file sequence suffix.
+    /// Downloads one source; a non-zero `sequence` adds a multi-file suffix.
     pub async fn download_indexed(
         &self,
         source: &MediaSource,
@@ -608,7 +608,7 @@ impl MediaDownloader {
             {
                 completed_path = path_with_better_extension(completed_path, ext);
             }
-            // Keyed WeChat media is BMFF video.
+            // Keyed sources are BMFF video.
             if decode_key.is_some() {
                 completed_path = path_with_better_extension(completed_path, "mp4");
             }

@@ -1,11 +1,11 @@
 [package]
-name = "parse-kit"
+name = "mogu"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 publish = false
-description = "Multi-platform social media parse and media download toolkit"
+description = "Mogu: multi-platform social media parse and media download toolkit"
 repository = "https://github.com/27Aaron/ParseKit"
 readme = "README.md"
 
@@ -21,8 +21,8 @@ cli = [
 ]
 
 [[bin]]
-name = "pk"
-path = "src/bin/pk/main.rs"
+name = "mogu"
+path = "src/bin/mogu/main.rs"
 required-features = ["cli"]
 
 [dependencies]
