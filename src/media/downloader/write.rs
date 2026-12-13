@@ -46,7 +46,19 @@ pub(super) fn safe_file_stem(raw: &str) -> Option<String> {
 
 #[derive(Debug)]
 pub(super) struct PathClaim {
-    _file: File,
+    file: File,
+    path: PathBuf,
+}
+
+impl Drop for PathClaim {
+    fn drop(&mut self) {
+        // Remove the lock while it is still the inode we opened. A waiter that
+        // already opened this inode revalidates after locking it and retries on
+        // the path, so unlinking here cannot split writers across two locks.
+        if claim_file_is_current(&self.file, &self.path) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 pub(super) async fn acquire_path_claim(
@@ -68,17 +80,45 @@ pub(super) async fn acquire_path_claim(
             path: directory.to_path_buf(),
             source,
         })?;
-    // The lock inode stays in place so waiters cannot split across replacement files.
     let lock_path = directory.join(format!(".{base}.mogu.lock"));
+
+    loop {
+        let file = open_lock_file(lock_path.clone()).await?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(std::fs::TryLockError::Error(source)) => {
+                    return Err(Error::Storage {
+                        path: lock_path.clone(),
+                        source,
+                    });
+                }
+            }
+        }
+        if claim_file_is_current(&file, &lock_path) {
+            return Ok(Some(PathClaim {
+                file,
+                path: lock_path,
+            }));
+        }
+        // The lock file was removed or replaced while we waited; reopen the
+        // current inode and try again.
+    }
+}
+
+async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
     let storage_path = lock_path.clone();
-    let file = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         if let Ok(metadata) = std::fs::symlink_metadata(&lock_path)
             && (!metadata.is_file() || metadata.file_type().is_symlink())
         {
             return Err(std::io::Error::other("media lock is not a regular file"));
         }
         let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true);
+        options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -104,23 +144,25 @@ pub(super) async fn acquire_path_claim(
         source: std::io::Error::other(format!("媒体锁文件任务失败：{error}")),
     })?
     .map_err(|source| Error::Storage {
-        path: storage_path.clone(),
+        path: storage_path,
         source,
-    })?;
+    })
+}
 
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Some(PathClaim { _file: file })),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Err(std::fs::TryLockError::Error(source)) => {
-                return Err(Error::Storage {
-                    path: storage_path,
-                    source,
-                });
-            }
-        }
+/// Whether `path` still refers to the inode `file` opened and locked.
+pub(super) fn claim_file_is_current(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(opened), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(path)) else {
+            return false;
+        };
+        current.is_file() && opened.dev() == current.dev() && opened.ino() == current.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        true
     }
 }
 
