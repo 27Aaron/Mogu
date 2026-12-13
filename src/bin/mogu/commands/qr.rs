@@ -1,6 +1,6 @@
 //! Terminal QR rendering for login flows.
 
-use mogu::wechat;
+use mogu::weixin_channels;
 
 use crate::ui;
 
@@ -29,7 +29,7 @@ fn render_terminal_qr(url: &str) -> std::result::Result<String, ()> {
         .build())
 }
 
-pub(super) fn print_yuanbao_qr(session: &wechat::QrLoginSession) {
+pub(super) fn print_yuanbao_qr(session: &weixin_channels::QrLoginSession) {
     match render_terminal_qr_image(session.qrcode_image()) {
         Ok(art) => {
             println!();

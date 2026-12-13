@@ -139,7 +139,7 @@ fn parses_cookie_without_logging_or_decoding_it() {
 
 #[test]
 fn assess_yuanbao_cookie_detects_markers() {
-    use crate::{CredentialStatus, platforms::wechat::assess_yuanbao_cookie};
+    use crate::{CredentialStatus, platforms::weixin_channels::assess_yuanbao_cookie};
 
     assert_eq!(assess_yuanbao_cookie(""), CredentialStatus::Absent);
     assert_eq!(
@@ -162,8 +162,8 @@ fn assess_yuanbao_cookie_detects_markers() {
         assess_yuanbao_cookie("hy_user=u1; hy_token=t1"),
         CredentialStatus::Present
     );
-    let resolver =
-        super::WechatResolver::new("hy_user=u; token=t").expect("cookie with markers should build");
+    let resolver = super::WeixinChannelsResolver::new("hy_user=u; token=t")
+        .expect("cookie with markers should build");
     assert_eq!(resolver.credential_status(), CredentialStatus::Present);
 }
 
@@ -182,9 +182,9 @@ fn builds_post_from_feed_fixture_and_derives_media_from_preferred_h264_seed() {
                 .to_owned(),
     };
     let feed: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/wechat/feed_h264_preferred.json"
+        "../../../tests/fixtures/weixin_channels/feed_h264_preferred.json"
     ))
-    .expect("committed wechat feed fixture");
+    .expect("committed Weixin Channels feed fixture");
 
     let post = build_post(normalized, parse_data, feed, "export-id".to_owned()).unwrap();
     assert_eq!(post.post_id, "export-id");

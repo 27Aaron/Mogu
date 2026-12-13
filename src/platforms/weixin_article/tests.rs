@@ -9,16 +9,16 @@ use crate::{
     model::{ContentKind, ResolvedPost},
 };
 
-const ARTICLE_FIXTURE: &str = include_str!("../../../tests/fixtures/wechat_article/article.html");
+const ARTICLE_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/article.html");
 const COVER_ONLY_FIXTURE: &str =
-    include_str!("../../../tests/fixtures/wechat_article/cover_only.html");
-const NO_IMAGE_FIXTURE: &str = include_str!("../../../tests/fixtures/wechat_article/no_image.html");
+    include_str!("../../../tests/fixtures/weixin_article/cover_only.html");
+const NO_IMAGE_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/no_image.html");
 const MISSING_CONTAINER_FIXTURE: &str =
-    include_str!("../../../tests/fixtures/wechat_article/missing_container.html");
-const DELETED_FIXTURE: &str = include_str!("../../../tests/fixtures/wechat_article/deleted.html");
+    include_str!("../../../tests/fixtures/weixin_article/missing_container.html");
+const DELETED_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/deleted.html");
 const RATE_LIMITED_FIXTURE: &str =
-    include_str!("../../../tests/fixtures/wechat_article/rate_limited.html");
-const OG_TITLE_FIXTURE: &str = include_str!("../../../tests/fixtures/wechat_article/og_title.html");
+    include_str!("../../../tests/fixtures/weixin_article/rate_limited.html");
+const OG_TITLE_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/og_title.html");
 
 const ARTICLE_URL: &str = "https://mp.weixin.qq.com/s/AbCdEf123456";
 const QUERY_ARTICLE_URL: &str = "https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650&idx=1&sn=deadbeef";
@@ -104,7 +104,7 @@ fn rejects_unsafe_or_malformed_article_urls() {
 #[test]
 fn parses_ordered_deduplicated_images_and_keeps_cover_separate() {
     let post = build(ARTICLE_FIXTURE, ARTICLE_URL, "AbCdEf123456").expect("article fixture");
-    assert_eq!(post.platform, PlatformId::WechatArticle);
+    assert_eq!(post.platform, PlatformId::WeixinArticle);
     assert_eq!(post.kind, ContentKind::ImageSet);
     assert_eq!(post.title.as_deref(), Some("示例文章标题"));
     assert_eq!(

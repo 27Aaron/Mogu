@@ -17,7 +17,7 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 
 複製 `src/platforms/bilibili/` 作為範本。每個平台固定包含 `mod.rs`、
 `resolver.rs`、`share.rs`、`parse.rs`、`hosts.rs`、`tests.rs`；平台獨有邏輯
-可再增加檔案（例如微信的 `api.rs` / `decrypt.rs`）。此佈局由
+可再增加檔案（例如微信視頻號的 `api.rs` / `decrypt.rs`）。此佈局由
 `tests/architecture.rs` 檢查。
 
 `PlatformResolver` 已統一提供 `platform_id`、`extract_share_url` 與
