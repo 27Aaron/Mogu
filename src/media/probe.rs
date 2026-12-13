@@ -200,7 +200,7 @@ fn resolve_ffprobe_path(
         .into_iter()
         .find_map(|candidate| canonical_executable(&candidate))
         .ok_or_else(|| {
-            Error::Config("未找到安全的 ffprobe 可執行檔案，請設置絕對路徑 FFPROBE_PATH".to_owned())
+            Error::Config("未找到安全的 ffprobe 可執行檔案，請設定絕對路徑 FFPROBE_PATH".to_owned())
         })
 }
 

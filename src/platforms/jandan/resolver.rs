@@ -87,7 +87,7 @@ impl JandanResolver {
                 .header(USER_AGENT, USER_AGENT_VALUE)
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "煎蛋請求逾時", "無法連接煎蛋"))?;
+                .map_err(|error| map_network_error(&error, "煎蛋請求逾時", "無法連線煎蛋"))?;
 
             if response.status().is_redirection() {
                 if redirects == MAX_REDIRECTS {
@@ -105,7 +105,7 @@ impl JandanResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "煎蛋請求逾時", "無法連接煎蛋")
+                map_network_error(error, "煎蛋請求逾時", "無法連線煎蛋")
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);

@@ -343,7 +343,7 @@ fn draw(mode: &Mode, options: &[String], column_header: Option<&str>) -> Result<
     let (title, hint) = match mode {
         Mode::Single { .. } => (
             "選擇下載畫質",
-            "↑↓ 移動  ·  1-9 跳轉  ·  Enter 確認  ·  q 取消",
+            "↑↓ 移動  ·  1-9 跳至  ·  Enter 確認  ·  q 取消",
         ),
         Mode::Multi { .. } => (
             "選擇要下載的圖片",
