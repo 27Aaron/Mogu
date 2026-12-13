@@ -20,6 +20,7 @@
 | 酷安 | `coolapk` | 圖片集 + Markdown 正文 | 公開網頁；部分動態需要 `shareKey` |
 | 抖音 | `douyin` | 影片 / 圖片集 | 簽名行動端 API，上游變更時可能失效 |
 | 煎蛋 | `jandan` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
+| 皮皮蝦 | `pipix` | 影片 / 圖片集 | 公開頁面，無需登入 |
 | 貼吧 | `tieba` | 影片 / 圖片集 + Markdown 正文 | 公開帖子頁，無需登入 |
 | 微信公眾號文章 | `weixin_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
 | 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE` |
