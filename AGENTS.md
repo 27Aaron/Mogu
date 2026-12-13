@@ -39,7 +39,7 @@ reference adapter); do not add platform branches to the downloader, CLI, or
 
 `Mogu` (`hub.rs`) routes input to the first resolver that accepts it, then fills
 missing size hints. Download security lives in `media/downloader/` (host
-allowlist, DNS pinning, SSRF checks, resume, rollback). WeChat's encrypted
+allowlist, DNS pinning, SSRF checks, resume, rollback). Weixin's encrypted
 prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 `media/bmff.rs`.
 
@@ -63,13 +63,13 @@ prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 - **Keep host allowlists sorted.** Every `REVIEWED_MEDIA_HOSTS` and
   `REVIEWED_API_HOSTS` list stays in byte order, so diffs stay reviewable.
 - **Keep live upstream tests `#[ignore]`.** CI must never depend on Douyin,
-  WeChat, Jandan, or Bilibili being reachable. `tests/fixtures/` are sanitized;
+  Weixin, Jandan, or Bilibili being reachable. `tests/fixtures/` are sanitized;
   parse tests should use them.
 - **Upstream formats change.** When Douyin signing or a private API breaks,
   return a typed `Error` and update `parse.rs` / fixtures; do not couple
   unrelated platforms or add retry loops that spin on a changed upstream.
 - **Never translate a string that is matched against upstream.** Simplified
-  Chinese literals compared to live WeChat, Douyin, or Yuanbao payloads stay
+  Chinese literals compared to live Weixin, Douyin, or Yuanbao payloads stay
   verbatim, even though the rest of the codebase is Traditional Chinese. Mark
   the ones in code with a comment so nobody "fixes" them.
 

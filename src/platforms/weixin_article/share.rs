@@ -1,4 +1,4 @@
-//! Extract and normalize WeChat Official Account article URLs.
+//! Extract and normalize Weixin Official Account article URLs.
 
 use std::{collections::HashMap, sync::OnceLock};
 

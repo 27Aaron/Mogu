@@ -1,4 +1,4 @@
-//! WeChat Open Platform QR login for Yuanbao credentials.
+//! Weixin Open Platform QR login for Yuanbao credentials.
 
 use std::{
     sync::{
@@ -79,7 +79,7 @@ impl std::fmt::Debug for QrLoginSession {
     }
 }
 
-/// WeChat QR authorization state.
+/// Weixin QR authorization state.
 #[derive(Debug, Clone)]
 pub enum QrPollStatus {
     /// Waiting for a scan.
@@ -94,7 +94,7 @@ pub enum QrPollStatus {
     Success(CookieCredential),
 }
 
-/// Starts Yuanbao login and downloads its WeChat QR image.
+/// Starts Yuanbao login and downloads its Weixin QR image.
 pub async fn start_web_qr_login() -> Result<QrLoginSession> {
     let cookies = Arc::new(Jar::default());
     let client = login_client(Arc::clone(&cookies))?;
@@ -412,7 +412,7 @@ fn parse_poll_response(body: &str) -> Result<(u16, Option<String>)> {
     let status = STATUS_RE
         .get_or_init(|| {
             Regex::new(r#"wx_errcode\s*=\s*(\d+)"#)
-                .expect("constant WeChat status regex must compile")
+                .expect("constant Weixin status regex must compile")
         })
         .captures(body)
         .and_then(|captures| captures.get(1))
@@ -421,7 +421,7 @@ fn parse_poll_response(body: &str) -> Result<(u16, Option<String>)> {
     let code = CODE_RE
         .get_or_init(|| {
             Regex::new(r#"wx_code\s*=\s*['\"]([^'\"]*)['\"]"#)
-                .expect("constant WeChat code regex must compile")
+                .expect("constant Weixin code regex must compile")
         })
         .captures(body)
         .and_then(|captures| captures.get(1))

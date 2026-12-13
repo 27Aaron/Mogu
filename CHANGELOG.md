@@ -18,6 +18,10 @@
 
 ### 變更
 
+- 平台 ID 由 `wechat_article`、`wechat_channels` 更名為 `weixin_article`、
+  `weixin_channels`。舊值仍可反序列化，也仍能透過 `PlatformId::parse` 解析。
+- CLI 子命令由 `mogu wechat` 更名為 `mogu weixin`。`mogu wechat` 仍以隱藏別名
+  保留。
 - `PlatformId::ALL`、`PLATFORM_SPECS` 與 README 平台表格一律依
   `PlatformId::as_str` 的字母序排列。
 - `MediaSourceKind` 與 `ContentKind` 的變體改為字母序。

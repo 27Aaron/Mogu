@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use self::args::{BilibiliCmd, Cli, Commands, WechatCmd};
+use self::args::{BilibiliCmd, Cli, Commands, WeixinCmd};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -52,10 +52,10 @@ fn main() -> ExitCode {
                 BilibiliCmd::Logout => commands::bilibili_logout(),
                 BilibiliCmd::Status => commands::bilibili_status(),
             },
-            Commands::Wechat { command } => match command {
-                WechatCmd::Login => commands::wechat_login().await,
-                WechatCmd::Logout => commands::wechat_logout(),
-                WechatCmd::Status => commands::wechat_status(),
+            Commands::Weixin { command } => match command {
+                WeixinCmd::Login => commands::weixin_login().await,
+                WeixinCmd::Logout => commands::weixin_logout(),
+                WeixinCmd::Status => commands::weixin_status(),
             },
         }
     });
