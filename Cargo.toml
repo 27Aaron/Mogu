@@ -6,7 +6,7 @@ rust-version = "1.97"
 license = "MIT"
 publish = false
 description = "Mogu: multi-platform social media parse and media download toolkit"
-repository = "https://github.com/27Aaron/ParseKit"
+repository = "https://github.com/27Aaron/Mogu"
 readme = "README.md"
 
 [features]
