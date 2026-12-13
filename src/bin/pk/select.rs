@@ -259,7 +259,8 @@ enum Outcome {
 }
 
 fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -> Result<Outcome> {
-    let _raw = RawMode::enter().map_err(|e| Error::Config(format!("无法进入终端原始模式: {e}")))?;
+    let _raw =
+        RawMode::enter().map_err(|e| Error::Terminal(format!("无法进入终端原始模式: {e}")))?;
     let lines = options.len() + 2 + usize::from(column_header.is_some());
     draw(&mode, options, column_header)?;
 
@@ -269,7 +270,7 @@ fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -
         let n = match stdin.read(&mut buf) {
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(Error::Config(format!("读取键盘失败: {error}"))),
+            Err(error) => return Err(Error::Terminal(format!("读取键盘失败: {error}"))),
         };
         if n == 0 {
             clear_drawn(lines)?;
@@ -419,7 +420,7 @@ fn clear_drawn(lines: usize) -> Result<()> {
 }
 
 fn io_err(error: io::Error) -> Error {
-    Error::Config(format!("终端输出失败: {error}"))
+    Error::Terminal(format!("终端输出失败: {error}"))
 }
 
 enum Key {

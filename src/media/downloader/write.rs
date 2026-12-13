@@ -64,7 +64,10 @@ pub(super) async fn acquire_path_claim(
     };
     tokio::fs::create_dir_all(directory)
         .await
-        .map_err(|_| Error::Storage(directory.to_path_buf()))?;
+        .map_err(|source| Error::Storage {
+            path: directory.to_path_buf(),
+            source,
+        })?;
     // The lock inode stays in place so waiters cannot split across replacement files.
     let lock_path = directory.join(format!(".{base}.parse-kit.lock"));
     let storage_path = lock_path.clone();
@@ -96,8 +99,14 @@ pub(super) async fn acquire_path_claim(
         Ok(file)
     })
     .await
-    .map_err(|_| Error::Storage(storage_path.clone()))?
-    .map_err(|_| Error::Storage(storage_path.clone()))?;
+    .map_err(|error| Error::Storage {
+        path: storage_path.clone(),
+        source: std::io::Error::other(format!("媒体锁文件任务失败：{error}")),
+    })?
+    .map_err(|source| Error::Storage {
+        path: storage_path.clone(),
+        source,
+    })?;
 
     loop {
         match file.try_lock() {
@@ -105,8 +114,11 @@ pub(super) async fn acquire_path_claim(
             Err(std::fs::TryLockError::WouldBlock) => {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
-            Err(std::fs::TryLockError::Error(_)) => {
-                return Err(Error::Storage(storage_path));
+            Err(std::fs::TryLockError::Error(source)) => {
+                return Err(Error::Storage {
+                    path: storage_path,
+                    source,
+                });
             }
         }
     }
@@ -339,12 +351,17 @@ pub(super) fn effective_resume_offset(requested: u64, status: reqwest::StatusCod
 pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64) -> Result<()> {
     use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
 
-    let path = CString::new(directory.as_os_str().as_bytes())
-        .map_err(|_| Error::Storage(directory.to_owned()))?;
+    let path = CString::new(directory.as_os_str().as_bytes()).map_err(|_| Error::Storage {
+        path: directory.to_owned(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "路径包含 NUL 字符"),
+    })?;
     let mut statistics = MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `path` is NUL-terminated and `statistics` is valid writable storage.
     if unsafe { libc::statvfs(path.as_ptr(), statistics.as_mut_ptr()) } != 0 {
-        return Err(Error::Storage(directory.to_owned()));
+        return Err(Error::Storage {
+            path: directory.to_owned(),
+            source: std::io::Error::last_os_error(),
+        });
     }
     // SAFETY: `statvfs` succeeded, so `statistics` is initialized.
     let statistics = unsafe { statistics.assume_init() };
@@ -355,7 +372,10 @@ pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64)
     };
     let available_bytes = u128::from(statistics.f_bavail) * u128::from(block_size);
     if !disk_space_is_sufficient(available_bytes, pending_write_bytes) {
-        return Err(Error::Storage(directory.to_owned()));
+        return Err(Error::Storage {
+            path: directory.to_owned(),
+            source: std::io::Error::other("磁盘可用空间不足"),
+        });
     }
     Ok(())
 }
@@ -384,8 +404,14 @@ pub(super) async fn create_private_file(path: PathBuf) -> Result<PendingFile> {
         options.open(&path).map(|file| PendingFile::new(path, file))
     })
     .await
-    .map_err(|_| Error::Storage(storage_path.clone()))?
-    .map_err(|_| Error::Storage(storage_path))
+    .map_err(|error| Error::Storage {
+        path: storage_path.clone(),
+        source: std::io::Error::other(format!("后台文件操作失败：{error}")),
+    })?
+    .map_err(|source| Error::Storage {
+        path: storage_path,
+        source,
+    })
 }
 
 pub(super) async fn open_private_file_append(
@@ -420,8 +446,14 @@ pub(super) async fn open_private_file_append(
         Ok(PendingFile::new(path, file))
     })
     .await
-    .map_err(|_| Error::Storage(storage_path.clone()))?
-    .map_err(|_| Error::Storage(storage_path))
+    .map_err(|error| Error::Storage {
+        path: storage_path.clone(),
+        source: std::io::Error::other(format!("后台文件操作失败：{error}")),
+    })?
+    .map_err(|source| Error::Storage {
+        path: storage_path,
+        source,
+    })
 }
 
 pub(super) fn write_chunks<T: AsRef<[u8]>>(
@@ -450,10 +482,10 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
             || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
         if check_disk_space {
             ensure_free_disk_space(
-                pending_file
-                    .path
-                    .parent()
-                    .ok_or_else(|| Error::Storage(pending_file.path.clone()))?,
+                pending_file.path.parent().ok_or_else(|| Error::Storage {
+                    path: pending_file.path.clone(),
+                    source: std::io::Error::other("媒体路径没有父目录"),
+                })?,
                 DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes),
             )?;
             disk_budget.unchecked_bytes = 0;

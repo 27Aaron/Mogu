@@ -35,8 +35,18 @@ pub enum Error {
     #[error("媒体文件无效：{0}")]
     InvalidMedia(String),
 
-    #[error("临时目录不可用：{0}")]
-    Storage(PathBuf),
+    #[error("存储操作失败：{path}（{source}）")]
+    Storage {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("终端交互失败：{0}")]
+    Terminal(String),
+
+    #[error("序列化失败：{0}")]
+    Serialization(serde_json::Error),
 
     #[error("任务已过期，请重新发送链接")]
     Expired,
@@ -46,3 +56,20 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+
+    #[test]
+    fn storage_error_keeps_the_underlying_source() {
+        let error = Error::Storage {
+            path: PathBuf::from("/tmp/media"),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        };
+
+        assert!(error.to_string().contains("/tmp/media"));
+        assert!(error.source().is_some());
+    }
+}

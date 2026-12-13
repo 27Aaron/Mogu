@@ -151,27 +151,49 @@ impl DownloadedMedia {
         if self.path == target {
             return Ok(self);
         }
-        if tokio::fs::rename(&self.path, &target).await.is_err() {
+        if let Err(rename_error) = tokio::fs::rename(&self.path, &target).await {
             #[cfg(not(windows))]
-            return Err(Error::Storage(target));
+            return Err(Error::Storage {
+                path: target,
+                source: rename_error,
+            });
 
             #[cfg(windows)]
             {
                 // Windows rename cannot replace a file; remove only a verified target.
                 match tokio::fs::symlink_metadata(&target).await {
                     Ok(metadata) if metadata.is_file() => {}
-                    Ok(_) => return Err(Error::Storage(target)),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        return Err(Error::Storage(target));
+                    Ok(_) => {
+                        return Err(Error::Storage {
+                            path: target,
+                            source: std::io::Error::other("目标不是普通文件"),
+                        });
                     }
-                    Err(_) => return Err(Error::Storage(target)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Err(Error::Storage {
+                            path: target,
+                            source: rename_error,
+                        });
+                    }
+                    Err(source) => {
+                        return Err(Error::Storage {
+                            path: target,
+                            source,
+                        });
+                    }
                 }
                 tokio::fs::remove_file(&target)
                     .await
-                    .map_err(|_| Error::Storage(target.clone()))?;
+                    .map_err(|source| Error::Storage {
+                        path: target.clone(),
+                        source,
+                    })?;
                 tokio::fs::rename(&self.path, &target)
                     .await
-                    .map_err(|_| Error::Storage(target.clone()))?;
+                    .map_err(|source| Error::Storage {
+                        path: target,
+                        source,
+                    })?;
             }
         }
         self.path = target;
@@ -721,7 +743,10 @@ impl MediaDownloader {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
-                .map_err(|_| Error::Storage(parent.to_path_buf()))?;
+                .map_err(|source| Error::Storage {
+                    path: parent.to_path_buf(),
+                    source,
+                })?;
         }
         let pending_file = if resume_from > 0 {
             open_private_file_append(path.clone(), resume_from).await?
@@ -814,7 +839,12 @@ impl MediaDownloader {
 
         let disk_bytes = match tokio::fs::metadata(&outcome.media.path).await {
             Ok(metadata) => metadata.len(),
-            Err(_) => return Err(Error::Storage(self.workspace_dir.as_ref().clone())),
+            Err(source) => {
+                return Err(Error::Storage {
+                    path: self.workspace_dir.as_ref().clone(),
+                    source,
+                });
+            }
         };
         if disk_bytes != outcome.media.bytes {
             return Err(Error::Download("媒体文件落盘大小不一致".to_owned()));

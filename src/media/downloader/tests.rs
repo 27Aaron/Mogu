@@ -302,7 +302,7 @@ async fn path_claim_rejects_symlink_lock_files() {
 
     assert!(matches!(
         acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
-        Err(Error::Storage(_))
+        Err(Error::Storage { .. })
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
     let _ = std::fs::remove_dir_all(dir);
@@ -319,7 +319,7 @@ async fn path_claim_rejects_hard_linked_lock_files() {
 
     assert!(matches!(
         acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
-        Err(Error::Storage(_))
+        Err(Error::Storage { .. })
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
     let _ = std::fs::remove_dir_all(dir);
