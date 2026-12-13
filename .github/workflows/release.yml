@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
 
+# Release runs are serialized so two tags pushed together publish in turn.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -39,6 +44,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Binaries report the crate version, so a tag that disagrees with it
+      # would publish a release mislabelled as another version.
+      - name: Verify the tag matches the crate version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::tag ${TAG} does not match the Cargo.toml version ${version}"
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -50,22 +68,28 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --bin mogu --target ${{ matrix.target }}
 
+      # The tag is attacker-influenced input (it only needs tag-push rights),
+      # so it reaches the shell through the environment, never inline.
       - name: Package (Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
-          tar -czf "dist/mogu-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" \
+          tar -czf "dist/mogu-${TAG}-${{ matrix.target }}.tar.gz" \
             -C "target/${{ matrix.target }}/release" mogu
 
       - name: Package (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive `
             -Path "target\${{ matrix.target }}\release\mogu.exe" `
-            -DestinationPath "dist\mogu-${{ github.ref_name }}-${{ matrix.target }}.zip"
+            -DestinationPath "dist\mogu-$env:TAG-${{ matrix.target }}.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
