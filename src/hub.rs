@@ -8,7 +8,7 @@ use crate::{
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
         self, BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, Platform,
-        WeixinArticleResolver, WeixinChannelsResolver,
+        TiebaResolver, WeixinArticleResolver, WeixinChannelsResolver,
     },
 };
 
@@ -63,6 +63,12 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Tieba resolution.
+    pub fn tieba(mut self) -> Result<Self> {
+        self.platforms.push(Platform::Tieba(TiebaResolver::new()?));
+        Ok(self)
+    }
+
     pub fn platform(mut self, platform: Platform) -> Self {
         self.platforms.push(platform);
         self
@@ -94,14 +100,15 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Coolapk, Douyin, Jandan, Weixin Official Account
-    /// articles, and Weixin Channels resolution in default order.
+    /// Registers Bilibili, Coolapk, Douyin, Jandan, Tieba, Weixin Official
+    /// Account articles, and Weixin Channels resolution in default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?
             .coolapk()?
             .douyin()?
             .jandan()?
+            .tieba()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
             .build()
@@ -188,6 +195,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_jandan)
     }
 
+    pub fn tieba(&self) -> Option<&TiebaResolver> {
+        self.platforms.iter().find_map(Platform::as_tieba)
+    }
+
     pub fn weixin_article(&self) -> Option<&WeixinArticleResolver> {
         self.platforms.iter().find_map(Platform::as_weixin_article)
     }
@@ -243,6 +254,7 @@ mod tests {
         assert!(hub.coolapk().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.jandan().is_some());
+        assert!(hub.tieba().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
         assert_eq!(
@@ -255,6 +267,7 @@ mod tests {
                 crate::PlatformId::Coolapk,
                 crate::PlatformId::Douyin,
                 crate::PlatformId::Jandan,
+                crate::PlatformId::Tieba,
                 crate::PlatformId::WeixinArticle,
                 crate::PlatformId::WeixinChannels,
             ]
