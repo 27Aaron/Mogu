@@ -1,6 +1,6 @@
 # 新增平台
 
-三個現有平台都遵循同一條處理鏈：
+現有平台都遵循同一條處理鏈：
 
 ```text
 分享文字 -> share.rs -> 正規化 URL -> resolver.rs -> 上游回應
@@ -10,8 +10,8 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 ```
 
 `PlatformSpec` 是平台唯一的靜態註冊資訊。全域連結比對、CLI 能力說明與
-`MediaDownloader::for_platform` 都從它讀取設定；不要在 downloader、CLI 或
-`ParseKit` 中再加入平台分支。
+`Mogu::media_downloader_for` 都從它讀取設定；不要在 downloader、CLI 或
+`Mogu` 中再加入平台分支。
 
 ## 參考實作
 
@@ -22,7 +22,7 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 
 `PlatformResolver` 已統一提供 `platform_id`、`extract_share_url` 與
 `resolve_text`。具體實作只需註冊 `SPEC` 並實作 `resolve_url`；同名的公開固有
-方法用於保持單平台呼叫方便。
+方法保留單平台呼叫的便利性。
 
 ## 註冊清單
 
@@ -31,7 +31,7 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 2. 在 `platforms/mod.rs` 匯出模組與 Resolver，把 `SPEC` 加入
    `PLATFORM_SPECS` 與 `platform_spec`。`PLATFORM_SPECS` 的順序由
    `registry_covers_every_platform_in_match_order` 檢查。
-3. 在 `ParseKitBuilder` 增加建構方法；決定是否加入 `ParseKit::new` 與 CLI
+3. 在 `MoguBuilder` 增加建構方法；決定是否加入 `Mogu::new` 與 CLI
    預設設定。
 4. 在 `lib.rs` 匯出需要公開的 Resolver 與相容常數。
 5. 為 `share.rs` 寫接受/拒絕用例，為 `parse.rs` 提交去識別化的 fixture；真實
@@ -39,4 +39,4 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 6. 更新 README 平台列表並執行 `just check`。
 
 下載器無需增加平台 `match`：只要 `SPEC` 中的主機白名單與請求身分正確，
-`MediaDownloader::for_platform` 會自動使用它們。
+`Mogu::media_downloader_for` 會自動使用它們。
