@@ -60,6 +60,8 @@ prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 - **Keep platform order alphabetical.** `PlatformId` variants, `ALL`,
   `PLATFORM_SPECS`, `platform_spec`, `Platform`, and the README platform table
   all follow `PlatformId::as_str` order.
+- **Keep host allowlists sorted.** Every `REVIEWED_MEDIA_HOSTS` and
+  `REVIEWED_API_HOSTS` list stays in byte order, so diffs stay reviewable.
 - **Keep live upstream tests `#[ignore]`.** CI must never depend on Douyin,
   WeChat, Jandan, or Bilibili being reachable. `tests/fixtures/` are sanitized;
   parse tests should use them.

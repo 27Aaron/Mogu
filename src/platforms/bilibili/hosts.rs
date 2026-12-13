@@ -7,14 +7,14 @@ pub(super) const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS 
 
 /// Reviewed media hosts; dot-prefixed entries match subdomains.
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
-    ".bilivideo.com",
     ".bilivideo.cn",
+    ".bilivideo.com",
     ".hdslb.com",
+    "upos-hz-mirrorakam.akamaized.net",
+    "upos-sz-estgcos.bilivideo.com",
+    "upos-sz-mirrorali.bilivideo.com",
     "upos-sz-mirrorcos.bilivideo.com",
     "upos-sz-mirrorhw.bilivideo.com",
-    "upos-sz-mirrorali.bilivideo.com",
-    "upos-sz-estgcos.bilivideo.com",
-    "upos-hz-mirrorakam.akamaized.net",
 ];
 
 pub const REVIEWED_BILIBILI_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;

@@ -5,8 +5,8 @@ use crate::media::DownloadRequestIdentity;
 /// Reviewed exact-match media hosts.
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
     "finder.video.qq.com",
-    "findermp.video.qq.com",
     "finder.video.wechat.com",
+    "findermp.video.qq.com",
     "findermp.video.wechat.com",
 ];
 

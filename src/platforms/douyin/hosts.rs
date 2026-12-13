@@ -9,30 +9,30 @@ const DOUYIN_REFERER: &str = "https://www.douyin.com/";
 
 /// Reviewed media hosts; dot-prefixed entries match subdomains.
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
+    ".bytecdn.cn",
+    ".bytecdn.com",
+    ".bytevcloudcdn.com",
+    ".douyincdn.com",
+    ".douyinpic.com",
+    ".douyinvod.com",
+    ".ibyteimg.com",
+    // Play URLs may redirect through jspcdn on port 20443.
+    ".jspcdn.cn",
+    ".pstatp.com",
+    ".zjcdn.com",
     "aweme.snssdk.com",
     "www.douyin.com",
     "www.iesdouyin.com",
-    ".douyinvod.com",
-    ".douyincdn.com",
-    // Play URLs may redirect through jspcdn on port 20443.
-    ".jspcdn.cn",
-    ".bytevcloudcdn.com",
-    ".bytecdn.cn",
-    ".bytecdn.com",
-    ".zjcdn.com",
-    ".douyinpic.com",
-    ".ibyteimg.com",
-    ".pstatp.com",
 ];
 
 /// Signed mobile API hosts. These are request targets, not download hosts.
 pub const REVIEWED_API_HOSTS: &[&str] = &[
-    "log.snssdk.com",
-    "aweme.snssdk.com",
     "api.amemv.com",
     "api3-core-c.amemv.com",
-    "api5-normal-lf.amemv.com",
     "api3-normal-c.amemv.com",
+    "api5-normal-lf.amemv.com",
+    "aweme.snssdk.com",
+    "log.snssdk.com",
 ];
 
 pub fn is_allowed_api_host(host: &str) -> bool {

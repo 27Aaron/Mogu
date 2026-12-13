@@ -118,21 +118,21 @@ pub enum VideoCodec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaSourceKind {
+    Derived,
+    Direct,
+    Generic,
     H264,
     H265,
-    Generic,
-    Direct,
-    Derived,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentKind {
-    Video,
-    ImageSet,
     Audio,
+    ImageSet,
     Mixed,
     Unknown,
+    Video,
 }
 
 #[derive(Clone)]
