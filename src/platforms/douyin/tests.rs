@@ -522,3 +522,108 @@ fn image_post_info_reads_display_image_dimensions() {
     assert_eq!(source.height, Some(1440));
     assert_eq!(source.label.as_deref(), Some("1080p"));
 }
+
+fn committed_router() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/douyin/router_video.json"
+    ))
+    .expect("committed douyin router fixture")
+}
+
+#[test]
+fn upstream_aweme_ids_must_be_digits_only() {
+    // Interpolated unchecked, each of these reshapes the canonical URL instead
+    // of naming the requested video.
+    for (upstream, unchecked_path) in [
+        ("7/../x?y=1#z", "/video/x"),
+        ("7/other", "/video/7/other"),
+        ("7?x=1", "/video/7"),
+    ] {
+        let unchecked = Url::parse(&format!("https://www.douyin.com/video/{upstream}")).unwrap();
+        assert_eq!(unchecked.path(), unchecked_path, "{upstream}");
+
+        let mut router = committed_router();
+        router["loaderData"]["video_(id)/page"]["videoInfoRes"]["item_list"][0]["aweme_id"] =
+            serde_json::json!(upstream);
+        assert!(
+            matches!(
+                build_post_from_router("7661946724177829115", &router),
+                Err(Error::UpstreamChanged)
+            ),
+            "{upstream}"
+        );
+    }
+
+    let mut payload = serde_json::json!({
+        "status_code": 0,
+        "aweme_detail": {
+            "aweme_id": "7/../x?y=1#z",
+            "video": {"play_addr": {"url_list": ["https://aweme.snssdk.com/aweme/v1/play/?video_id=v0200"]}}
+        }
+    });
+    for upstream in ["7/../x?y=1#z", " 7", "7 ", "７", "7x"] {
+        payload["aweme_detail"]["aweme_id"] = serde_json::json!(upstream);
+        assert!(
+            matches!(
+                build_post_from_aweme_detail("7661946724177829115", &payload),
+                Err(Error::UpstreamChanged)
+            ),
+            "{upstream:?}"
+        );
+    }
+
+    // An absent or empty upstream id carries nothing to interpolate, so the
+    // requested id is used as is.
+    for absent in [serde_json::Value::Null, serde_json::json!("")] {
+        payload["aweme_detail"]["aweme_id"] = absent;
+        let post = build_post_from_aweme_detail("7661946724177829115", &payload).unwrap();
+        assert_eq!(post.post_id, "7661946724177829115");
+        assert_eq!(
+            post.canonical_url.as_str(),
+            "https://www.douyin.com/video/7661946724177829115"
+        );
+    }
+}
+
+#[test]
+fn requested_aweme_id_wins_when_the_payload_carries_another() {
+    const REQUESTED: &str = "7661946724177829115";
+    for upstream in [
+        serde_json::json!("7000000000000000001"),
+        serde_json::json!(7_000_000_000_000_000_001_u64),
+    ] {
+        let mut router = committed_router();
+        router["loaderData"]["video_(id)/page"]["videoInfoRes"]["item_list"][0]["aweme_id"] =
+            upstream;
+        let post = build_post_from_router(REQUESTED, &router).unwrap();
+        assert_eq!(post.post_id, REQUESTED);
+        assert_eq!(
+            post.canonical_url.as_str(),
+            "https://www.douyin.com/video/7661946724177829115"
+        );
+        assert_eq!(post.download_file_stem(), "Douyin_7661946724177829115");
+    }
+}
+
+#[test]
+fn null_details_use_the_shared_status_classifier() {
+    // The mobile path and the page builder classify the same way: a missing
+    // aweme is not drift, any other status is.
+    let null_detail =
+        |status_code: i64| serde_json::json!({"status_code": status_code, "aweme_detail": null});
+    assert!(matches!(
+        build_post_from_aweme_detail("1", &null_detail(0)),
+        Err(Error::MediaUnavailable)
+    ));
+    assert!(matches!(
+        build_post_from_aweme_detail("1", &null_detail(7)),
+        Err(Error::UpstreamChanged)
+    ));
+    assert!(matches!(
+        build_post_from_aweme_detail(
+            "1",
+            &serde_json::json!({"status_msg": "作品不存在", "aweme_detail": null})
+        ),
+        Err(Error::NotFound)
+    ));
+}

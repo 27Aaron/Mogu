@@ -1,6 +1,10 @@
 //! Signed Douyin mobile device registration and aweme detail fetch.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    future::Future,
+    pin::Pin,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use reqwest::{
     Client, Method, StatusCode,
@@ -17,6 +21,7 @@ use crate::{
 
 use super::{
     hosts::is_allowed_api_host,
+    parse::classify_detail_error,
     sign::{SignedHeaders, encode_query, sign_query, trace_id},
 };
 
@@ -36,14 +41,36 @@ const DETAIL_HOSTS: &[&str] = &[
 ];
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_REGISTER_ATTEMPTS: usize = 3;
-const MAX_DETAIL_ROUNDS: usize = 3;
+/// Hard cap on signed detail requests for one resolve: every Gorgon profile is
+/// tried on every host at most once, whatever the failure.
+const MAX_DETAIL_REQUESTS: usize = GORGON_PROFILES.len() * DETAIL_HOSTS.len();
 
-#[derive(Debug, Clone)]
+/// A registered or pinned mobile device identity.
+///
+/// The ids identify (and can get banned) one installation, so none of them may
+/// reach [`Debug`](std::fmt::Debug).
+#[derive(Clone)]
 pub struct MobileDevice {
     pub device_id: String,
     pub iid: String,
     pub cdid: String,
     pub openudid: String,
+    /// Set when the device came from `DOUYIN_DEVICE_ID`/`DOUYIN_IID`; such a
+    /// device is never replaced by a registration.
+    pinned: bool,
+}
+
+impl std::fmt::Debug for MobileDevice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MobileDevice")
+            .field("device_id", &"<redacted>")
+            .field("iid", &"<redacted>")
+            .field("cdid", &"<redacted>")
+            .field("openudid", &"<redacted>")
+            .field("pinned", &self.pinned)
+            .finish()
+    }
 }
 
 impl MobileDevice {
@@ -59,6 +86,7 @@ impl MobileDevice {
             iid,
             cdid: first_env(&["DOUYIN_CDID"]).unwrap_or_else(new_cdid),
             openudid: first_env(&["DOUYIN_OPENUDID"]).unwrap_or_else(new_openudid),
+            pinned: true,
         })
     }
 
@@ -70,6 +98,7 @@ impl MobileDevice {
             iid,
             cdid,
             openudid,
+            pinned: false,
         })
     }
 }
@@ -79,69 +108,100 @@ pub async fn fetch_aweme_detail(
     device: &mut Option<MobileDevice>,
     aweme_id: &str,
 ) -> Result<Value> {
-    let mut last_error = Error::MediaUnavailable;
-    for _ in 0..MAX_DETAIL_ROUNDS {
-        let current = match ensure_device(client, device).await {
-            Ok(value) => value,
-            Err(error) => {
-                last_error = error;
-                *device = None;
-                if retry_decision(&last_error) == RetryDecision::Stop {
-                    break;
-                }
-                continue;
-            }
-        };
-        match request_aweme_detail(client, &current, aweme_id).await {
-            Ok(payload) => {
-                *device = Some(current);
-                return Ok(payload);
-            }
-            Err(error) => {
-                last_error = error;
-                match retry_decision(&last_error) {
-                    RetryDecision::Stop => break,
-                    RetryDecision::RetryKeepDevice => {}
-                    RetryDecision::RetryResetDevice => *device = None,
-                }
-            }
+    fetch_aweme_detail_with(
+        &HttpTransport(client),
+        MobileDevice::from_env(),
+        device,
+        aweme_id,
+    )
+    .await
+}
+
+/// Resolves one aweme with at most one registration sequence and one pass over
+/// the (profile, host) pairs. `pinned` is the device fixed by the environment.
+///
+/// A definitive answer about the video is final at once. Every other failure
+/// moves on to the next pair exactly once: one host can refuse a request,
+/// answer with a captive-portal page, or change its contract while the others
+/// still work, so the sweep does not stop at the first failure, and it never
+/// starts over with a fresh random device. A registered device that produced
+/// no detail is forgotten so the next resolve registers a new one; a pinned
+/// device is never replaced.
+async fn fetch_aweme_detail_with(
+    transport: &dyn Transport,
+    pinned: Option<MobileDevice>,
+    device: &mut Option<MobileDevice>,
+    aweme_id: &str,
+) -> Result<Value> {
+    let current = ensure_device(transport, pinned, device).await?;
+    let result = request_aweme_detail(transport, &current, aweme_id).await;
+    match &result {
+        Ok(_) => *device = Some(current),
+        Err(_) if current.pinned => {}
+        Err(error) if retry_decision(error) == RetryDecision::RetryResetDevice => {
+            *device = None;
         }
+        Err(_) => {}
     }
-    Err(last_error)
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RetryDecision {
-    /// The upstream gave a definitive answer; another round cannot help.
+    /// The upstream gave a definitive answer or its contract changed; another
+    /// request cannot help.
     Stop,
-    /// A transient failure; retry with the same device.
+    /// A transient failure; try the next host with the same device.
     RetryKeepDevice,
-    /// The device or signature may be stale; register a new one.
+    /// The device looks unusable: finish the remaining hosts, then discard it.
     RetryResetDevice,
 }
 
+/// The retry policy of the device registration.
+///
+/// Registration is one service behind three names, so a changed or refused
+/// contract fails the same way on all of them: stop instead of registering
+/// another random device against it.
 fn retry_decision(error: &Error) -> RetryDecision {
     match error {
         Error::NotFound | Error::RateLimited | Error::LoginRequired => RetryDecision::Stop,
+        Error::UpstreamChanged => RetryDecision::Stop,
         Error::Network(_) => RetryDecision::RetryKeepDevice,
-        _ => RetryDecision::RetryResetDevice,
+        Error::MediaUnavailable => RetryDecision::RetryResetDevice,
+        // Unknown errors are not retried.
+        _ => RetryDecision::Stop,
     }
 }
 
-async fn ensure_device(client: &Client, device: &mut Option<MobileDevice>) -> Result<MobileDevice> {
+/// Whether an answer is final for the video itself, so that no other host or
+/// profile can change it: the video is missing, the client is throttled, or a
+/// login is required.
+fn is_definitive(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::NotFound | Error::RateLimited | Error::LoginRequired
+    )
+}
+
+async fn ensure_device(
+    transport: &dyn Transport,
+    pinned: Option<MobileDevice>,
+    device: &mut Option<MobileDevice>,
+) -> Result<MobileDevice> {
     if let Some(existing) = device.clone() {
         return Ok(existing);
     }
-    if let Some(from_env) = MobileDevice::from_env() {
-        *device = Some(from_env.clone());
-        return Ok(from_env);
+    if let Some(pinned) = pinned {
+        *device = Some(pinned.clone());
+        return Ok(pinned);
     }
-    let registered = register_device(client).await?;
+    // Registration retries on its own; its failure is final for this resolve.
+    let registered = register_device(transport).await?;
     *device = Some(registered.clone());
     Ok(registered)
 }
 
-async fn register_device(client: &Client) -> Result<MobileDevice> {
+async fn register_device(transport: &dyn Transport) -> Result<MobileDevice> {
     let mut last_error = Error::Network("註冊抖音移動端裝置失敗".into());
     for _ in 0..MAX_REGISTER_ATTEMPTS {
         for host in REGISTER_HOSTS {
@@ -151,7 +211,10 @@ async fn register_device(client: &Client) -> Result<MobileDevice> {
             let url = api_url(host, "/service/2/device_register/", &query)?;
             let headers = signed_headers(&params, GORGON_PROFILES[0], true);
             let body = register_payload(&params);
-            match send_json(client, Method::POST, url, headers, Some(body)).await {
+            match transport
+                .send_json(Method::POST, url, headers, Some(body))
+                .await
+            {
                 Ok(payload) => {
                     if let Some(device) = MobileDevice::from_register(
                         &payload,
@@ -165,9 +228,17 @@ async fn register_device(client: &Client) -> Result<MobileDevice> {
                         );
                         return Ok(device);
                     }
-                    last_error = Error::UpstreamChanged;
+                    // A parseable answer without a device id means the
+                    // registration contract changed; more random devices will
+                    // not fix it.
+                    return Err(Error::UpstreamChanged);
                 }
-                Err(error) => last_error = error,
+                Err(error) => {
+                    last_error = error;
+                    if retry_decision(&last_error) == RetryDecision::Stop {
+                        return Err(last_error);
+                    }
+                }
             }
         }
     }
@@ -175,7 +246,7 @@ async fn register_device(client: &Client) -> Result<MobileDevice> {
 }
 
 async fn request_aweme_detail(
-    client: &Client,
+    transport: &dyn Transport,
     device: &MobileDevice,
     aweme_id: &str,
 ) -> Result<Value> {
@@ -191,50 +262,62 @@ async fn request_aweme_detail(
     let query = encode_query(&params);
 
     let mut last_error = Error::MediaUnavailable;
-    for version in GORGON_PROFILES {
+    for (version, host) in detail_targets() {
+        let url = api_url(host, "/aweme/v1/aweme/detail/", &query)?;
+        // Sign per request: the headers carry the signing time, so reusing one
+        // signature across hosts sends a stale timestamp to later hosts.
         let headers = signed_headers(&params, version, false);
-        for host in DETAIL_HOSTS {
-            let url = api_url(host, "/aweme/v1/aweme/detail/", &query)?;
-            match send_json(client, Method::GET, url, headers.clone(), None).await {
-                Ok(payload) => {
-                    if payload.get("aweme_detail").is_some() {
-                        return Ok(payload);
-                    }
-                    last_error = classify_detail_error(&payload);
-                    if retry_decision(&last_error) == RetryDecision::Stop {
-                        return Err(last_error);
-                    }
+        match transport.send_json(Method::GET, url, headers, None).await {
+            Ok(payload) => {
+                if payload.get("aweme_detail").is_some() {
+                    return Ok(payload);
                 }
-                Err(error) => {
-                    last_error = error;
-                    if retry_decision(&last_error) == RetryDecision::Stop {
-                        return Err(last_error);
-                    }
-                }
+                last_error = classify_detail_error(&payload);
             }
+            Err(error) => last_error = error,
+        }
+        if is_definitive(&last_error) {
+            return Err(last_error);
         }
     }
     Err(last_error)
 }
 
-fn classify_detail_error(payload: &Value) -> Error {
-    let status_msg = payload
-        .get("status_msg")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let lowered = status_msg.to_ascii_lowercase();
-    // "不存在" and "删除" are verbatim upstream messages; do not translate them
-    // or the check stops matching live payloads.
-    if lowered.contains("not exist")
-        || lowered.contains("not found")
-        || status_msg.contains("不存在")
-        || status_msg.contains("删除")
-    {
-        Error::NotFound
-    } else if payload.get("status_code").and_then(Value::as_i64) == Some(0) {
-        Error::MediaUnavailable
-    } else {
-        Error::UpstreamChanged
+/// Every (Gorgon profile, host) pair, capped at [`MAX_DETAIL_REQUESTS`].
+fn detail_targets() -> impl Iterator<Item = (u16, &'static str)> {
+    GORGON_PROFILES
+        .iter()
+        .flat_map(|version| DETAIL_HOSTS.iter().map(move |host| (*version, *host)))
+        .take(MAX_DETAIL_REQUESTS)
+}
+
+/// Boxed reply of one signed request.
+type BoxedReply<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
+
+/// Sends one signed mobile request. Production uses HTTP; tests script replies
+/// to assert request bounds without touching the network.
+trait Transport: Send + Sync {
+    fn send_json(
+        &self,
+        method: Method,
+        url: Url,
+        headers: HeaderMap,
+        body: Option<Vec<u8>>,
+    ) -> BoxedReply<'_>;
+}
+
+/// Production transport over the resolver's HTTP client.
+struct HttpTransport<'a>(&'a Client);
+
+impl Transport for HttpTransport<'_> {
+    fn send_json(
+        &self,
+        method: Method,
+        url: Url,
+        headers: HeaderMap,
+        body: Option<Vec<u8>>,
+    ) -> BoxedReply<'_> {
+        Box::pin(send_json(self.0, method, url, headers, body))
     }
 }
 
@@ -287,16 +370,7 @@ async fn send_json(
         .send()
         .await
         .map_err(|error| map_network_error(&error, "抖音請求逾時", "抖音網路請求失敗"))?;
-    let status = response.status();
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Error::RateLimited);
-    }
-    if status == StatusCode::NOT_FOUND {
-        return Err(Error::NotFound);
-    }
-    if !status.is_success() {
-        return Err(Error::Network(format!("抖音介面 HTTP {}", status.as_u16())));
-    }
+    map_status(response.status())?;
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
         map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
     })
@@ -305,6 +379,22 @@ async fn send_json(
         return Err(Error::UpstreamChanged);
     }
     serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)
+}
+
+/// Maps the statuses with a definitive meaning.
+///
+/// This API is anonymous and signed, so a 401 or 403 means the request was
+/// refused as a whole (its signature or device contract), which another host
+/// cannot fix. That is upstream drift: not transient, and not a login the user
+/// could renew.
+fn map_status(status: StatusCode) -> Result<()> {
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
+        StatusCode::NOT_FOUND => Err(Error::NotFound),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::UpstreamChanged),
+        status if status.is_success() => Ok(()),
+        status => Err(Error::Network(format!("抖音介面 HTTP {}", status.as_u16()))),
+    }
 }
 
 fn api_url(host: &str, path: &str, query: &str) -> Result<Url> {
@@ -469,9 +559,15 @@ fn hex_of(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::HashSet, future::ready, sync::Mutex};
+
     use serde_json::json;
 
     use super::*;
+
+    const AWEME_ID: &str = "7661946724177829115";
+    const REGISTERED_DEVICE_ID: &str = "6001234567890";
+    const PINNED_DEVICE_ID: &str = "6009876543210";
 
     #[test]
     fn definitive_errors_stop_retrying() {
@@ -489,10 +585,482 @@ mod tests {
     }
 
     #[test]
-    fn signing_or_payload_failures_reset_the_device() {
-        for error in [Error::UpstreamChanged, Error::MediaUnavailable] {
-            assert_eq!(retry_decision(&error), RetryDecision::RetryResetDevice);
+    fn upstream_drift_is_terminal_but_empty_details_reset_the_device() {
+        assert_eq!(retry_decision(&Error::UpstreamChanged), RetryDecision::Stop);
+        assert_eq!(
+            retry_decision(&Error::MediaUnavailable),
+            RetryDecision::RetryResetDevice
+        );
+        assert_eq!(
+            retry_decision(&Error::Config(String::new())),
+            RetryDecision::Stop
+        );
+    }
+
+    #[test]
+    fn refused_requests_are_reported_as_upstream_drift() {
+        for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            assert!(
+                matches!(map_status(status), Err(Error::UpstreamChanged)),
+                "{status}"
+            );
         }
+        assert!(matches!(
+            map_status(StatusCode::TOO_MANY_REQUESTS),
+            Err(Error::RateLimited)
+        ));
+        assert!(matches!(
+            map_status(StatusCode::NOT_FOUND),
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(map_status(StatusCode::OK), Ok(())));
+        // Server-side failures stay transient so the remaining hosts are tried.
+        assert!(matches!(
+            map_status(StatusCode::INTERNAL_SERVER_ERROR),
+            Err(Error::Network(_))
+        ));
+    }
+
+    #[test]
+    fn device_debug_redacts_every_identifier() {
+        let device = MobileDevice {
+            device_id: REGISTERED_DEVICE_ID.into(),
+            iid: "7001234567890".into(),
+            cdid: "3f6c1a2e9d4b4c5e8a7f1b2c3d4e5f60".into(),
+            openudid: "9f8e7d6c5b4a3921".into(),
+            pinned: false,
+        };
+        let debug = format!("{:?}", device.clone());
+        assert!(debug.contains("<redacted>"));
+        for value in [
+            &device.device_id,
+            &device.iid,
+            &device.cdid,
+            &device.openudid,
+        ] {
+            assert!(
+                !debug.contains(value.as_str()),
+                "leaked a device identifier"
+            );
+        }
+    }
+
+    /// One signed request the code under test sent. Holds a device id and a
+    /// signature, so it gets no `Debug`.
+    #[derive(Clone)]
+    struct Sent {
+        registration: bool,
+        device_id: String,
+        ladon: String,
+    }
+
+    /// Scripts one reply per request kind and records everything sent.
+    struct Scripted {
+        registration: fn(usize) -> Result<Value>,
+        detail: fn(usize) -> Result<Value>,
+        sent: Mutex<Vec<Sent>>,
+    }
+
+    impl Scripted {
+        fn new(
+            registration: fn(usize) -> Result<Value>,
+            detail: fn(usize) -> Result<Value>,
+        ) -> Self {
+            Self {
+                registration,
+                detail,
+                sent: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn of_kind(&self, registration: bool) -> Vec<Sent> {
+            self.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|sent| sent.registration == registration)
+                .cloned()
+                .collect()
+        }
+
+        fn registrations_total(&self) -> usize {
+            registration_count(&self.sent.lock().unwrap())
+        }
+
+        fn details(&self) -> Vec<Sent> {
+            self.of_kind(false)
+        }
+
+        /// Asserts the resolve stayed inside its request budget.
+        fn assert_within_budget(&self) {
+            assert!(
+                self.registrations_total() <= MAX_REGISTER_ATTEMPTS * REGISTER_HOSTS.len(),
+                "too many registration requests"
+            );
+            assert!(
+                self.details().len() <= MAX_DETAIL_REQUESTS,
+                "too many detail requests"
+            );
+        }
+    }
+
+    impl Transport for Scripted {
+        fn send_json(
+            &self,
+            method: Method,
+            url: Url,
+            headers: HeaderMap,
+            _body: Option<Vec<u8>>,
+        ) -> BoxedReply<'_> {
+            let registration = method == Method::POST;
+            let device_id = url
+                .query_pairs()
+                .find(|(key, _)| key == "device_id")
+                .map_or_else(String::new, |(_, value)| value.into_owned());
+            let ladon = headers
+                .get("x-ladon")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let mut sent = self.sent.lock().unwrap();
+            let reply = if registration {
+                (self.registration)(registration_count(&sent))
+            } else {
+                (self.detail)(sent.iter().filter(|sent| !sent.registration).count())
+            };
+            sent.push(Sent {
+                registration,
+                device_id,
+                ladon,
+            });
+            drop(sent);
+            Box::pin(ready(reply))
+        }
+    }
+
+    fn registration_count(sent: &[Sent]) -> usize {
+        sent.iter().filter(|sent| sent.registration).count()
+    }
+
+    fn registered(_: usize) -> Result<Value> {
+        Ok(json!({
+            "device_id_str": REGISTERED_DEVICE_ID,
+            "install_id_str": "7001234567890"
+        }))
+    }
+
+    fn aweme(_: usize) -> Result<Value> {
+        Ok(json!({"status_code": 0, "aweme_detail": {"aweme_id": AWEME_ID}}))
+    }
+
+    /// An unparseable or empty body.
+    fn unparseable(_: usize) -> Result<Value> {
+        Err(Error::UpstreamChanged)
+    }
+
+    /// A parseable body whose shape is not understood.
+    fn unknown_body(_: usize) -> Result<Value> {
+        Ok(json!({"status_code": 7}))
+    }
+
+    /// The HTTP status mapping for a refused request.
+    fn refused(_: usize) -> Result<Value> {
+        map_status(StatusCode::FORBIDDEN).map(|()| Value::Null)
+    }
+
+    fn offline(_: usize) -> Result<Value> {
+        Err(Error::Network("抖音網路請求失敗".into()))
+    }
+
+    /// A well-formed answer that simply carries no aweme.
+    fn no_detail(_: usize) -> Result<Value> {
+        Ok(json!({"status_code": 0}))
+    }
+
+    fn pinned_device() -> MobileDevice {
+        MobileDevice {
+            device_id: PINNED_DEVICE_ID.into(),
+            iid: "7009876543210".into(),
+            cdid: "pinned-cdid".into(),
+            openudid: "pinned-openudid".into(),
+            pinned: true,
+        }
+    }
+
+    fn detail_device_ids(sent: &[Sent]) -> Vec<&str> {
+        sent.iter().map(|sent| sent.device_id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn drift_and_refused_requests_sweep_every_target_once_without_a_new_device() {
+        // An unparseable body, an unknown body, and a refused request may come
+        // from a single host, so every (profile, host) pair is tried exactly
+        // once with the same device. What must not happen is a second device
+        // registration or a second sweep.
+        for detail in [
+            unparseable as fn(usize) -> Result<Value>,
+            unknown_body,
+            refused,
+        ] {
+            let transport = Scripted::new(registered, detail);
+            let mut device = None;
+
+            let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+                .await
+                .expect_err("drift must fail");
+
+            assert!(matches!(error, Error::UpstreamChanged));
+            assert_eq!(
+                transport.registrations_total(),
+                1,
+                "re-registered a device on drift"
+            );
+            let details = transport.details();
+            assert_eq!(details.len(), MAX_DETAIL_REQUESTS);
+            assert_eq!(
+                detail_device_ids(&details),
+                vec![REGISTERED_DEVICE_ID; MAX_DETAIL_REQUESTS]
+            );
+            transport.assert_within_budget();
+            // Drift says nothing about the device, so it is kept for next time.
+            assert!(device.is_some_and(|device| !device.pinned));
+        }
+    }
+
+    #[tokio::test]
+    async fn one_anomalous_host_does_not_fail_the_resolve() {
+        // The first two targets answer with junk; the third carries the aweme.
+        let flaky = |index: usize| match index {
+            0 => Err(Error::UpstreamChanged),
+            1 => map_status(StatusCode::FORBIDDEN).map(|()| Value::Null),
+            _ => aweme(index),
+        };
+        let transport = Scripted::new(registered, flaky);
+        let mut device = None;
+
+        let payload = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect("a healthy host answers");
+
+        assert_eq!(
+            payload
+                .pointer("/aweme_detail/aweme_id")
+                .and_then(Value::as_str),
+            Some(AWEME_ID)
+        );
+        assert_eq!(transport.registrations_total(), 1);
+        assert_eq!(transport.details().len(), 3);
+        assert!(
+            device.is_some_and(|device| device.device_id == REGISTERED_DEVICE_ID),
+            "the working device was discarded"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_definitive_answer_stops_the_sweep_at_once() {
+        // "作品不存在" is a verbatim upstream status message; do not translate it.
+        let missing = |_: usize| Ok(json!({"status_code": 0, "status_msg": "作品不存在"}));
+        let transport = Scripted::new(registered, missing);
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("a missing video must fail");
+
+        assert!(matches!(error, Error::NotFound));
+        assert_eq!(
+            transport.details().len(),
+            1,
+            "a definitive answer was asked again"
+        );
+        // A missing video says nothing about the device, so it is kept.
+        assert!(device.is_some_and(|device| !device.pinned));
+    }
+
+    #[tokio::test]
+    async fn network_failures_try_each_target_once() {
+        let transport = Scripted::new(registered, offline);
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("an offline upstream must fail");
+
+        assert!(matches!(error, Error::Network(_)));
+        assert_eq!(transport.registrations_total(), 1);
+        let details = transport.details();
+        assert_eq!(details.len(), MAX_DETAIL_REQUESTS);
+        assert_eq!(
+            detail_device_ids(&details),
+            vec![REGISTERED_DEVICE_ID; MAX_DETAIL_REQUESTS]
+        );
+        transport.assert_within_budget();
+    }
+
+    #[tokio::test]
+    async fn registration_network_failures_are_bounded() {
+        let transport = Scripted::new(offline, aweme);
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("a failed registration must fail");
+
+        assert!(matches!(error, Error::Network(_)));
+        assert_eq!(
+            transport.registrations_total(),
+            MAX_REGISTER_ATTEMPTS * REGISTER_HOSTS.len()
+        );
+        assert!(transport.details().is_empty());
+        assert!(device.is_none());
+    }
+
+    #[tokio::test]
+    async fn registration_drift_is_terminal() {
+        // A parseable answer without a device id: more random devices cannot help.
+        let unexpected = |_: usize| Ok(json!({"message": "unexpected"}));
+        let transport = Scripted::new(unexpected, aweme);
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("registration drift must fail");
+
+        assert!(matches!(error, Error::UpstreamChanged));
+        assert_eq!(transport.registrations_total(), 1);
+        assert!(transport.details().is_empty());
+    }
+
+    #[derive(Clone, Copy)]
+    enum Expected {
+        Drift,
+        Missing,
+        Offline,
+    }
+
+    impl Expected {
+        fn check(self, error: &Error) {
+            match self {
+                Self::Drift => assert!(matches!(error, Error::UpstreamChanged)),
+                Self::Missing => assert!(matches!(error, Error::MediaUnavailable)),
+                Self::Offline => assert!(matches!(error, Error::Network(_))),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn pinned_devices_are_never_replaced_or_reswept() {
+        // (reply, expected error, expected detail requests). Every failure
+        // sweeps each target at most once with the same pinned ids, and never
+        // registers another device.
+        for (detail, expected, expected_details) in [
+            (
+                unparseable as fn(usize) -> Result<Value>,
+                Expected::Drift,
+                MAX_DETAIL_REQUESTS,
+            ),
+            (no_detail, Expected::Missing, MAX_DETAIL_REQUESTS),
+            (offline, Expected::Offline, MAX_DETAIL_REQUESTS),
+        ] {
+            // Registration would fail: a pinned device must keep it untouched.
+            let transport = Scripted::new(offline, detail);
+            let mut device = None;
+
+            let error =
+                fetch_aweme_detail_with(&transport, Some(pinned_device()), &mut device, AWEME_ID)
+                    .await
+                    .expect_err("a failing detail sweep must fail");
+
+            expected.check(&error);
+            assert_eq!(
+                transport.registrations_total(),
+                0,
+                "pinned device re-registered"
+            );
+            let details = transport.details();
+            assert_eq!(
+                details.len(),
+                expected_details,
+                "pinned ids were re-swept after a definitive failure"
+            );
+            assert!(
+                detail_device_ids(&details)
+                    .iter()
+                    .all(|device_id| *device_id == PINNED_DEVICE_ID),
+                "a pinned device was swapped out mid-sweep"
+            );
+            transport.assert_within_budget();
+            assert!(
+                device.is_some_and(|device| device.pinned),
+                "a pinned device was discarded"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn devices_that_return_no_detail_are_forgotten_but_kept_on_network_errors() {
+        let transport = Scripted::new(registered, no_detail);
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("a missing aweme must fail");
+
+        assert!(matches!(error, Error::MediaUnavailable));
+        assert_eq!(transport.details().len(), MAX_DETAIL_REQUESTS);
+        assert!(
+            device.is_none(),
+            "a registered device without detail must be forgotten"
+        );
+
+        let transport = Scripted::new(registered, offline);
+        let mut device = None;
+        let _ = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID).await;
+        assert!(
+            device.is_some_and(|device| device.device_id == REGISTERED_DEVICE_ID),
+            "a network failure says nothing about the device"
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_detail_keeps_the_registered_device() {
+        let transport = Scripted::new(registered, aweme);
+        let mut device = None;
+
+        let payload = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect("detail");
+
+        assert_eq!(
+            payload
+                .pointer("/aweme_detail/aweme_id")
+                .and_then(Value::as_str),
+            Some(AWEME_ID)
+        );
+        assert_eq!(transport.registrations_total(), 1);
+        assert_eq!(transport.details().len(), 1);
+        assert!(device.is_some_and(|device| !device.pinned));
+    }
+
+    #[tokio::test]
+    async fn detail_requests_are_signed_per_request() {
+        let transport = Scripted::new(registered, offline);
+        let mut device = None;
+        let _ = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID).await;
+
+        // Every signature embeds random bytes, so a fresh one is never a copy
+        // of the previous request's.
+        let ladons = transport.details();
+        assert_eq!(ladons.len(), MAX_DETAIL_REQUESTS);
+        let distinct = ladons
+            .iter()
+            .map(|sent| sent.ladon.as_str())
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            distinct.len(),
+            MAX_DETAIL_REQUESTS,
+            "signatures were reused"
+        );
     }
 
     #[test]

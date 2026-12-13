@@ -5,7 +5,11 @@ mod headers;
 
 pub use headers::{SignedHeaders, sign_query, trace_id};
 
-/// Percent-encodes like Python `urllib.parse.quote_plus` with empty `safe`.
+/// Percent-encodes like Python `urllib.parse.quote_plus` with empty `safe`,
+/// with one difference: `~` is encoded as `%7E` instead of being left alone.
+///
+/// The exact output feeds the request signatures, which can only be verified
+/// against the live API, so leave the difference as is.
 pub fn quote_plus(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {

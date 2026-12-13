@@ -13,7 +13,11 @@ const ARGUS_SIGN_KEY: &[u8] = b"\xac\x1a\xda\xae\x95\xa7\xaf\x94\xa5\x11J\xb3\xb
 const ARGUS_SM3_OUTPUT: &[u8] =
     b"\xfcx\xe0\xa9ez\x0ct\x8c\xe5\x15Y\x90<\xcf\x03Q\x0eQ\xd3\xcf\xf22\xd7\x13C\xe8\x8a2\x1cS\x04";
 
-#[derive(Debug, Clone)]
+/// Request signatures for one signed request.
+///
+/// Every field authenticates a request on the caller's behalf, so none of them
+/// may reach [`Debug`](std::fmt::Debug).
+#[derive(Clone)]
 pub struct SignedHeaders {
     pub x_ss_req_ticket: String,
     pub x_khronos: String,
@@ -21,6 +25,20 @@ pub struct SignedHeaders {
     pub x_ss_stub: String,
     pub x_ladon: String,
     pub x_argus: String,
+}
+
+impl std::fmt::Debug for SignedHeaders {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SignedHeaders")
+            .field("x_ss_req_ticket", &"<redacted>")
+            .field("x_khronos", &"<redacted>")
+            .field("x_gorgon", &"<redacted>")
+            .field("x_ss_stub", &"<redacted>")
+            .field("x_ladon", &"<redacted>")
+            .field("x_argus", &"<redacted>")
+            .finish()
+    }
 }
 
 pub fn sign_query(query: &str, aid: u32, license_id: u32, gorgon_version: u16) -> SignedHeaders {
@@ -497,6 +515,23 @@ mod tests {
             signed.x_gorgon,
             "0404b0d300004030bd12eb57387ccee15dbc3694a6177ca72dd5"
         );
+    }
+
+    #[test]
+    fn signed_headers_debug_redacts_every_signature() {
+        let signed = sign_query(QUERY, 1128, DEFAULT_LICENSE_ID, 8404);
+        let debug = format!("{:?}", signed.clone());
+        assert!(debug.contains("<redacted>"));
+        for value in [
+            &signed.x_ss_req_ticket,
+            &signed.x_khronos,
+            &signed.x_gorgon,
+            &signed.x_ss_stub,
+            &signed.x_ladon,
+            &signed.x_argus,
+        ] {
+            assert!(!debug.contains(value.as_str()), "leaked a signature value");
+        }
     }
 
     #[test]

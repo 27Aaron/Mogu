@@ -39,6 +39,16 @@ fn map_douyin_network_error(error: &reqwest::Error) -> Error {
     map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
 }
 
+/// Returns whether the share-page HTML fallback may run after the mobile path
+/// failed with `error`.
+///
+/// Throttling is definitive: another request path would only deepen it. Every
+/// other failure leaves the fallback a chance, because it reads different
+/// endpoints than the signed mobile API.
+fn should_try_html_fallback(error: &Error) -> bool {
+    !matches!(error, Error::RateLimited)
+}
+
 #[derive(Clone)]
 pub struct DouyinResolver {
     client: Client,
@@ -106,6 +116,16 @@ impl DouyinResolver {
                 }
             };
 
+        // A throttling answer is definitive: a second request path to the same
+        // upstream would only deepen it.
+        if !should_try_html_fallback(&mobile_error) {
+            tracing::debug!(
+                event = "douyin_mobile_detail_throttled",
+                error = %mobile_error,
+                "signed mobile detail was throttled; skipping the share-page HTML fallback"
+            );
+            return Err(mobile_error);
+        }
         tracing::debug!(
             event = "douyin_mobile_detail_failed",
             error = %mobile_error,
@@ -113,7 +133,16 @@ impl DouyinResolver {
         );
         match self.resolve_from_html(&aweme_id).await {
             Ok(post) => Ok(post),
-            Err(_) => Err(mobile_error),
+            Err(fallback_error) => {
+                // The mobile error is the more specific one to surface; the
+                // fallback's is logged for diagnosis only.
+                tracing::debug!(
+                    event = "douyin_html_fallback_failed",
+                    error = %fallback_error,
+                    "share-page HTML fallback failed"
+                );
+                Err(mobile_error)
+            }
         }
     }
 
@@ -125,7 +154,14 @@ impl DouyinResolver {
             Err(primary_error) => {
                 let fallback_html = match self.fetch_www_video_html(aweme_id).await {
                     Ok(html) => html,
-                    Err(_) => return Err(primary_error),
+                    Err(error) => {
+                        tracing::debug!(
+                            event = "douyin_www_video_page_failed",
+                            error = %error,
+                            "www video page fetch failed"
+                        );
+                        return Err(primary_error);
+                    }
                 };
                 let router = parse_any_page_data(&fallback_html).map_err(|_| primary_error)?;
                 build_post_from_router(aweme_id, &router)
@@ -141,7 +177,7 @@ impl DouyinResolver {
         let mut current = url.clone();
         for _ in 0..MAX_SHORTLINK_REDIRECTS {
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短網址跳轉到了未允許的主機".into()));
+                return Err(Error::Network("抖音短網址重新導向至未允許的主機".into()));
             }
 
             let response = self
@@ -179,7 +215,7 @@ impl DouyinResolver {
                 .map_err(|_| Error::Network("抖音短網址 Location 無效".into()))?;
 
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短網址跳轉到了未允許的主機".into()));
+                return Err(Error::Network("抖音短網址重新導向至未允許的主機".into()));
             }
 
             if extract_aweme_id(current.as_str()).is_some() {
@@ -187,7 +223,7 @@ impl DouyinResolver {
             }
         }
 
-        Err(Error::Network("抖音短網址重定向次數過多".into()))
+        Err(Error::Network("抖音短網址重新導向次數過多".into()))
     }
 
     async fn fetch_share_html(&self, aweme_id: &str) -> Result<String> {
@@ -236,5 +272,25 @@ impl PlatformResolver for DouyinResolver {
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         DouyinResolver::resolve_url(self, url).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_fallback_is_skipped_only_when_throttled() {
+        assert!(!should_try_html_fallback(&Error::RateLimited));
+        for error in [
+            Error::NotFound,
+            Error::UpstreamChanged,
+            Error::MediaUnavailable,
+            Error::LoginRequired,
+            Error::Network("抖音介面 HTTP 500".into()),
+            Error::Config(String::new()),
+        ] {
+            assert!(should_try_html_fallback(&error), "{error:?}");
+        }
     }
 }

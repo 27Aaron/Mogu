@@ -86,6 +86,8 @@ pub(super) fn build_post_from_router(aweme_id: &str, router: &Value) -> Result<R
             .and_then(|item| item.get("filter_reason"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        // "NOT_EXIST" and "DELETE" are verbatim upstream filter reasons; do
+        // not translate them or the check stops matching live payloads.
         return if reason.contains("NOT_EXIST") || reason.contains("DELETE") {
             Err(Error::NotFound)
         } else {
@@ -101,6 +103,28 @@ pub(super) fn build_post_from_router(aweme_id: &str, router: &Value) -> Result<R
     build_post_from_item(aweme_id, item)
 }
 
+/// Classifies a detail payload that carried no aweme.
+pub(super) fn classify_detail_error(payload: &Value) -> Error {
+    let status_msg = payload
+        .get("status_msg")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let lowered = status_msg.to_ascii_lowercase();
+    // "不存在", "删除", "not exist", and "not found" are verbatim upstream
+    // messages; do not translate them or the check stops matching live payloads.
+    if lowered.contains("not exist")
+        || lowered.contains("not found")
+        || status_msg.contains("不存在")
+        || status_msg.contains("删除")
+    {
+        Error::NotFound
+    } else if payload.get("status_code").and_then(Value::as_i64) == Some(0) {
+        Error::MediaUnavailable
+    } else {
+        Error::UpstreamChanged
+    }
+}
+
 pub(super) fn build_post_from_aweme_detail(
     aweme_id: &str,
     payload: &Value,
@@ -108,40 +132,12 @@ pub(super) fn build_post_from_aweme_detail(
     let item = payload
         .get("aweme_detail")
         .filter(|value| !value.is_null())
-        .ok_or_else(|| {
-            let status_msg = payload
-                .get("status_msg")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let lowered = status_msg.to_ascii_lowercase();
-            // "不存在" and "删除" are verbatim upstream messages; do not
-            // translate them or the check stops matching live payloads.
-            if lowered.contains("not exist")
-                || lowered.contains("not found")
-                || status_msg.contains("不存在")
-                || status_msg.contains("删除")
-            {
-                Error::NotFound
-            } else {
-                Error::MediaUnavailable
-            }
-        })?;
+        .ok_or_else(|| classify_detail_error(payload))?;
     build_post_from_item(aweme_id, item)
 }
 
 fn build_post_from_item(aweme_id: &str, item: &Value) -> Result<ResolvedPost> {
-    let post_id = item
-        .get("aweme_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            item.get("aweme_id")
-                .and_then(Value::as_u64)
-                .map(|value| value.to_string())
-                .filter(|value| !value.is_empty())
-        })
-        .unwrap_or_else(|| aweme_id.to_owned());
+    let post_id = canonical_post_id(aweme_id, item)?;
 
     let title = item
         .get("desc")
@@ -178,6 +174,33 @@ fn build_post_from_item(aweme_id: &str, item: &Value) -> Result<ResolvedPost> {
         primary,
         sources,
     ))
+}
+
+/// Returns the id that names the post and its canonical URL: the one that was
+/// requested, so an upstream answer cannot rename the post to another id.
+///
+/// The upstream id is never used, but it is still checked: it must be
+/// digits-only like the ids extracted from share links, because a payload
+/// carrying anything else (such as `7/../x?y=1#z`) is not one this code
+/// understands. An absent or empty upstream id carries nothing to check.
+fn canonical_post_id(requested: &str, item: &Value) -> Result<String> {
+    let upstream = item
+        .get("aweme_id")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_u64().map(|number| number.to_string()))
+        })
+        .filter(|value| !value.is_empty());
+    if upstream.is_some_and(|id| !is_aweme_id(&id)) || !is_aweme_id(requested) {
+        return Err(Error::UpstreamChanged);
+    }
+    Ok(requested.to_owned())
+}
+
+fn is_aweme_id(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
