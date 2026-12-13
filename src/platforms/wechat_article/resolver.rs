@@ -1,0 +1,144 @@
+//! Network orchestration for public WeChat Official Account articles.
+
+use std::time::Duration;
+
+use reqwest::{
+    Client, StatusCode,
+    header::{ACCEPT, ACCEPT_LANGUAGE, LOCATION, USER_AGENT},
+};
+use url::Url;
+
+use crate::{
+    Error, ResolvedPost, Result,
+    platforms::{
+        PlatformResolver, PlatformSpec,
+        util::{
+            DEFAULT_RESOLVE_TIMEOUT, map_network_error, read_body_limited, resolve_with_timeout,
+            resolver_http_client,
+        },
+    },
+    url::strip_fragment,
+};
+
+use super::{
+    SPEC,
+    hosts::USER_AGENT_VALUE,
+    parse::build_post,
+    share::{NormalizedShareUrl, extract_share_url, is_article_host, normalize_share_url},
+};
+
+const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
+const MAX_HTML_BYTES: usize = 8 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
+
+#[derive(Clone)]
+pub struct WechatArticleResolver {
+    client: Client,
+    timeout: Duration,
+}
+
+impl std::fmt::Debug for WechatArticleResolver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WechatArticleResolver")
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WechatArticleResolver {
+    pub fn new() -> Result<Self> {
+        let timeout = RESOLVE_TIMEOUT;
+        let client = resolver_http_client(timeout, "无法初始化微信公众号文章 HTTP 客户端")?;
+        Ok(Self { client, timeout })
+    }
+
+    pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
+        let url = extract_share_url(input)?;
+        self.resolve_url(&url).await
+    }
+
+    pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        let normalized = normalize_share_url(url)?;
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_normalized(normalized),
+            "微信公众号文章解析总超时",
+        )
+        .await
+    }
+
+    async fn resolve_normalized(&self, normalized: NormalizedShareUrl) -> Result<ResolvedPost> {
+        let html = self.fetch_html(&normalized.canonical_url).await?;
+        build_post(&html, normalized.canonical_url, normalized.post_id)
+    }
+
+    async fn fetch_html(&self, url: &Url) -> Result<String> {
+        let mut current = url.clone();
+        for redirects in 0..=MAX_REDIRECTS {
+            let response = self
+                .client
+                .get(current.clone())
+                .header(
+                    ACCEPT,
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                )
+                .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9,en;q=0.8")
+                .header(USER_AGENT, USER_AGENT_VALUE)
+                .send()
+                .await
+                .map_err(|error| {
+                    map_network_error(&error, "微信公众号文章请求超时", "无法连接微信公众号")
+                })?;
+
+            if response.status().is_redirection() {
+                if redirects == MAX_REDIRECTS {
+                    return Err(Error::UpstreamChanged);
+                }
+                let location = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or(Error::UpstreamChanged)?;
+                let next = current.join(location).map_err(|_| Error::UpstreamChanged)?;
+                current = validate_redirect(next)?;
+                continue;
+            }
+
+            map_status(response.status())?;
+            let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
+                map_network_error(error, "微信公众号文章请求超时", "无法连接微信公众号")
+            })
+            .await?;
+            return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
+        }
+        Err(Error::UpstreamChanged)
+    }
+}
+
+impl PlatformResolver for WechatArticleResolver {
+    fn spec(&self) -> &'static PlatformSpec {
+        &SPEC
+    }
+
+    async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        WechatArticleResolver::resolve_url(self, url).await
+    }
+}
+
+/// Redirects may only stay on the reviewed article host over HTTPS.
+fn validate_redirect(url: Url) -> Result<Url> {
+    if !is_article_host(&url) {
+        return Err(Error::UpstreamChanged);
+    }
+    Ok(strip_fragment(&url))
+}
+
+fn map_status(status: StatusCode) -> Result<()> {
+    match status {
+        status if status.is_success() => Ok(()),
+        StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
+        _ => Err(Error::Network(format!("上游返回 HTTP {}", status.as_u16()))),
+    }
+}

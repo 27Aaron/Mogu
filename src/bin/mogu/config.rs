@@ -59,6 +59,7 @@ pub fn build_kit() -> Result<Mogu> {
     } else {
         builder = builder.bilibili()?;
     }
+    builder = builder.wechat_article()?;
     builder.build()
 }
 

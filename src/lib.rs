@@ -20,6 +20,10 @@ pub mod bilibili {
     pub use crate::platforms::bilibili::*;
 }
 
+pub mod wechat_article {
+    pub use crate::platforms::wechat_article::*;
+}
+
 pub use auth::{
     CookieCredential, CredentialStatus, cookie_value, query_string_to_cookie_header,
     remove_dotenv_var, upsert_dotenv_var,
@@ -32,7 +36,8 @@ pub use model::{
 pub use platforms::bilibili::REVIEWED_BILIBILI_MEDIA_HOSTS;
 pub use platforms::douyin::REVIEWED_DOUYIN_MEDIA_HOSTS;
 pub use platforms::wechat::REVIEWED_WECHAT_MEDIA_HOSTS;
+pub use platforms::wechat_article::REVIEWED_WECHAT_ARTICLE_MEDIA_HOSTS;
 pub use platforms::{
     BilibiliResolver, DouyinResolver, PLATFORM_SPECS, Platform, PlatformResolver, PlatformSpec,
-    WechatResolver, platform_spec,
+    WechatArticleResolver, WechatResolver, platform_spec,
 };

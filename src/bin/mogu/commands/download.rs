@@ -1,11 +1,12 @@
 //! Resolve and download subcommands.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mogu::{
     ContentKind, MediaSource, ResolvedPost, Result,
     media::{DownloadedMedia, MediaDownloader},
 };
+use url::Url;
 
 use crate::{
     args::Prefer,
@@ -148,7 +149,7 @@ pub async fn download(
     // Images are independent; video variants are fallbacks.
     let strategy = download_strategy(post.kind, chosen.len(), chosen[0].0)?;
     if strategy == DownloadStrategy::IndependentSet {
-        return download_many(human, &post, &downloader, &chosen, json).await;
+        return download_many(human, &post, &downloader, &chosen, json, &dir).await;
     }
 
     let sources = chosen;
@@ -217,24 +218,28 @@ pub async fn download(
             )
             .await;
     }
+    let local_images = sources
+        .first()
+        .and_then(|(_, source)| {
+            path.file_name()
+                .map(|name| vec![(&source.url, name.to_string_lossy().into_owned())])
+        })
+        .unwrap_or_default();
+    let text_path = write_article_markdown(&post, &dir, &local_images)?;
+    if human && let Some(text_path) = &text_path {
+        ui::ok("text", text_path.display().to_string());
+    }
 
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "platform": post.platform,
-                "post_id": post.post_id,
-                "title": post.display_title(),
-                "path": path,
-                "bytes": bytes,
-                "skipped": skipped,
-                "source_count": post.media_sources().count(),
-            })
-        );
+        let files = [(path.clone(), bytes, skipped)];
+        print_download_json(&post, &files, &text_path)?;
     } else if !human {
         print_post_summary(&post);
         let verb = if skipped { "exists" } else { "saved" };
         println!("{verb}: {} ({} bytes)", path.display(), bytes);
+        if let Some(text_path) = &text_path {
+            println!("text: {}", text_path.display());
+        }
     }
     Ok(())
 }
@@ -268,6 +273,7 @@ async fn download_many(
     downloader: &MediaDownloader,
     sources: &[(usize, &MediaSource)],
     json: bool,
+    directory: &Path,
 ) -> Result<()> {
     let total_files = sources.len();
     let download_spin = if human {
@@ -351,30 +357,115 @@ async fn download_many(
         };
         spinner.finish_ok(action, detail).await;
     }
+    let local_images = sources
+        .iter()
+        .zip(&paths)
+        .filter_map(|((_, source), (path, _, _))| {
+            path.file_name()
+                .map(|name| (&source.url, name.to_string_lossy().into_owned()))
+        })
+        .collect::<Vec<_>>();
+    let text_path = write_article_markdown(post, directory, &local_images)?;
+    if human && let Some(text_path) = &text_path {
+        ui::ok("text", text_path.display().to_string());
+    }
 
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "platform": post.platform,
-                "post_id": post.post_id,
-                "title": post.display_title(),
-                "kind": post.kind,
-                "files": paths.iter().map(|(p, b, s)| serde_json::json!({
-                    "path": p,
-                    "bytes": b,
-                    "skipped": s,
-                })).collect::<Vec<_>>(),
-            })
-        );
+        print_download_json(post, &paths, &text_path)?;
     } else if !human {
         print_post_summary(post);
         for (path, bytes, was_skipped) in &paths {
             let verb = if *was_skipped { "exists" } else { "saved" };
             println!("{verb}: {} ({} bytes)", path.display(), bytes);
         }
+        if let Some(text_path) = &text_path {
+            println!("text: {}", text_path.display());
+        }
     }
     Ok(())
+}
+
+/// Prints a stable download result with one entry per saved file.
+fn print_download_json(
+    post: &ResolvedPost,
+    files: &[(PathBuf, u64, bool)],
+    content_path: &Option<PathBuf>,
+) -> Result<()> {
+    let value = serde_json::json!({
+        "platform": post.platform,
+        "post_id": post.post_id,
+        "title": post.display_title(),
+        "kind": post.kind,
+        "canonical_url": post.canonical_url.as_str(),
+        "cover_url": post.cover_url.as_ref().map(|url| url.as_str().to_owned()),
+        "file_stem": post.download_file_stem(),
+        "source_count": post.media_sources().count(),
+        "content_path": content_path,
+        "files": files.iter().map(|(path, bytes, skipped)| serde_json::json!({
+            "path": path,
+            "bytes": bytes,
+            "skipped": skipped,
+        })).collect::<Vec<_>>(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(mogu::Error::Serialization)?
+    );
+    Ok(())
+}
+
+/// Writes the article body as a private Markdown sidecar next to the media.
+/// Downloaded images are rewritten from their remote URLs to local filenames.
+fn write_article_markdown(
+    post: &ResolvedPost,
+    directory: &Path,
+    local_images: &[(&Url, String)],
+) -> Result<Option<PathBuf>> {
+    let Some(content) = post.content.as_deref() else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(directory).map_err(|source| mogu::Error::Storage {
+        path: directory.to_owned(),
+        source,
+    })?;
+    let path = directory.join(format!("{}.md", post.download_file_stem()));
+    let mut body = String::with_capacity(content.len() + 64);
+    body.push_str("# ");
+    body.push_str(&post.display_title());
+    body.push_str("\n\n");
+    body.push_str(content);
+    // Replace longest URLs first so URLs sharing a prefix cannot partially
+    // clobber each other. Images that were not downloaded keep their URL.
+    let mut replacements = local_images.to_vec();
+    replacements.sort_by_key(|(url, _)| std::cmp::Reverse(url.as_str().len()));
+    for (url, name) in replacements {
+        body = body.replace(url.as_str(), &name);
+    }
+    body.push('\n');
+    write_private_file(&path, body.as_bytes())?;
+    Ok(Some(path))
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::{io::Write as _, os::unix::fs::OpenOptionsExt};
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|source| mogu::Error::Storage {
+            path: path.to_owned(),
+            source,
+        })?;
+    file.write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|source| mogu::Error::Storage {
+            path: path.to_owned(),
+            source,
+        })
 }
 
 async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
@@ -407,5 +498,53 @@ mod tests {
             download_strategy(ContentKind::Video, 3, 7).unwrap(),
             DownloadStrategy::PlayableFallback
         );
+    }
+
+    #[test]
+    fn writes_article_markdown_with_local_images_and_private_permissions() {
+        use mogu::{MediaSourceKind, PlatformId, VideoCodec};
+        use url::Url;
+
+        let directory =
+            std::env::temp_dir().join(format!("mogu-article-text-{}", uuid::Uuid::new_v4()));
+        let image_url =
+            Url::parse("https://mmbiz.qpic.cn/mmbiz_jpg/example/640?wx_fmt=jpeg&from=appmsg")
+                .unwrap();
+        let source = MediaSource {
+            url: image_url.clone(),
+            codec: VideoCodec::Unknown,
+            provenance: MediaSourceKind::Direct,
+            width: None,
+            height: None,
+            size_hint: None,
+            decode_key: None,
+            label: None,
+            bitrate_bps: None,
+        };
+        let post = ResolvedPost::new_image_set(
+            PlatformId::WechatArticle,
+            "post-id",
+            Url::parse("https://mp.weixin.qq.com/s/Example123").unwrap(),
+            Some("文章标题".into()),
+            None,
+            vec![source],
+        )
+        .unwrap()
+        .with_content(Some(format!("正文内容\n\n![图片]({image_url})\n\n结尾")));
+
+        let local_images = [(&image_url, "WechatArticle_post-id.jpg".to_owned())];
+        let path = write_article_markdown(&post, &directory, &local_images)
+            .unwrap()
+            .expect("expected a Markdown sidecar");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# 文章标题\n\n正文内容\n\n![图片](WechatArticle_post-id.jpg)\n\n结尾\n"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }

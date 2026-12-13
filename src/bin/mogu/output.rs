@@ -40,13 +40,17 @@ pub async fn stream_post_header(post: &ResolvedPost) {
 }
 
 fn summary_rows(post: &ResolvedPost) -> Vec<(String, String)> {
-    vec![
+    let mut rows = vec![
         ("platform".into(), post.platform.to_string()),
         ("post_id".into(), post.post_id.clone()),
         ("title".into(), ui::one_line(&post.display_title(), 100)),
         ("kind".into(), format!("{:?}", post.kind)),
         ("canonical".into(), post.canonical_url.as_str().to_owned()),
-    ]
+    ];
+    if let Some(content) = post.content.as_deref() {
+        rows.push(("content".into(), ui::one_line(content, 100)));
+    }
+    rows
 }
 
 pub fn print_post_json(post: &ResolvedPost) -> Result<()> {
@@ -63,6 +67,10 @@ pub fn print_post_json(post: &ResolvedPost) -> Result<()> {
         "kind": post.kind,
         "canonical_url": post.canonical_url.as_str(),
         "cover_url": post.cover_url.as_ref().map(|u| u.as_str().to_owned()),
+        "file_stem": post.download_file_stem(),
+        "source_count": sources.len(),
+        "content": post.content,
+        "content_format": post.content.as_ref().map(|_| "markdown"),
         "sources": sources,
     });
     println!(

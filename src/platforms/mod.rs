@@ -13,10 +13,12 @@ pub mod bilibili;
 pub mod douyin;
 pub(crate) mod util;
 pub mod wechat;
+pub mod wechat_article;
 
 pub use bilibili::BilibiliResolver;
 pub use douyin::DouyinResolver;
 pub use wechat::WechatResolver;
+pub use wechat_article::WechatArticleResolver;
 
 /// Static routing and download policy for one platform.
 #[derive(Clone, Copy)]
@@ -86,7 +88,12 @@ impl std::fmt::Debug for PlatformSpec {
 }
 
 /// Registration order used for share-text matching.
-pub const PLATFORM_SPECS: &[&PlatformSpec] = &[&wechat::SPEC, &douyin::SPEC, &bilibili::SPEC];
+pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
+    &wechat::SPEC,
+    &douyin::SPEC,
+    &bilibili::SPEC,
+    &wechat_article::SPEC,
+];
 
 /// Returns the registered spec for a stable platform id.
 pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
@@ -94,6 +101,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Wechat => &wechat::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Bilibili => &bilibili::SPEC,
+        PlatformId::WechatArticle => &wechat_article::SPEC,
     }
 }
 
@@ -125,6 +133,7 @@ pub enum Platform {
     Wechat(WechatResolver),
     Douyin(DouyinResolver),
     Bilibili(BilibiliResolver),
+    WechatArticle(WechatArticleResolver),
 }
 
 impl Platform {
@@ -133,6 +142,7 @@ impl Platform {
             Self::Wechat(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Bilibili(resolver) => resolver.spec(),
+            Self::WechatArticle(resolver) => resolver.spec(),
         }
     }
 
@@ -159,6 +169,7 @@ impl Platform {
             Self::Wechat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::WechatArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
 
@@ -167,6 +178,7 @@ impl Platform {
             Self::Wechat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::WechatArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
 
@@ -187,6 +199,13 @@ impl Platform {
     pub fn as_bilibili(&self) -> Option<&BilibiliResolver> {
         match self {
             Self::Bilibili(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_wechat_article(&self) -> Option<&WechatArticleResolver> {
+        match self {
+            Self::WechatArticle(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -226,6 +245,13 @@ mod tests {
         let url = extract_share_url("https://www.bilibili.com/video/BV1GJ411x7h7")
             .expect("bilibili url should match");
         assert!(url.as_str().contains("BV1GJ411x7h7"));
+    }
+
+    #[test]
+    fn extract_share_url_accepts_wechat_article() {
+        let url = extract_share_url("https://mp.weixin.qq.com/s/AbCdEf123456?scene=1")
+            .expect("wechat article url should match");
+        assert_eq!(url.as_str(), "https://mp.weixin.qq.com/s/AbCdEf123456");
     }
 
     #[test]
