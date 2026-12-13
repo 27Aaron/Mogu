@@ -15,11 +15,14 @@
   `mogu doctor`，以及 Bilibili 與微信視頻號的 QR Code 登入輔助命令。
 - 文章類平台會在已下載的圖片旁額外產生 Markdown 檔，並把圖片連結改寫為本機
   檔案。
+- `tests/architecture.rs` 現在會固定平台的字母序與白名單的排序，兩者一旦漂移
+  就會讓 CI 失敗。
 
 ### 變更
 
 - `PlatformId::ALL`、`PLATFORM_SPECS` 與 README 平台表格一律依
   `PlatformId::as_str` 的字母序排列。
+- `MediaSourceKind` 與 `ContentKind` 的變體改為字母序。
 - 最低支援的 Rust 版本提升至 1.99.1。
 
 ### 修正
