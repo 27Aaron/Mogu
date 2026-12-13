@@ -8,7 +8,7 @@ pub(super) const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS 
 /// Reviewed media hosts. Current posts serve body images from the reviewed
 /// `img.wangmoyu.com` CDN; relative images resolve to `jandan.net`, and legacy
 /// posts use `*.jandan.net` image subdomains.
-pub const REVIEWED_MEDIA_HOSTS: &[&str] = &["img.wangmoyu.com", "jandan.net", ".jandan.net"];
+pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[".jandan.net", "img.wangmoyu.com", "jandan.net"];
 
 pub const REVIEWED_JANDAN_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;
 

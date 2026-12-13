@@ -5,7 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use mogu::PlatformId;
+use mogu::{
+    PLATFORM_SPECS, PlatformId, REVIEWED_BILIBILI_MEDIA_HOSTS, REVIEWED_DOUYIN_MEDIA_HOSTS,
+    REVIEWED_JANDAN_MEDIA_HOSTS, REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS,
+    REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
+};
 
 const REQUIRED_MODULES: &[&str] = &[
     "mod.rs",
@@ -39,6 +43,41 @@ fn every_platform_adapter_has_the_standard_modules() {
 #[test]
 fn media_does_not_depend_on_platforms() {
     assert_no_source_contains("src/media", "crate::platforms");
+}
+
+#[test]
+fn platform_ids_are_registered_in_alphabetical_order() {
+    let ids = PlatformId::ALL.map(|id| id.as_str());
+    let mut sorted = ids;
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted, "PlatformId::ALL must stay alphabetical");
+
+    let registered = PLATFORM_SPECS
+        .iter()
+        .map(|spec| spec.id().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(registered, ids.to_vec());
+}
+
+#[test]
+fn reviewed_media_hosts_are_sorted() {
+    for (id, hosts) in [
+        (PlatformId::Bilibili, REVIEWED_BILIBILI_MEDIA_HOSTS),
+        (PlatformId::Douyin, REVIEWED_DOUYIN_MEDIA_HOSTS),
+        (PlatformId::Jandan, REVIEWED_JANDAN_MEDIA_HOSTS),
+        (
+            PlatformId::WeixinArticle,
+            REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS,
+        ),
+        (
+            PlatformId::WeixinChannels,
+            REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
+        ),
+    ] {
+        let mut sorted = hosts.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(hosts, sorted.as_slice(), "{} hosts must stay sorted", id);
+    }
 }
 
 #[test]
