@@ -86,6 +86,10 @@ See [the platform adapter guide](./docs/adding-platform.md) when adding a platfo
 
 - [ParseHub](https://github.com/z-mio/ParseHub)
 
+## Changelog
+
+[CHANGELOG.md](./CHANGELOG.md)
+
 ## License
 
 [MIT](./LICENSE)
