@@ -1,6 +1,6 @@
 use mogu::{
     PlatformId,
-    bilibili::{BilibiliResolver, extract_share_url},
+    bilibili::{BilibiliResolver, QrLoginSession, extract_share_url},
 };
 
 const SAMPLE_SHARE: &str = "https://www.bilibili.com/video/BV1GJ411x7h7";
@@ -12,6 +12,21 @@ fn extracts_bilibili_share_text_without_network_access() {
         .expect("Bilibili URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE);
+}
+
+#[test]
+fn qr_login_session_debug_output_omits_the_login_url_and_key() {
+    // Polling with this key hands out the session cookies, so neither value
+    // may reach a log through `Debug`.
+    let session = QrLoginSession {
+        url: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=8b4e2c7f9d3a41e6&from=".to_owned(),
+        qrcode_key: "8b4e2c7f9d3a41e6".to_owned(),
+    };
+    let debug = format!("{session:?}");
+
+    assert!(debug.contains("<redacted>"));
+    assert!(!debug.contains("8b4e2c7f9d3a41e6"));
+    assert!(!debug.contains("passport.bilibili.com"));
 }
 
 #[tokio::test]

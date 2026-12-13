@@ -1,6 +1,10 @@
 //! Bilibili Passport QR login and session-cookie exchange.
 
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    future::Future,
+    sync::OnceLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use reqwest::{
     Client,
@@ -36,12 +40,25 @@ const KEEP_COOKIE_NAMES: &[&str] = &[
 ];
 
 /// Active Bilibili QR session.
-#[derive(Debug, Clone)]
+///
+/// The login URL embeds the QR key and polling with that key returns the
+/// session cookies, so neither may reach [`Debug`](std::fmt::Debug).
+#[derive(Clone)]
 pub struct QrLoginSession {
     /// URL encoded in the QR code.
     pub url: String,
     /// Key used to poll login status.
     pub qrcode_key: String,
+}
+
+impl std::fmt::Debug for QrLoginSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("QrLoginSession")
+            .field("url", &"<redacted>")
+            .field("qrcode_key", &"<redacted>")
+            .finish()
+    }
 }
 
 /// QR login state.
@@ -68,7 +85,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登入請求逾時", "無法連接嗶哩嗶哩登入服務"))?;
+        .map_err(|error| map_network_error(&error, "登入請求逾時", "無法連線嗶哩嗶哩登入服務"))?;
 
     if !response.status().is_success() {
         return Err(Error::Network(format!(
@@ -78,7 +95,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
     }
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登入請求逾時", "無法連接嗶哩嗶哩登入服務")
+        map_network_error(error, "登入請求逾時", "無法連線嗶哩嗶哩登入服務")
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -132,7 +149,7 @@ pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登入輪詢逾時", "無法連接嗶哩嗶哩登入服務"))?;
+        .map_err(|error| map_network_error(&error, "登入輪詢逾時", "無法連線嗶哩嗶哩登入服務"))?;
 
     if !response.status().is_success() {
         return Err(Error::Network(format!(
@@ -145,7 +162,7 @@ pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
     let mut pairs = set_cookie_pairs(response.headers());
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登入輪詢逾時", "無法連接嗶哩嗶哩登入服務")
+        map_network_error(error, "登入輪詢逾時", "無法連線嗶哩嗶哩登入服務")
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -182,35 +199,99 @@ pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
     }
 }
 
+/// Consecutive failed polls tolerated before the wait gives up early.
+const MAX_CONSECUTIVE_POLL_FAILURES: u32 = 5;
+
 /// Waits for QR success, expiry, or timeout.
+///
+/// A transient poll failure (timeout, 5xx, an unexpected body) does not end the
+/// wait: the QR code stays valid, so polling resumes until the deadline. Only a
+/// definitive state or a persistent failure stops it early.
 pub async fn wait_web_qr_login(
     qrcode_key: &str,
     poll_interval: Duration,
     overall_timeout: Duration,
 ) -> Result<CookieCredential> {
+    wait_for_login(poll_interval, overall_timeout, || {
+        poll_web_qr_login(qrcode_key)
+    })
+    .await
+}
+
+/// What the wait loop does after one poll.
+enum PollStep {
+    /// Keep polling; the error is returned if time runs out while it persists.
+    Continue(Option<Error>),
+    /// Stop waiting and return this result.
+    Finish(Result<CookieCredential>),
+}
+
+/// Decides what to do after one poll.
+///
+/// A lone failure must not end an interactive login: the user may not have
+/// scanned yet, so only a definitive state or too many failures in a row ends
+/// the wait. `consecutive_failures` counts the failure being decided.
+fn poll_step(outcome: Result<QrPollStatus>, consecutive_failures: u32) -> PollStep {
+    match outcome {
+        Ok(QrPollStatus::Success(cookie)) => PollStep::Finish(Ok(cookie)),
+        Ok(QrPollStatus::Expired) => {
+            PollStep::Finish(Err(Error::Network("QR Code 已過期，請重新執行登入".into())))
+        }
+        Ok(QrPollStatus::WaitingScan | QrPollStatus::WaitingConfirm) => PollStep::Continue(None),
+        Err(error)
+            if is_transient_poll_error(&error)
+                && consecutive_failures < MAX_CONSECUTIVE_POLL_FAILURES =>
+        {
+            PollStep::Continue(Some(error))
+        }
+        Err(error) => PollStep::Finish(Err(error)),
+    }
+}
+
+/// A poll failure is transient when the same request can succeed later, such
+/// as a connection problem or an unexpected response. Anything else (an invalid
+/// key, for instance) is a configuration problem that polling cannot fix.
+fn is_transient_poll_error(error: &Error) -> bool {
+    matches!(error, Error::Network(_) | Error::UpstreamChanged)
+}
+
+async fn wait_for_login<F, Fut>(
+    poll_interval: Duration,
+    overall_timeout: Duration,
+    mut poll: F,
+) -> Result<CookieCredential>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<QrPollStatus>>,
+{
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
         .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
+    let scan_timeout = || Error::Network("QR Code 掃描逾時".into());
     let mut confirmed = false;
+    let mut consecutive_failures = 0;
+    let mut last_error = None;
     loop {
         if tokio::time::Instant::now() >= deadline {
-            return Err(Error::Network("QR Code 掃描逾時".into()));
+            // Report what actually went wrong last instead of a bare timeout.
+            return Err(last_error.unwrap_or_else(scan_timeout));
         }
-        match tokio::time::timeout_at(deadline, poll_web_qr_login(qrcode_key))
+        let outcome = tokio::time::timeout_at(deadline, poll())
             .await
-            .map_err(|_| Error::Network("QR Code 掃描逾時".into()))??
-        {
-            QrPollStatus::WaitingScan => {}
-            QrPollStatus::WaitingConfirm => {
-                if !confirmed {
-                    tracing::info!("bilibili qr: scanned, waiting for confirm");
-                    confirmed = true;
-                }
-            }
-            QrPollStatus::Expired => {
-                return Err(Error::Network("QR Code 已過期，請重新執行登入".into()));
-            }
-            QrPollStatus::Success(cookie) => return Ok(cookie),
+            .unwrap_or_else(|_| Err(scan_timeout()));
+        let waiting_confirm = matches!(outcome, Ok(QrPollStatus::WaitingConfirm));
+        consecutive_failures = if outcome.is_err() {
+            consecutive_failures + 1
+        } else {
+            0
+        };
+        match poll_step(outcome, consecutive_failures) {
+            PollStep::Continue(error) => last_error = error,
+            PollStep::Finish(result) => return result,
+        }
+        if waiting_confirm && !confirmed {
+            tracing::info!("bilibili qr: scanned, waiting for confirm");
+            confirmed = true;
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         tokio::time::sleep(poll_interval.min(remaining)).await;
@@ -291,28 +372,125 @@ fn merge_query_session_pairs(success_url: &str, pairs: &mut Vec<(String, String)
 }
 
 fn set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
+    let now = SystemTime::now();
     let mut out = Vec::new();
     for value in headers.get_all(SET_COOKIE) {
         let Ok(raw) = value.to_str() else {
             continue;
         };
-        let first = raw.split(';').next().unwrap_or("").trim();
+        // Trim the pair as before: a stray space would otherwise become part
+        // of the cookie value.
+        let (first, attributes) = match raw.split_once(';') {
+            Some((first, attributes)) => (first.trim(), attributes),
+            None => (raw.trim(), ""),
+        };
         let Some((name, val)) = first.split_once('=') else {
             continue;
         };
         let name = name.trim();
-        if name.is_empty() {
+        // A deletion carries no session, and storing it would shadow a valid
+        // value from the same response.
+        if name.is_empty() || is_deletion_cookie(val, attributes, now) {
             continue;
         }
         if KEEP_COOKIE_NAMES
             .iter()
             .any(|keep| keep.eq_ignore_ascii_case(name))
-            || name.eq_ignore_ascii_case("SESSDATA")
         {
             upsert_pair(&mut out, name.to_owned(), val.to_owned());
         }
     }
     out
+}
+
+/// Returns whether a `Set-Cookie` value or its attributes delete the cookie
+/// instead of setting it.
+fn is_deletion_cookie(value: &str, attributes: &str, now: SystemTime) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    for attribute in attributes.split(';') {
+        let (name, attribute_value) = attribute
+            .trim()
+            .split_once('=')
+            .map_or((attribute.trim(), ""), |(name, value)| {
+                (name.trim(), value.trim())
+            });
+        if name.eq_ignore_ascii_case("max-age") {
+            if let Ok(seconds) = attribute_value.parse::<i64>()
+                && seconds <= 0
+            {
+                return true;
+            }
+        } else if name.eq_ignore_ascii_case("expires")
+            && parse_http_date(attribute_value).is_some_and(|expires| expires <= now)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Parses the three HTTP-date formats of RFC 7231 §7.1.1.1 into a `SystemTime`.
+///
+/// An unrecognised format yields `None`, which keeps the cookie: a date this
+/// cannot read is never treated as proof of deletion.
+fn parse_http_date(raw: &str) -> Option<SystemTime> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tokens: Vec<&str> = raw
+        .split([' ', '-'])
+        .map(|token| token.trim_end_matches(','))
+        .filter(|token| !token.is_empty())
+        .collect();
+    let month_at = tokens
+        .iter()
+        .position(|token| MONTHS.iter().any(|month| month.eq_ignore_ascii_case(token)))?;
+    // IMF-fixdate and RFC 850 put the month third; asctime puts it second.
+    let (day_at, time_at, year_at) = match month_at {
+        2 => (1, 4, 3),
+        1 => (2, 3, 4),
+        _ => return None,
+    };
+    let month = MONTHS
+        .iter()
+        .position(|month| month.eq_ignore_ascii_case(tokens[month_at]))?
+        + 1;
+    let number = |index: usize| tokens.get(index)?.parse::<u64>().ok();
+    let day = number(day_at)?;
+    let mut year = number(year_at)?;
+    let time_of_day = parse_hms(tokens.get(time_at)?)?;
+    if year < 100 {
+        // RFC 850 writes two-digit years.
+        year += if year < 70 { 2000 } else { 1900 };
+    }
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let seconds = days_from_civil(year as i64, month, day) * 86_400 + i64::from(time_of_day);
+    Some(UNIX_EPOCH + Duration::from_secs(seconds.max(0) as u64))
+}
+
+/// Returns seconds since midnight for an `HH:MM:SS` field.
+fn parse_hms(raw: &str) -> Option<u32> {
+    let mut parts = raw.split(':');
+    let hour = parts.next()?.parse::<u32>().ok()?;
+    let minute = parts.next()?.parse::<u32>().ok()?;
+    let second = parts.next()?.parse::<u32>().ok()?;
+    (hour < 24 && minute < 60 && second < 60 && parts.next().is_none())
+        .then_some(hour * 3_600 + minute * 60 + second)
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date.
+fn days_from_civil(year: i64, month: usize, day: u64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year =
+        (153 * (if month > 2 { month - 3 } else { month + 9 }) as i64 + 2) / 5 + day as i64 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn merge_pairs(into: &mut Vec<(String, String)>, from: Vec<(String, String)>) {
@@ -490,5 +668,259 @@ mod tests {
     fn cookie_pair_serialization_rejects_delimiter_injection() {
         let pairs = vec![("SESSDATA".to_owned(), "secret; injected=1".to_owned())];
         assert!(credential_from_pairs(&pairs).is_err());
+    }
+
+    fn qr_session() -> QrLoginSession {
+        QrLoginSession {
+            url: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=8b4e2c7f9d3a41e6&from=".into(),
+            qrcode_key: "8b4e2c7f9d3a41e6".into(),
+        }
+    }
+
+    #[test]
+    fn qr_session_debug_redacts_the_login_url_and_key() {
+        let debug = format!("{:?}", qr_session());
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("8b4e2c7f9d3a41e6"));
+        assert!(!debug.contains("passport.bilibili.com"));
+        assert!(!debug.contains("h5-app/passport/login/scan"));
+    }
+
+    fn session_cookie() -> QrPollStatus {
+        QrPollStatus::Success(CookieCredential::new("SESSDATA=session-secret").unwrap())
+    }
+
+    /// Runs the wait loop over a scripted poll sequence on real (millisecond)
+    /// time and returns its result with the number of polls made.
+    async fn wait_with(outcomes: Vec<Result<QrPollStatus>>) -> (Result<CookieCredential>, u32) {
+        let mut outcomes = outcomes.into_iter();
+        let mut polls = 0;
+        let result = wait_for_login(Duration::from_millis(1), Duration::from_secs(30), || {
+            polls += 1;
+            std::future::ready(
+                outcomes
+                    .next()
+                    .unwrap_or_else(|| Err(Error::Config("unexpected extra poll".into()))),
+            )
+        })
+        .await;
+        (result, polls)
+    }
+
+    #[tokio::test]
+    async fn transient_poll_failures_do_not_end_the_wait() {
+        let (result, polls) = wait_with(vec![
+            Err(Error::Network("登入輪詢回傳 HTTP 503".into())),
+            Err(Error::UpstreamChanged),
+            Ok(QrPollStatus::WaitingScan),
+            Err(Error::Network("登入輪詢逾時".into())),
+            Ok(QrPollStatus::WaitingConfirm),
+            Ok(session_cookie()),
+        ])
+        .await;
+        assert!(result.unwrap().as_str().contains("SESSDATA=session-secret"));
+        assert_eq!(polls, 6);
+    }
+
+    #[tokio::test]
+    async fn failure_cap_counts_consecutive_failures_only() {
+        let blip = || Err(Error::Network("登入輪詢逾時".into()));
+        let (result, polls) = wait_with(vec![
+            blip(),
+            blip(),
+            blip(),
+            blip(),
+            Ok(QrPollStatus::WaitingScan),
+            blip(),
+            blip(),
+            blip(),
+            blip(),
+            Ok(session_cookie()),
+        ])
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(polls, 10);
+    }
+
+    #[tokio::test]
+    async fn persistent_poll_failures_stop_at_the_cap() {
+        // A window far longer than the cap proves the loop stopped on its own.
+        let mut polls = 0;
+        let result = wait_for_login(Duration::from_millis(1), Duration::from_secs(30), || {
+            polls += 1;
+            std::future::ready(Err(Error::Network("登入輪詢逾時".into())))
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::Network(message)) if message == "登入輪詢逾時"
+        ));
+        assert_eq!(polls, MAX_CONSECUTIVE_POLL_FAILURES);
+    }
+
+    #[tokio::test]
+    async fn definitive_poll_errors_return_without_retrying() {
+        let (result, polls) =
+            wait_with(vec![Err(Error::Config("qrcode_key 格式無效".into()))]).await;
+        assert!(matches!(
+            result,
+            Err(Error::Config(message)) if message == "qrcode_key 格式無效"
+        ));
+        assert_eq!(polls, 1);
+    }
+
+    #[tokio::test]
+    async fn expired_qr_codes_return_without_retrying() {
+        let (result, polls) = wait_with(vec![Ok(QrPollStatus::Expired)]).await;
+        assert!(matches!(
+            result,
+            Err(Error::Network(message)) if message == "QR Code 已過期，請重新執行登入"
+        ));
+        assert_eq!(polls, 1);
+    }
+
+    #[tokio::test]
+    async fn deadline_reports_the_last_poll_error() {
+        // 5 ms polls over a 20 ms window stay below the failure cap.
+        let mut polls = 0;
+        let result = wait_for_login(Duration::from_millis(5), Duration::from_millis(20), || {
+            polls += 1;
+            std::future::ready(Err(Error::UpstreamChanged))
+        })
+        .await;
+        assert!(matches!(result, Err(Error::UpstreamChanged)));
+        assert!(polls >= 1, "the failing poll must have run");
+    }
+
+    #[tokio::test]
+    async fn deadline_without_failures_is_a_scan_timeout() {
+        let result = wait_for_login(Duration::from_millis(2), Duration::from_millis(10), || {
+            std::future::ready(Ok(QrPollStatus::WaitingScan))
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::Network(message)) if message == "QR Code 掃描逾時"
+        ));
+    }
+
+    #[test]
+    fn poll_steps_separate_definitive_states_from_transient_failures() {
+        let cap = MAX_CONSECUTIVE_POLL_FAILURES;
+        assert!(matches!(
+            poll_step(Ok(QrPollStatus::WaitingScan), 0),
+            PollStep::Continue(None)
+        ));
+        assert!(matches!(
+            poll_step(Ok(QrPollStatus::WaitingConfirm), cap),
+            PollStep::Continue(None)
+        ));
+        assert!(matches!(
+            poll_step(Ok(QrPollStatus::Expired), 0),
+            PollStep::Finish(Err(Error::Network(_)))
+        ));
+        assert!(matches!(
+            poll_step(Ok(session_cookie()), 0),
+            PollStep::Finish(Ok(_))
+        ));
+        assert!(matches!(
+            poll_step(Err(Error::UpstreamChanged), cap - 1),
+            PollStep::Continue(Some(Error::UpstreamChanged))
+        ));
+        assert!(matches!(
+            poll_step(Err(Error::Network(String::new())), cap),
+            PollStep::Finish(Err(Error::Network(_)))
+        ));
+        assert!(matches!(
+            poll_step(Err(Error::Config(String::new())), 1),
+            PollStep::Finish(Err(Error::Config(_)))
+        ));
+    }
+
+    fn pairs_from_cookies(cookies: &[&str]) -> Vec<(String, String)> {
+        let mut headers = HeaderMap::new();
+        for cookie in cookies {
+            headers.append(SET_COOKIE, HeaderValue::from_str(cookie).unwrap());
+        }
+        set_cookie_pairs(&headers)
+    }
+
+    const SESSION_COOKIE: &str = "SESSDATA=secret%2C19; Path=/; Domain=.bilibili.com; \
+        Expires=Fri, 01 Jan 2100 00:00:00 GMT; HttpOnly";
+    const DELETION_COOKIE: &str = "SESSDATA=; Path=/; Domain=.bilibili.com; \
+        Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly";
+
+    #[test]
+    fn deletion_cookies_never_shadow_a_valid_value_in_either_order() {
+        for cookies in [
+            [SESSION_COOKIE, DELETION_COOKIE],
+            [DELETION_COOKIE, SESSION_COOKIE],
+        ] {
+            let pairs = pairs_from_cookies(&cookies);
+            assert_eq!(pairs, [("SESSDATA".to_owned(), "secret%2C19".to_owned())]);
+            assert!(has_sessdata(&pairs));
+        }
+    }
+
+    #[test]
+    fn a_later_deletion_hop_keeps_the_collected_session() {
+        let mut pairs = pairs_from_cookies(&[SESSION_COOKIE]);
+        merge_pairs(&mut pairs, pairs_from_cookies(&[DELETION_COOKIE]));
+        assert!(has_sessdata(&pairs));
+    }
+
+    #[test]
+    fn expired_and_max_age_cookies_are_deletions() {
+        for cookie in [
+            "SESSDATA=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "SESSDATA=deleted; Max-Age=0",
+            "SESSDATA=deleted; max-age=-1",
+            "bili_jct=; Path=/",
+        ] {
+            assert!(pairs_from_cookies(&[cookie]).is_empty(), "{cookie}");
+        }
+        assert_eq!(
+            pairs_from_cookies(&["bili_jct=csrf; Max-Age=3600"]),
+            [("bili_jct".to_owned(), "csrf".to_owned())]
+        );
+        // Attribute spacing must not hide a deletion.
+        assert!(
+            pairs_from_cookies(&[
+                "SESSDATA=deleted;Expires=Thu, 01 Jan 1970 00:00:00 GMT;Max-Age=0"
+            ])
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn cookie_pairs_keep_their_original_trimming() {
+        // A stray space must not become part of the credential.
+        assert_eq!(
+            pairs_from_cookies(&["SESSDATA=abc ; Path=/", " bili_jct=csrf; Path=/"]),
+            [
+                ("SESSDATA".to_owned(), "abc".to_owned()),
+                ("bili_jct".to_owned(), "csrf".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn http_dates_cover_the_rfc_7231_formats() {
+        let expected = UNIX_EPOCH + Duration::from_secs(784_111_777);
+        for raw in [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ] {
+            assert_eq!(parse_http_date(raw), Some(expected), "{raw}");
+        }
+        for raw in [
+            "",
+            "not a date",
+            "Sun, 99 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 25:00:00 GMT",
+        ] {
+            assert_eq!(parse_http_date(raw), None, "{raw}");
+        }
     }
 }
