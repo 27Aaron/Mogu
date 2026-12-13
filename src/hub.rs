@@ -7,7 +7,8 @@ use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
-        self, BilibiliResolver, DouyinResolver, Platform, WechatArticleResolver, WechatResolver,
+        self, BilibiliResolver, DouyinResolver, JandanResolver, Platform, WechatArticleResolver,
+        WechatResolver,
     },
 };
 
@@ -38,6 +39,13 @@ impl MoguBuilder {
     pub fn wechat_article(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::WechatArticle(WechatArticleResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers anonymous Jandan resolution.
+    pub fn jandan(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Jandan(JandanResolver::new()?));
         Ok(self)
     }
 
@@ -77,14 +85,15 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers WeChat, Douyin, Bilibili, and WeChat article resolution in
-    /// default order.
+    /// Registers WeChat, Douyin, Bilibili, WeChat article, and Jandan
+    /// resolution in default order.
     pub fn new(wechat_yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .wechat(wechat_yuanbao_cookie)?
             .douyin()?
             .bilibili()?
             .wechat_article()?
+            .jandan()?
             .build()
     }
 
@@ -169,6 +178,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_wechat_article)
     }
 
+    pub fn jandan(&self) -> Option<&JandanResolver> {
+        self.platforms.iter().find_map(Platform::as_jandan)
+    }
+
     pub fn platforms(&self) -> &[Platform] {
         &self.platforms
     }
@@ -210,11 +223,12 @@ mod tests {
     }
 
     #[test]
-    fn new_registers_wechat_douyin_bilibili_and_wechat_article() {
+    fn new_registers_every_default_platform_in_order() {
         let hub = Mogu::new("hy_user=test; token=test").unwrap();
         assert!(hub.wechat().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.wechat_article().is_some());
+        assert!(hub.jandan().is_some());
         assert_eq!(
             hub.platforms()
                 .iter()
@@ -225,6 +239,7 @@ mod tests {
                 crate::PlatformId::Douyin,
                 crate::PlatformId::Bilibili,
                 crate::PlatformId::WechatArticle,
+                crate::PlatformId::Jandan,
             ]
         );
     }
