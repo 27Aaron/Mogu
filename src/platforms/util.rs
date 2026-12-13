@@ -9,6 +9,10 @@ use crate::{Error, Result};
 pub const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Default desktop browser User-Agent shared by web-facing platform adapters.
+pub(crate) const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
 /// Builds a resolver client with redirects disabled.
 pub fn resolver_http_client(timeout: Duration, config_error: &str) -> Result<Client> {
     Client::builder()
@@ -65,4 +69,20 @@ pub async fn read_body_limited(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// Rejects a schemeless host match that is embedded inside a larger token or URL path.
+pub(crate) fn is_embedded_match(input: &str, start: usize) -> bool {
+    input[..start]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '/'))
+}
+
+/// Rejects an identifier immediately followed by more identifier characters.
+pub(crate) fn has_identifier_suffix(input: &str, end: usize) -> bool {
+    input[end..]
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }

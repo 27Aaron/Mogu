@@ -2,8 +2,7 @@
 
 use crate::media::DownloadRequestIdentity;
 
-pub(super) const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 
 /// Reviewed media hosts. Current posts serve body images from the reviewed
 /// `img.wangmoyu.com` CDN; relative images resolve to `jandan.net`, and legacy
