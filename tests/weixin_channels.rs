@@ -99,7 +99,7 @@ async fn resolve_sample() -> ResolvedPost {
     };
 
     let resolver = WeixinChannelsResolver::new(cookie)
-        .unwrap_or_else(|_| panic!("failed to initialize the WeChat resolver"));
+        .unwrap_or_else(|_| panic!("failed to initialize the Weixin resolver"));
     resolver
         .resolve_text(SAMPLE_SHARE_URL)
         .await

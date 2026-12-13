@@ -1,4 +1,4 @@
-//! WeChat Channels platform adapter and media helpers.
+//! Weixin Channels platform adapter and media helpers.
 
 mod api;
 mod decrypt;
@@ -22,10 +22,10 @@ pub use login::{
 pub use resolver::{WeixinChannelsCredentialStatus, WeixinChannelsResolver, assess_yuanbao_cookie};
 pub use share::{derive_direct_media_url, extract_share_url};
 
-/// Static WeChat Channels adapter registration.
+/// Static Weixin Channels adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::WeixinChannels,
-    "needs YUANBAO_COOKIE (mogu wechat login)",
+    "needs YUANBAO_COOKIE (mogu weixin login)",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

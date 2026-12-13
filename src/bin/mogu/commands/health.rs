@@ -30,7 +30,7 @@ pub fn platforms(check: bool) -> Result<()> {
         ui::note("optional: BILIBILI_COOKIE or `mogu bilibili login` for higher quality");
     }
     if kit.weixin_channels().is_none() {
-        ui::note("set YUANBAO_COOKIE or run: mogu wechat login");
+        ui::note("set YUANBAO_COOKIE or run: mogu weixin login");
     }
     if check {
         print_health(&kit);
@@ -77,7 +77,7 @@ fn print_health(kit: &mogu::Mogu) {
         ui::note("douyin disabled");
     }
     match kit.weixin_channels() {
-        None => ui::note("weixin_channels disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
+        None => ui::note("weixin_channels disabled (no YUANBAO_COOKIE; run: mogu weixin login)"),
         Some(channels) => match channels.credential_status() {
             WeixinChannelsCredentialStatus::Present => {
                 ui::ok(
@@ -98,13 +98,13 @@ fn print_health(kit: &mogu::Mogu) {
     }
 }
 
-/// Runs WeChat QR login and saves `YUANBAO_COOKIE`.
-pub async fn wechat_login() -> Result<()> {
-    ui::note("requesting Yuanbao WeChat QR login…");
+/// Runs Weixin QR login and saves `YUANBAO_COOKIE`.
+pub async fn weixin_login() -> Result<()> {
+    ui::note("requesting Yuanbao Weixin QR login…");
     let session = weixin_channels::start_web_qr_login().await?;
     qr::print_yuanbao_qr(&session);
 
-    ui::note("open WeChat → scan → confirm");
+    ui::note("open Weixin → scan → confirm");
     ui::note("waiting for scan (timeout 180s)…");
     let cookie = weixin_channels::wait_web_qr_login(
         &session,
@@ -122,7 +122,7 @@ pub async fn wechat_login() -> Result<()> {
     Ok(())
 }
 
-pub fn wechat_logout() -> Result<()> {
+pub fn weixin_logout() -> Result<()> {
     let removed = config::clear_yuanbao_cookie()?;
     if removed {
         ui::ok("logout", "removed YUANBAO_COOKIE from .env.local");
@@ -132,11 +132,11 @@ pub fn wechat_logout() -> Result<()> {
     Ok(())
 }
 
-pub fn wechat_status() -> Result<()> {
+pub fn weixin_status() -> Result<()> {
     let kit = build_kit()?;
     match kit.weixin_channels() {
         None => {
-            ui::note("weixin_channels disabled — set YUANBAO_COOKIE or run: mogu wechat login");
+            ui::note("weixin_channels disabled — set YUANBAO_COOKIE or run: mogu weixin login");
         }
         Some(channels) => match channels.credential_status() {
             CredentialStatus::Present => {
