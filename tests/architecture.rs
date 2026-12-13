@@ -5,13 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mogu::{
-    PLATFORM_SPECS, PlatformId, REVIEWED_BILIBILI_MEDIA_HOSTS, REVIEWED_COOLAPK_MEDIA_HOSTS,
-    REVIEWED_DOUYIN_MEDIA_HOSTS, REVIEWED_JANDAN_MEDIA_HOSTS, REVIEWED_PIPIX_MEDIA_HOSTS,
-    REVIEWED_TIEBA_MEDIA_HOSTS, REVIEWED_TOUTIAO_MEDIA_HOSTS, REVIEWED_WEIBO_MEDIA_HOSTS,
-    REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS, REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
-    REVIEWED_ZUIYOU_MEDIA_HOSTS,
-};
+use mogu::{PLATFORM_SPECS, PlatformId};
 
 const REQUIRED_MODULES: &[&str] = &[
     "mod.rs",
@@ -63,29 +57,93 @@ fn platform_ids_are_registered_in_alphabetical_order() {
 
 #[test]
 fn reviewed_media_hosts_are_sorted() {
-    for (id, hosts) in [
-        (PlatformId::Bilibili, REVIEWED_BILIBILI_MEDIA_HOSTS),
-        (PlatformId::Coolapk, REVIEWED_COOLAPK_MEDIA_HOSTS),
-        (PlatformId::Douyin, REVIEWED_DOUYIN_MEDIA_HOSTS),
-        (PlatformId::Jandan, REVIEWED_JANDAN_MEDIA_HOSTS),
-        (PlatformId::Pipix, REVIEWED_PIPIX_MEDIA_HOSTS),
-        (PlatformId::Tieba, REVIEWED_TIEBA_MEDIA_HOSTS),
-        (PlatformId::Toutiao, REVIEWED_TOUTIAO_MEDIA_HOSTS),
-        (PlatformId::Weibo, REVIEWED_WEIBO_MEDIA_HOSTS),
-        (
-            PlatformId::WeixinArticle,
-            REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS,
-        ),
-        (
-            PlatformId::WeixinChannels,
-            REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
-        ),
-        (PlatformId::Zuiyou, REVIEWED_ZUIYOU_MEDIA_HOSTS),
-    ] {
+    for spec in PLATFORM_SPECS {
+        let hosts = spec.reviewed_media_hosts();
         let mut sorted = hosts.to_vec();
         sorted.sort_unstable();
-        assert_eq!(hosts, sorted.as_slice(), "{} hosts must stay sorted", id);
+        assert_eq!(
+            hosts,
+            sorted.as_slice(),
+            "{} hosts must stay sorted",
+            spec.id()
+        );
     }
+}
+
+#[test]
+fn readme_platform_tables_match_registered_platforms_in_order() {
+    let expected: Vec<&str> = PlatformId::ALL.iter().map(|id| id.as_str()).collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    for readme in ["README.md", "README.zh-TW.md"] {
+        let content = std::fs::read_to_string(root.join(readme)).unwrap();
+        let ids = extract_readme_platform_ids(&content);
+        assert_eq!(
+            ids, expected,
+            "{readme} platform table must list every PlatformId::ALL in alphabetical order"
+        );
+    }
+}
+
+#[test]
+fn live_integration_tests_are_ignored() {
+    let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+
+    for id in PlatformId::ALL {
+        let path = tests_dir.join(format!("{}.rs", id.as_str()));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if line.trim().starts_with("#[tokio::test") {
+                let prev = idx
+                    .checked_sub(1)
+                    .and_then(|i| lines.get(i))
+                    .copied()
+                    .unwrap_or("");
+                let next = lines.get(idx + 1).copied().unwrap_or("");
+                let ignored =
+                    prev.trim().starts_with("#[ignore") || next.trim().starts_with("#[ignore");
+                assert!(
+                    ignored,
+                    "{}:{} async live test must be marked #[ignore]",
+                    path.display(),
+                    idx + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn platforms_and_media_do_not_touch_dotenv_local() {
+    assert_no_source_contains("src/platforms", ".env.local");
+    assert_no_source_contains("src/media", ".env.local");
+}
+
+fn extract_readme_platform_ids(markdown: &str) -> Vec<&str> {
+    let mut ids = Vec::new();
+    let mut in_table = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("| --- |") {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let mut cols = trimmed.split('|').map(str::trim);
+        // Leading empty segment before first '|', then Platform name, then ID column.
+        if let Some(id_cell) = cols.nth(2)
+            && let Some(id) = id_cell.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
+        {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 #[test]
