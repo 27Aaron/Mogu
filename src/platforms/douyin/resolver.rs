@@ -36,7 +36,7 @@ const MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) 
     AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 
 fn map_douyin_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "抖音请求超时", "抖音网络请求失败")
+    map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
 }
 
 #[derive(Clone)]
@@ -58,7 +58,7 @@ impl std::fmt::Debug for DouyinResolver {
 impl DouyinResolver {
     pub fn new() -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "无法初始化抖音 HTTP 客户端")?;
+        let client = resolver_http_client(timeout, "無法初始化抖音 HTTP 用戶端")?;
         Ok(Self {
             client,
             timeout,
@@ -77,7 +77,7 @@ impl DouyinResolver {
     }
 
     async fn resolve_share_url(&self, url: &Url) -> Result<ResolvedPost> {
-        resolve_with_timeout(self.timeout, self.resolve_url_inner(url), "抖音解析总超时").await
+        resolve_with_timeout(self.timeout, self.resolve_url_inner(url), "抖音解析總逾時").await
     }
 
     async fn resolve_url_inner(&self, url: &Url) -> Result<ResolvedPost> {
@@ -141,7 +141,7 @@ impl DouyinResolver {
         let mut current = url.clone();
         for _ in 0..MAX_SHORTLINK_REDIRECTS {
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短链跳转到了未允许的主机".into()));
+                return Err(Error::Network("抖音短網址跳轉到了未允許的主機".into()));
             }
 
             let response = self
@@ -160,7 +160,7 @@ impl DouyinResolver {
                     StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
                     StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
                     status if !status.is_success() => Err(Error::Network(format!(
-                        "抖音短链返回 HTTP {}",
+                        "抖音短網址回傳 HTTP {}",
                         status.as_u16()
                     ))),
                     _ => extract_aweme_id(response.url().as_str())
@@ -173,13 +173,13 @@ impl DouyinResolver {
                 .headers()
                 .get(LOCATION)
                 .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| Error::Network("抖音短链缺少 Location".into()))?;
+                .ok_or_else(|| Error::Network("抖音短網址缺少 Location".into()))?;
             current = current
                 .join(location)
-                .map_err(|_| Error::Network("抖音短链 Location 无效".into()))?;
+                .map_err(|_| Error::Network("抖音短網址 Location 無效".into()))?;
 
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短链跳转到了未允许的主机".into()));
+                return Err(Error::Network("抖音短網址跳轉到了未允許的主機".into()));
             }
 
             if extract_aweme_id(current.as_str()).is_some() {
@@ -187,7 +187,7 @@ impl DouyinResolver {
             }
         }
 
-        Err(Error::Network("抖音短链重定向次数过多".into()))
+        Err(Error::Network("抖音短網址重定向次數過多".into()))
     }
 
     async fn fetch_share_html(&self, aweme_id: &str) -> Result<String> {
@@ -221,7 +221,7 @@ impl DouyinResolver {
             return Err(Error::NotFound);
         }
         if !status.is_success() {
-            return Err(Error::Network(format!("抖音页面 HTTP {}", status.as_u16())));
+            return Err(Error::Network(format!("抖音頁面 HTTP {}", status.as_u16())));
         }
 
         let bytes = read_body_limited(response, MAX_HTML_BYTES, map_douyin_network_error).await?;

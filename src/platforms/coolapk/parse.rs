@@ -147,7 +147,7 @@ fn markdown_body(
                     return None;
                 }
                 images.push(url.clone());
-                Some(format!("![图片]({url})").into())
+                Some(format!("![圖片]({url})").into())
             },
         )
         .build();
@@ -205,7 +205,7 @@ fn append_images(content: &mut Option<String>, images: &mut Vec<Url>, extra: Vec
         if !suffix.is_empty() {
             suffix.push_str("\n\n");
         }
-        suffix.push_str(&format!("![图片]({url})"));
+        suffix.push_str(&format!("![圖片]({url})"));
     }
     if suffix.is_empty() {
         return;

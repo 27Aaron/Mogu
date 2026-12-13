@@ -33,7 +33,7 @@ where
                     max_attempts,
                     ?delay,
                     error = %error,
-                    "媒体下载遇到临时错误，准备重试"
+                    "媒體下載遇到暫時錯誤，準備重試"
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -61,7 +61,7 @@ pub(super) fn pinned_http_client(
         .no_proxy()
         .resolve_to_addrs(host, addresses)
         .build()
-        .map_err(|_| Error::Config("无法初始化媒体 HTTP 客户端".to_owned()))
+        .map_err(|_| Error::Config("無法初始化媒體 HTTP 用戶端".to_owned()))
 }
 
 pub(super) fn check_response_status(status: StatusCode) -> Result<()> {
@@ -71,15 +71,15 @@ pub(super) fn check_response_status(status: StatusCode) -> Result<()> {
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_EARLY => Err(Error::Network(format!(
-            "媒体服务器暂时不可用（HTTP {}）",
+            "媒體伺服器暫時不可用（HTTP {}）",
             status.as_u16()
         ))),
         status if status.is_server_error() => Err(Error::Network(format!(
-            "媒体服务器暂时不可用（HTTP {}）",
+            "媒體伺服器暫時不可用（HTTP {}）",
             status.as_u16()
         ))),
         status => Err(Error::Download(format!(
-            "媒体服务器返回 HTTP {}",
+            "媒體伺服器回傳 HTTP {}",
             status.as_u16()
         ))),
     }
@@ -91,10 +91,10 @@ pub(super) fn checked_content_length(response: &Response) -> Result<Option<u64>>
     };
     let raw = raw
         .to_str()
-        .map_err(|_| Error::Download("媒体 Content-Length 无效".to_owned()))?;
+        .map_err(|_| Error::Download("媒體 Content-Length 無效".to_owned()))?;
     let length = raw
         .parse::<u64>()
-        .map_err(|_| Error::Download("媒体 Content-Length 无效".to_owned()))?;
+        .map_err(|_| Error::Download("媒體 Content-Length 無效".to_owned()))?;
     Ok(Some(length))
 }
 
@@ -152,10 +152,10 @@ pub(super) fn reject_encoded_response(response: &Response) -> Result<()> {
     if let Some(value) = response.headers().get(CONTENT_ENCODING) {
         let value = value
             .to_str()
-            .map_err(|_| Error::Download("媒体 Content-Encoding 无效".to_owned()))?;
+            .map_err(|_| Error::Download("媒體 Content-Encoding 無效".to_owned()))?;
         if !value.eq_ignore_ascii_case("identity") {
             return Err(Error::Download(
-                "媒体服务器忽略了 identity 编码要求".to_owned(),
+                "媒體伺服器忽略了 identity 編碼要求".to_owned(),
             ));
         }
     }
@@ -164,8 +164,8 @@ pub(super) fn reject_encoded_response(response: &Response) -> Result<()> {
 
 pub(super) fn map_reqwest_download_error(error: reqwest::Error) -> Error {
     if error.is_timeout() {
-        Error::Network("媒体请求超时".to_owned())
+        Error::Network("媒體請求逾時".to_owned())
     } else {
-        Error::Network("媒体网络请求失败".to_owned())
+        Error::Network("媒體網路請求失敗".to_owned())
     }
 }

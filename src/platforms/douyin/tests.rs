@@ -13,6 +13,8 @@ use url::Url;
 fn extracts_urls_from_share_text() {
     let cases = [
         (
+            // Captured upstream share text, in Simplified Chinese; kept verbatim
+            // so the sample matches what Douyin actually hands out.
             "5.64 08/07 dAG:/ t@R.KJ :0pm 【梁山伯_】 快醒醒呀兄弟们！# 梁山伯_ # 直播整活 # 雷姆 # 直播录屏分享  https://v.douyin.com/q75E3VmAe6A/ 复制此链接，打开Dou音搜索，直接观看视频！",
             "https://v.douyin.com/q75E3VmAe6A/",
         ),
@@ -100,7 +102,7 @@ fn builds_post_from_fixture_item_list() {
     let post = build_post_from_router("7661946724177829115", &router).unwrap();
     assert_eq!(post.platform, PlatformId::Douyin);
     assert_eq!(post.post_id, "7661946724177829115");
-    assert_eq!(post.title.as_deref(), Some("测试标题"));
+    assert_eq!(post.title.as_deref(), Some("測試標題"));
     let primary = post.primary_video().expect("primary video");
     assert!(primary.url.as_str().contains("play/?video_id="));
     assert!(!primary.url.as_str().contains("playwm"));
@@ -150,7 +152,7 @@ fn image_posts_become_image_set() {
                     "filter_list": [],
                     "item_list": [{
                         "aweme_id": "1",
-                        "desc": "图集",
+                        "desc": "圖集",
                         "images": [
                             {"url_list": ["https://p3.douyinpic.com/a.jpg"], "width": 1080, "height": 1440},
                             {"url_list": ["https://p3.douyinpic.com/b.jpg"]}
@@ -389,7 +391,7 @@ fn builds_post_from_aweme_detail_payload() {
         "status_code": 0,
         "aweme_detail": {
             "aweme_id": "7661946724177829115",
-            "desc": "移动端标题",
+            "desc": "移動端標題",
             "video": {
                 "play_addr": {
                     "url_list": ["https://aweme.snssdk.com/aweme/v1/play/?video_id=v0200"],
@@ -401,7 +403,7 @@ fn builds_post_from_aweme_detail_payload() {
         }
     });
     let post = build_post_from_aweme_detail("7661946724177829115", &payload).unwrap();
-    assert_eq!(post.title.as_deref(), Some("移动端标题"));
+    assert_eq!(post.title.as_deref(), Some("移動端標題"));
     assert!(
         post.primary_video()
             .expect("video")
@@ -416,7 +418,7 @@ fn image_post_info_becomes_image_set() {
     let payload = serde_json::json!({
         "aweme_detail": {
             "aweme_id": "2",
-            "desc": "图集",
+            "desc": "圖集",
             "image_post_info": {
                 "images": [
                     {"display_image": {"url_list": ["https://p3.douyinpic.com/a.jpg"], "width": 1080, "height": 1440}},

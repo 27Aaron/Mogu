@@ -16,7 +16,7 @@ const LIVE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 #[test]
 fn extracts_weixin_channels_share_text_without_network_access() {
-    let url = extract_share_url(&format!("看看这个 {SAMPLE_SHARE_URL}】"))
+    let url = extract_share_url(&format!("看看這個 {SAMPLE_SHARE_URL}】"))
         .expect("Weixin Channels URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);

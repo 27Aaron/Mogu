@@ -10,7 +10,7 @@ pub fn print_post_summary(post: &ResolvedPost) {
         ui::ok(&action, detail);
     }
     let total = post.media_sources().count();
-    ui::ok("sources", format!("{total} 路（[0] 默认最高）"));
+    ui::ok("sources", format!("{total} 個來源（[0] 預設最高）"));
     for (index, source) in post.media_sources().enumerate() {
         ui::ok(&format!("source[{index}]"), source.quality_summary());
         ui::sub(source.url.as_str());
@@ -36,7 +36,7 @@ pub async fn stream_post_summary(post: &ResolvedPost) {
 pub async fn stream_post_header(post: &ResolvedPost) {
     ui::reveal_ok_rows(summary_rows(post)).await;
     let total = post.media_sources().count();
-    ui::reveal_ok("sources", format!("{total} 路可选")).await;
+    ui::reveal_ok("sources", format!("{total} 個來源可選")).await;
 }
 
 fn summary_rows(post: &ResolvedPost) -> Vec<(String, String)> {

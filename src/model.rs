@@ -68,23 +68,23 @@ impl PlatformId {
 
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Bilibili => "哔哩哔哩",
+            Self::Bilibili => "嗶哩嗶哩",
             Self::Coolapk => "酷安",
             Self::Douyin => "抖音",
             Self::Jandan => "煎蛋",
-            Self::WeixinArticle => "微信公众号",
-            Self::WeixinChannels => "微信视频号",
+            Self::WeixinArticle => "微信公眾號",
+            Self::WeixinChannels => "微信視頻號",
         }
     }
 
     pub const fn default_title(self) -> &'static str {
         match self {
-            Self::Bilibili => "哔哩哔哩视频",
-            Self::Coolapk => "酷安动态",
-            Self::Douyin => "抖音视频",
+            Self::Bilibili => "嗶哩嗶哩影片",
+            Self::Coolapk => "酷安動態",
+            Self::Douyin => "抖音影片",
             Self::Jandan => "煎蛋文章",
-            Self::WeixinArticle => "微信公众号文章",
-            Self::WeixinChannels => "微信视频号视频",
+            Self::WeixinArticle => "微信公眾號文章",
+            Self::WeixinChannels => "微信視頻號影片",
         }
     }
 
@@ -601,7 +601,7 @@ mod tests {
             PlatformId::WeixinChannels,
             "export/UzFfBgAAxN6nSDBBUACfjMzT4DCgIrzfaAMsA2Z5MZdjdIWLCi-NdGBi-Q",
             Url::parse("https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap(),
-            Some("免费领强力道具！零氪也能当大佬！".into()),
+            Some("免費領強力道具！零氪也能當大佬！".into()),
             None,
             sample_source("v.mp4"),
             Vec::new(),
@@ -706,8 +706,8 @@ mod tests {
         let post = post.with_content(Some("  \n ".into()));
         assert!(post.content.is_none());
 
-        let post = post.with_content(Some("  # 标题\n\n正文  ".into()));
-        assert_eq!(post.content.as_deref(), Some("# 标题\n\n正文"));
+        let post = post.with_content(Some("  # 標題\n\n正文  ".into()));
+        assert_eq!(post.content.as_deref(), Some("# 標題\n\n正文"));
     }
 
     #[test]
@@ -758,7 +758,7 @@ mod tests {
             sample_source("a.mp4"),
             Vec::new(),
         );
-        assert_eq!(post.display_title(), "哔哩哔哩视频");
+        assert_eq!(post.display_title(), "嗶哩嗶哩影片");
 
         post.title = Some("界".repeat(200));
         assert_eq!(post.display_title().chars().count(), 180);
