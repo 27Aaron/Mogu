@@ -18,18 +18,41 @@ fn extracts_and_canonicalizes_share_url_from_text() {
 }
 
 #[test]
-fn rejects_preview_and_other_link_forms_during_extraction() {
+fn extracts_preview_links_and_rejects_other_forms() {
+    let url = extract_share_url(
+        "看看 https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&scene=1。",
+    )
+    .unwrap();
+    assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+
     for input in [
-        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD",
         "http://weixin.qq.com/sph/AzJ7CGPYWD",
         "https://WEIXIN.QQ.COM/sph/AzJ7CGPYWD",
         "https://weixin.qq.com/other/AzJ7CGPYWD",
+        "http://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?scene=1",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&id=Other12345",
     ] {
-        assert!(matches!(
-            extract_share_url(input),
-            Err(Error::UnsupportedUrl)
-        ));
+        assert!(
+            matches!(extract_share_url(input), Err(Error::UnsupportedUrl)),
+            "{input}"
+        );
     }
+}
+
+#[test]
+fn normalizes_preview_link_to_canonical_share_url() {
+    let url =
+        Url::parse("https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&scene=1")
+            .unwrap();
+    let normalized = normalize_share_url(&url).unwrap();
+
+    assert_eq!(normalized.share_id, "AzJ7CGPYWD");
+    assert_eq!(
+        normalized.canonical_url.as_str(),
+        "https://weixin.qq.com/sph/AzJ7CGPYWD"
+    );
 }
 
 #[test]
@@ -43,6 +66,9 @@ fn rejects_spoofed_or_insecure_urls() {
         "https://weixin.qq.com/sph/AzJ7CGPYWD/",
         "https://weixin.qq.com/sph/AzJ7CGPYWD?from=share",
         "https://weixin.qq.com/sph/AzJ7CGPYWD#fragment",
+        "https://channels.weixin.qq.com.evil.test/finder-preview/pages/sph?id=AzJ7CGPYWD",
+        "https://channels.weixin.qq.com/finder-preview/pages/feed?id=AzJ7CGPYWD",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD#fragment",
     ] {
         assert!(
             normalize_share_url(&Url::parse(raw).unwrap()).is_err(),
