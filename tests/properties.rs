@@ -3,10 +3,13 @@
 //! Covers:
 //! - Auth cookie header injection & Debug redaction (`0e5c7a2`)
 //! - Dotenv upsert round-trip & deduplication (`0e5c7a2`)
-//! - Media host allowlist & non-443 port handling (`ed08ad4`, `d218776`)
+//! - Media host allowlist normalization
 //! - ISO BMFF prefix parser safety & termination (`908a419`)
-//! - Weixin Channels ISAAC-64 involution, chunk invariance, and prefix boundary (`908a419`, `925cff9`)
-//! - PlatformId parse bijection & share URL extraction safety
+//! - PlatformId parse bijection
+//!
+//! The Weixin Channels ISAAC-64 keystream and share URL extraction are covered
+//! by the unit tests in `src/platforms/weixin_channels/decrypt.rs` and
+//! `src/url/extract.rs`, not here.
 
 use mogu::{
     PlatformId,
@@ -102,6 +105,16 @@ fn prop_dotenv_upsert_round_trips_and_deduplicates() {
         assert_eq!(
             occurrences, 1,
             "iteration {i}: duplicate keys in .env.local"
+        );
+        // What the CLI loads back must be exactly what was written.
+        let loaded: Vec<(String, String)> = dotenvy::from_path_iter(&path)
+            .expect("parse .env.local")
+            .map(|entry| entry.expect("valid entry"))
+            .collect();
+        assert_eq!(
+            loaded,
+            vec![(key.to_owned(), val.clone())],
+            "iteration {i}: value did not round-trip"
         );
     }
 

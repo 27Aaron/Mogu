@@ -54,7 +54,7 @@ pub mod zuiyou {
 
 pub use auth::{
     CookieCredential, CredentialStatus, cookie_value, query_string_to_cookie_header,
-    remove_dotenv_var, upsert_dotenv_var,
+    remove_dotenv_var, upsert_dotenv_var, write_private_file,
 };
 pub use error::{Error, Result};
 pub use hub::{Mogu, MoguBuilder};

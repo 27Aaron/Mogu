@@ -1,6 +1,7 @@
 //! Validated cookie credentials and private dotenv persistence.
 
 use std::{
+    ffi::OsString,
     fs::OpenOptions,
     io::{self, Write},
     path::Path,
@@ -8,7 +9,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 
 /// Credential state inferred without network access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +171,13 @@ fn escape_dotenv_value(value: &str) -> String {
 }
 
 fn line_assigns_key(line: &str, key: &str) -> bool {
-    let mut assignment = line.trim_start();
+    // Editors add a UTF-8 BOM to the first line; dotenv loaders strip it, so a
+    // BOM-prefixed assignment is live and must be recognised like any other.
+    let mut assignment = line
+        .trim_start()
+        .strip_prefix('\u{feff}')
+        .unwrap_or(line.trim_start())
+        .trim_start();
     if assignment.starts_with('#') {
         return false;
     }
@@ -192,7 +199,7 @@ fn validate_dotenv_input(key: &str, value: &str) -> io::Result<()> {
     if value.bytes().any(|byte| matches!(byte, b'\0' | b'\r')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "dotenv values cannot contain NUL or carriage-return characters",
+            "dotenv 值不可包含 NUL 或歸位字元",
         ));
     }
     Ok(())
@@ -209,7 +216,7 @@ fn validate_dotenv_key(key: &str) -> io::Result<()> {
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "invalid dotenv variable name",
+            "無效的 dotenv 變數名稱",
         ))
     }
 }
@@ -223,7 +230,7 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "dotenv path must be a regular file",
+            "dotenv 檔案必須是普通檔案",
         ));
     }
     #[cfg(unix)]
@@ -232,46 +239,53 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
         if metadata.nlink() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "dotenv path must not have multiple hard links",
+                "dotenv 檔案不可有多個硬連結",
             ));
         }
     }
     Ok(true)
 }
 
-fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+/// Replaces `path` atomically with a private file holding `contents`.
+///
+/// The contents are written to a new `0600` sibling and renamed over `path`,
+/// so a crash, a full disk, or a killed process between two writes can never
+/// leave a truncated file behind. The credentials file holds every login at
+/// once, which makes that guarantee load-bearing.
+pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "dotenv 路徑必須指向檔案"))?;
+    let mut temporary_name = OsString::from(".");
+    temporary_name.push(file_name);
+    temporary_name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
+    let temporary = path.with_file_name(temporary_name);
+
     let mut options = OpenOptions::new();
-    options.write(true).create(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
 
-    let mut file = options.open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "dotenv path must be a regular file",
-        ));
+    let mut file = options.open(&temporary)?;
+    let written = file.write_all(contents).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() != 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "dotenv path must not have multiple hard links",
-            ));
-        }
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
     }
-    file.set_len(0)?;
-    file.write_all(contents)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn cookie_value_reads_markers() {
@@ -361,6 +375,69 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dotenv_helpers_recognize_a_bom_prefixed_assignment() {
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(".env.local");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            &path,
+            "\u{feff}BILIBILI_COOKIE=OLD_COOKIE\nYUANBAO_COOKIE=keep\n",
+        )
+        .unwrap();
+
+        // Unrecognised, the first line would survive and win at load time.
+        upsert_dotenv_var(&path, "BILIBILI_COOKIE", "SESSDATA=new").unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert_eq!(contents.matches("BILIBILI_COOKIE=").count(), 1);
+        assert!(!contents.contains("OLD_COOKIE"));
+        let parsed: Vec<_> = dotenvy::from_path_iter(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        assert_eq!(
+            parsed,
+            [
+                ("BILIBILI_COOKIE".to_owned(), "SESSDATA=new".to_owned()),
+                ("YUANBAO_COOKIE".to_owned(), "keep".to_owned()),
+            ]
+        );
+
+        assert!(remove_dotenv_var(&path, "BILIBILI_COOKIE").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "YUANBAO_COOKIE=keep\n");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dotenv_updates_replace_the_file_without_leaving_temporaries() {
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(".env.local");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "OUTPUT_DIR=./out\nBILIBILI_COOKIE=old\n").unwrap();
+
+        upsert_dotenv_var(&path, "BILIBILI_COOKIE", "SESSDATA=new").unwrap();
+
+        // Every other variable survives the replacement.
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("OUTPUT_DIR=./out\n")
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, [std::ffi::OsString::from(".env.local")]);
 
         let _ = fs::remove_dir_all(&dir);
     }
