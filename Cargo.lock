@@ -1028,6 +1028,7 @@ dependencies = [
  "jpeg-decoder",
  "libc",
  "md-5",
+ "percent-encoding",
  "qrcode",
  "regex",
  "reqwest",

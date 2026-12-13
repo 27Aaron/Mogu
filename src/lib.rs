@@ -24,6 +24,10 @@ pub mod jandan {
     pub use crate::platforms::jandan::*;
 }
 
+pub mod pipix {
+    pub use crate::platforms::pipix::*;
+}
+
 pub mod tieba {
     pub use crate::platforms::tieba::*;
 }
@@ -49,11 +53,12 @@ pub use platforms::bilibili::REVIEWED_BILIBILI_MEDIA_HOSTS;
 pub use platforms::coolapk::REVIEWED_COOLAPK_MEDIA_HOSTS;
 pub use platforms::douyin::REVIEWED_DOUYIN_MEDIA_HOSTS;
 pub use platforms::jandan::REVIEWED_JANDAN_MEDIA_HOSTS;
+pub use platforms::pipix::REVIEWED_PIPIX_MEDIA_HOSTS;
 pub use platforms::tieba::REVIEWED_TIEBA_MEDIA_HOSTS;
 pub use platforms::weixin_article::REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS;
 pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::{
-    BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS, Platform,
-    PlatformResolver, PlatformSpec, TiebaResolver, WeixinArticleResolver, WeixinChannelsResolver,
-    platform_spec,
+    BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS,
+    PipixResolver, Platform, PlatformResolver, PlatformSpec, TiebaResolver, WeixinArticleResolver,
+    WeixinChannelsResolver, platform_spec,
 };
