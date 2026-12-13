@@ -92,7 +92,7 @@ impl CoolapkResolver {
                 .header(USER_AGENT, USER_AGENT_VALUE)
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "酷安請求逾時", "無法連接酷安"))?;
+                .map_err(|error| map_network_error(&error, "酷安請求逾時", "無法連線酷安"))?;
 
             if response.status().is_redirection() {
                 if redirects == MAX_REDIRECTS {
@@ -110,7 +110,7 @@ impl CoolapkResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "酷安請求逾時", "無法連接酷安")
+                map_network_error(error, "酷安請求逾時", "無法連線酷安")
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
@@ -147,6 +147,8 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
     match status {
         status if status.is_success() => Ok(()),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
+        // Upstream answers a deleted or missing post with HTTP 400, not 404.
+        StatusCode::BAD_REQUEST => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
     }

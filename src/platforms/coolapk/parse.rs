@@ -21,6 +21,10 @@ use super::hosts::REVIEWED_MEDIA_HOSTS;
 const MAX_TITLE_FALLBACK_CHARS: usize = 80;
 const MAX_IMAGE_URL_LEN: usize = 4096;
 const MESSAGE_IMAGE_CLASS: &str = "message-image";
+/// Rendition suffixes Coolapk appends to an original file name. The rendition
+/// is much smaller than the original (the `.m.jpg` of a `@2160x3840.jpg`
+/// measured 720×1280), so known suffixes are resolved back to the original.
+const DERIVATIVE_SUFFIXES: [&str; 4] = [".m.jpg", ".s.jpg", ".m.webp", ".s.webp"];
 
 pub(super) fn build_post(
     html: &str,
@@ -218,8 +222,9 @@ fn append_images(content: &mut Option<String>, images: &mut Vec<Url>, extra: Vec
 }
 
 /// Resolves relative and protocol-relative media URLs against the post page,
-/// upgrades plain HTTP, and checks the reviewed allowlist. Only the host is
-/// logged; full media URLs stay private.
+/// upgrades plain HTTP, and checks the reviewed allowlist. Known derivative
+/// renditions are mapped back to the original file. Only the host is logged;
+/// full media URLs stay private.
 fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > MAX_IMAGE_URL_LEN {
@@ -244,7 +249,31 @@ fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
         }
         return None;
     }
+    // Pages reference downscaled renditions. Resolve them back to the
+    // original for the Markdown link and the media source alike: the
+    // downloader rewrites a link only when it equals the URL it downloaded.
+    let path_len = url.path().len();
+    let path = original_media_path(url.path());
+    if path.len() != path_len {
+        let path = path.to_owned();
+        url.set_path(&path);
+    }
     Some(url)
+}
+
+/// Returns the path of the original file behind a known derivative rendition
+/// (see [`DERIVATIVE_SUFFIXES`]); any other path is returned unchanged.
+pub(super) fn original_media_path(path: &str) -> &str {
+    DERIVATIVE_SUFFIXES
+        .iter()
+        .find_map(|suffix| path.strip_suffix(suffix))
+        .filter(|original| {
+            original
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| !name.is_empty())
+        })
+        .unwrap_or(path)
 }
 
 fn image_source(url: Url) -> MediaSource {

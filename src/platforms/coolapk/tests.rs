@@ -2,7 +2,7 @@ use reqwest::StatusCode;
 use url::Url;
 
 use super::{
-    parse::build_post,
+    parse::{build_post, original_media_path},
     resolver::map_status,
     share::{extract_request_url, extract_share_url, normalize_share_url},
 };
@@ -112,6 +112,7 @@ fn parses_article_style_posts_with_ordered_deduplicated_images() {
             "https://image.coolapk.com/feed/2026/one@1080x1920.jpg",
             "https://image.coolapk.com/feed/2026/two.png",
             "https://image.coolapk.com/feed/2026/three.gif",
+            "https://image.coolapk.com/feed/2026/five@720x1560.webp",
         ]
     );
     assert_eq!(post.cover_url.as_ref().map(Url::as_str), Some(urls[0]));
@@ -123,6 +124,8 @@ fn parses_article_style_posts_with_ordered_deduplicated_images() {
         content.contains("![圖片](https://image.coolapk.com/feed/2026/one@1080x1920.jpg)"),
         "content: {content}"
     );
+    // The `.m.jpg` and `.s.jpg` renditions of the first image are the same
+    // original, so it is emitted once.
     assert_eq!(
         content.matches("feed/2026/one@1080x1920.jpg").count(),
         1,
@@ -177,6 +180,68 @@ fn parses_short_posts_and_uses_the_first_line_as_the_title() {
             && !content.contains("data:image"),
         "unreviewed or placeholder images leaked into the content"
     );
+}
+
+/// Live pages reference downscaled derivative renditions of an image (`.m.jpg`,
+/// `.s.jpg`, `.m.webp`, `.s.webp`). Both the Markdown link and the media source
+/// must point at the original: the downloader rewrites a link to a saved file
+/// only when it is identical to the source it downloaded.
+#[test]
+fn downloads_the_original_behind_derivative_renditions() {
+    for (fixture, has_access_params) in [(ARTICLE_FIXTURE, true), (SHORT_FIXTURE, false)] {
+        let post = build(fixture, FEED_URL, "70163953", has_access_params)
+            .expect("fixture with derivative renditions");
+        let content = post.content.as_deref().expect("Markdown content");
+
+        for source in post.media_sources() {
+            let url = source.url.as_str();
+            assert!(
+                ![".m.jpg", ".s.jpg", ".m.webp", ".s.webp"]
+                    .iter()
+                    .any(|suffix| url.ends_with(suffix)),
+                "derivative rendition kept as a media source: {url}"
+            );
+            assert!(
+                content.contains(&format!("![圖片]({url})")),
+                "Markdown link and media source differ: {url}"
+            );
+        }
+        assert!(
+            ![".m.jpg", ".s.jpg", ".m.webp", ".s.webp"]
+                .iter()
+                .any(|suffix| content.contains(suffix)),
+            "derivative rendition leaked into the content: {content}"
+        );
+    }
+}
+
+#[test]
+fn strips_only_known_derivative_suffixes() {
+    for (path, expected) in [
+        // The page references a downscaled rendition of the original.
+        (
+            "/feed/2026/a@2160x3840.jpg.m.jpg",
+            "/feed/2026/a@2160x3840.jpg",
+        ),
+        ("/feed/2026/a.jpg.s.jpg", "/feed/2026/a.jpg"),
+        (
+            "/feed/2026/a@1080x1920.webp.m.webp",
+            "/feed/2026/a@1080x1920.webp",
+        ),
+        ("/feed/2026/a.webp.s.webp", "/feed/2026/a.webp"),
+        // Only the outer rendition is removed.
+        ("/feed/2026/a.jpg.m.jpg.m.jpg", "/feed/2026/a.jpg.m.jpg"),
+        // Unknown renditions and plain names are left alone: guessing here
+        // would turn a working derivative into a missing original.
+        ("/feed/2026/a.jpg.m.png", "/feed/2026/a.jpg.m.png"),
+        ("/feed/2026/a.jpg.M.JPG", "/feed/2026/a.jpg.M.JPG"),
+        ("/feed/2026/m.jpg", "/feed/2026/m.jpg"),
+        ("/feed/2026/a.jpg", "/feed/2026/a.jpg"),
+        ("/feed/2026/a.jpg.m.jpg/", "/feed/2026/a.jpg.m.jpg/"),
+        ("/.m.jpg", "/.m.jpg"),
+    ] {
+        assert_eq!(original_media_path(path), expected, "{path}");
+    }
 }
 
 #[test]
@@ -237,6 +302,11 @@ fn maps_upstream_statuses() {
         Err(Error::NotFound)
     ));
     assert!(matches!(map_status(StatusCode::GONE), Err(Error::NotFound)));
+    // A deleted or missing post is answered with HTTP 400, not 404.
+    assert!(matches!(
+        map_status(StatusCode::BAD_REQUEST),
+        Err(Error::NotFound)
+    ));
     assert!(matches!(
         map_status(StatusCode::FORBIDDEN),
         Err(Error::RateLimited)
