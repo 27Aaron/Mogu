@@ -20,40 +20,39 @@
       devShells = forEachSystem (
         system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = nixpkgs.legacyPackages.${system};
           inherit (pkgs) lib;
 
-          platformPackages = lib.optionals pkgs.stdenv.isDarwin [ pkgs.libiconv ];
+          platformPackages = lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.libiconv ];
         in
         {
           default = pkgs.mkShell {
             packages =
               (with pkgs; [
-                # Rust toolchain; keep aligned with Cargo.toml and CI.
+                # Rust toolchain.
                 rustc
                 cargo
                 clippy
                 rustfmt
                 rust-analyzer
 
-                # Cargo tools used during development.
-                cargo-audit
-                cargo-edit
-                cargo-nextest
-                cargo-watch
-
-                # Native dependencies, media tooling, and diagnostics.
+                # Native build dependencies for aws-lc-sys (rustls).
+                cmake
                 pkg-config
+
+                # Media probing used by the library and live tests.
                 ffmpeg-headless
+
+                # TLS roots for cargo and the CLI.
                 cacert
-                git
-                curl
-                jq
+
+                # Repository formatter.
                 nixfmt-rs
               ])
               ++ platformPackages;
 
             RUST_BACKTRACE = "1";
+            RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
             SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           };
         }
