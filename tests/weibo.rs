@@ -22,6 +22,21 @@ fn extracts_weibo_share_text_without_network_access() {
     );
 }
 
+#[test]
+fn rejects_weibo_ids_glued_to_extra_characters() {
+    // An over-long id must not be truncated to a different post's id.
+    for raw in [
+        "https://weibo.com/detail/4588187286771006abcde",
+        "https://m.weibo.cn/status/4588187286771006abcde",
+        "https://weibo.com/1234567890/NexampleExtraLong0123",
+    ] {
+        assert!(
+            extract_share_url(raw).is_err(),
+            "expected rejection for {raw}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires network access to weibo.com and WEIBO_URL"]
 async fn resolves_weibo_sample() {

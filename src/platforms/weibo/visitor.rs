@@ -1,12 +1,16 @@
 //! Anonymous visitor cookie for public Weibo API requests.
 
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use reqwest::{
     Client, StatusCode,
     header::{ACCEPT, CONTENT_TYPE, REFERER, USER_AGENT},
 };
 use serde_json::Value;
+use tokio::sync::Mutex;
 use url::Url;
 
 use crate::{
@@ -22,6 +26,71 @@ const VISITOR_REFERER: &str = "https://passport.weibo.com/visitor/visitor";
 const FINGERPRINT: &str = r#"{"os":"1","browser":"Chrome140,0,0,0","fonts":"undefined","screenInfo":"1920*1080*24","plugins":""}"#;
 const MAX_VISITOR_BYTES: usize = 64 * 1024;
 const VISITOR_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a visitor cookie is reused before it is fetched again. Upstream
+/// does not publish a lifetime, so this stays short; a cookie that is rejected
+/// early is dropped by [`VisitorCache::invalidate`].
+const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+
+struct Entry {
+    cookie: String,
+    fetched_at: Instant,
+}
+
+impl Entry {
+    fn is_fresh_at(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.fetched_at) < CACHE_TTL
+    }
+}
+
+/// Short-lived cache for the anonymous visitor cookie, shared by every clone
+/// of a resolver. The lock is held across a fetch, so concurrent resolves that
+/// hit the visitor wall share a single `genvisitor` + `incarnate` round trip.
+///
+/// The cookie is a credential: this type deliberately has no `Debug` impl and
+/// its value must never reach logs or errors.
+#[derive(Clone, Default)]
+pub(super) struct VisitorCache {
+    entry: Arc<Mutex<Option<Entry>>>,
+}
+
+impl VisitorCache {
+    /// Returns the cached cookie while it is fresh and fetches one otherwise.
+    /// The flag reports whether the cookie came from the cache.
+    pub(super) async fn get_or_fetch(&self, client: &Client) -> Result<(String, bool)> {
+        let mut entry = self.entry.lock().await;
+        if let Some(cached_cookie) = fresh_cookie(entry.as_ref(), Instant::now()) {
+            return Ok((cached_cookie, true));
+        }
+        *entry = None;
+        let cookie = fetch_cookie(client).await?;
+        *entry = Some(Entry {
+            cookie: cookie.clone(),
+            fetched_at: Instant::now(),
+        });
+        Ok((cookie, false))
+    }
+
+    /// Drops the cached cookie after upstream rejects it.
+    pub(super) async fn invalidate(&self) {
+        *self.entry.lock().await = None;
+    }
+
+    /// Seeds the cache without a network round trip. Test-only.
+    #[cfg(test)]
+    pub(super) fn store_for_test(&self, value: &str, fetched_at: Instant) {
+        *self.entry.try_lock().expect("uncontended test lock") = Some(Entry {
+            cookie: value.to_owned(),
+            fetched_at,
+        });
+    }
+}
+
+/// Returns the cached cookie when it is younger than [`CACHE_TTL`].
+fn fresh_cookie(entry: Option<&Entry>, now: Instant) -> Option<String> {
+    entry
+        .filter(|entry| entry.is_fresh_at(now))
+        .map(|entry| entry.cookie.clone())
+}
 
 pub(super) async fn fetch_cookie(client: &Client) -> Result<String> {
     tokio::time::timeout(VISITOR_TIMEOUT, fetch_cookie_inner(client))
@@ -136,5 +205,66 @@ fn map_status(status: StatusCode) -> Result<()> {
         status if status.as_u16() == 418 => Err(Error::RateLimited),
         status if status.is_redirection() => Err(Error::UpstreamChanged),
         status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "SUB=sample-sub; SUBP=sample-subp";
+
+    fn entry(fetched_at: Instant) -> Entry {
+        Entry {
+            cookie: SAMPLE.to_owned(),
+            fetched_at,
+        }
+    }
+
+    fn later(from: Instant, by: Duration) -> Instant {
+        from.checked_add(by).expect("test instant must be in range")
+    }
+
+    #[test]
+    fn cached_cookie_is_fresh_only_within_the_ttl() {
+        let now = Instant::now();
+        assert_eq!(
+            fresh_cookie(Some(&entry(now)), now).as_deref(),
+            Some(SAMPLE)
+        );
+        assert_eq!(
+            fresh_cookie(
+                Some(&entry(now)),
+                later(now, CACHE_TTL - Duration::from_secs(1))
+            )
+            .as_deref(),
+            Some(SAMPLE)
+        );
+        // Reaching the TTL exactly already counts as expired.
+        assert!(fresh_cookie(Some(&entry(now)), later(now, CACHE_TTL)).is_none());
+        assert!(fresh_cookie(None, now).is_none());
+    }
+
+    #[tokio::test]
+    async fn clones_share_one_cache_and_invalidate_clears_it() {
+        let cache = VisitorCache::default();
+        cache.store_for_test(SAMPLE, Instant::now());
+        let clone = cache.clone();
+        let now = Instant::now();
+
+        // Both handles observe the same stored entry.
+        assert_eq!(
+            fresh_cookie(cache.entry.lock().await.as_ref(), now).as_deref(),
+            Some(SAMPLE)
+        );
+        assert_eq!(
+            fresh_cookie(clone.entry.lock().await.as_ref(), now).as_deref(),
+            Some(SAMPLE)
+        );
+
+        cache.invalidate().await;
+
+        assert!(fresh_cookie(clone.entry.lock().await.as_ref(), now).is_none());
+        assert!(fresh_cookie(cache.entry.lock().await.as_ref(), now).is_none());
     }
 }

@@ -1,0 +1,32 @@
+{
+  "ok": 1,
+  "text_raw": "第一個播放位址未審核",
+  "page_info": {
+    "object_type": "video",
+    "page_pic": "https://unreviewed.example.com/cover.jpg",
+    "media_info": {
+      "playback_list": [
+        {
+          "play_info": {
+            "url": "https://v6-cha.example.com/unreviewed.mp4?auth=1",
+            "width": 3840,
+            "height": 2160,
+            "bitrate": 8000000,
+            "size": 40000000
+          }
+        },
+        {
+          "play_info": {
+            "url": "http://f.video.weibocdn.com/reviewed.mp4?auth=2",
+            "width": 1280,
+            "height": 720,
+            "bitrate": 1500000
+          }
+        }
+      ],
+      "mp4_hd_url": "http://f.video.weibocdn.com/fallback-hd.mp4",
+      "mp4_sd_url": "https://f.video.weibocdn.com/fallback-sd.mp4",
+      "prefetch_size": 262144
+    }
+  }
+}

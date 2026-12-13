@@ -1,0 +1,35 @@
+{
+  "ok": 1,
+  "text_raw": "只有動圖與實況照片",
+  "pic_ids": ["g1", "l1", "g2"],
+  "pic_infos": {
+    "g1": {
+      "type": "gif",
+      "video": "http://g.us.sinaimg.cn/gif-one.mp4?auth=1",
+      "largest": {
+        "url": "https://wx1.sinaimg.cn/large/gif-one.jpg",
+        "width": 400,
+        "height": 400
+      },
+      "thumbnail": { "url": "https://wx1.sinaimg.cn/thumb/gif-one.jpg" }
+    },
+    "l1": {
+      "type": "livephoto",
+      "video": "//f.video.weibocdn.com/live-two.mp4?auth=2",
+      "largest": {
+        "url": "https://wx2.sinaimg.cn/large/live-two.jpg",
+        "width": 1080,
+        "height": 1440
+      }
+    },
+    "g2": {
+      "type": "gif",
+      "video": "https://g.us.sinaimg.cn/gif-three.mp4?auth=3",
+      "largest": {
+        "url": "https://wx3.sinaimg.cn/large/gif-three.jpg",
+        "width": 320,
+        "height": 240
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "ok": 1,
+  "text_raw": "播放清單為空值",
+  "page_info": {
+    "object_type": "video",
+    "media_info": {
+      "playback_list": null,
+      "mp4_hd_url": "//f.video.weibocdn.com/hd-only.mp4?auth=1",
+      "prefetch_size": 262144
+    }
+  }
+}

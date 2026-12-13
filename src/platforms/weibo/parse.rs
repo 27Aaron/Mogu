@@ -77,6 +77,18 @@ where
     }
 }
 
+/// Deserializes a sequence, treating an absent key or an explicit `null` as
+/// empty. `#[serde(default)]` alone only covers the absent case, so a `null`
+/// array would otherwise fail the whole payload.
+fn empty_when_null<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let value = Option::<Vec<T>>::deserialize(deserializer)?;
+    Ok(value.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 struct StatusResponse {
     #[serde(default)]
@@ -131,14 +143,12 @@ struct PageInfo {
 
 #[derive(Deserialize)]
 struct MediaInfo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_when_null")]
     playback_list: Vec<Playback>,
     #[serde(default)]
     mp4_hd_url: Option<String>,
     #[serde(default)]
     mp4_sd_url: Option<String>,
-    #[serde(default)]
-    prefetch_size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +173,7 @@ struct PlayInfo {
 
 #[derive(Deserialize)]
 struct MixMediaInfo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_when_null")]
     items: Vec<MixItem>,
 }
 
@@ -280,18 +290,12 @@ pub(super) fn build_tv(
         .as_deref()
         .map(strip_html_fragment)
         .and_then(|text| first_non_empty_line(&text));
-    let video_url = play
-        .urls
-        .as_ref()
-        .and_then(|urls| urls.iter().next())
-        .map(|(_, url)| url.as_str())
-        .and_then(|raw| reviewed_media_url(raw, &canonical_url))
-        .ok_or(Error::MediaUnavailable)?;
     let cover_url = play
         .cover_image
         .as_deref()
         .and_then(|raw| reviewed_media_url(raw, &canonical_url));
-    let source = video_source(video_url, None, None, None, None);
+    let mut sources = tv_video_sources(play.urls.as_ref(), &canonical_url).into_iter();
+    let source = sources.next().ok_or(Error::MediaUnavailable)?;
     Ok(ResolvedPost::new_video(
         PlatformId::Weibo,
         post_id,
@@ -299,8 +303,25 @@ pub(super) fn build_tv(
         title,
         cover_url,
         source,
-        Vec::new(),
+        sources.collect(),
     ))
+}
+
+/// Builds one source per reviewed quality in upstream order. The quality key
+/// becomes the label and every later source is a fallback, so an unreviewed
+/// top entry no longer hides the reviewed ones behind it.
+fn tv_video_sources(urls: Option<&OrderedMap<String>>, base: &Url) -> Vec<MediaSource> {
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    for (label, raw) in urls.into_iter().flat_map(|urls| urls.iter()) {
+        let Some(url) = reviewed_media_url(raw, base) else {
+            continue;
+        };
+        let mut source = video_source(url, None, None, None, None);
+        source.label = Some(label.to_owned());
+        push_unique_source(&mut sources, &mut seen, source);
+    }
+    sources
 }
 
 fn finish_post(
@@ -317,19 +338,27 @@ fn finish_post(
     let has_image = media
         .iter()
         .any(|item| matches!(item, MediaItem::Image { .. }));
+    let video_count = media
+        .iter()
+        .filter(|item| matches!(item, MediaItem::Video { .. }))
+        .count();
     match (has_video, has_image) {
         (true, true) => {
             ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media)
         }
+        // Each video item is a distinct clip (for example a GIF or live photo),
+        // not a quality variant of the first one, so they stay independent.
+        (true, false) if video_count > 1 => {
+            ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media)
+        }
         (true, false) => {
-            let mut sources = media
+            let (primary, fallbacks) = media
                 .into_iter()
-                .filter_map(|item| match item {
-                    MediaItem::Video { primary, .. } => Some(primary),
+                .find_map(|item| match item {
+                    MediaItem::Video { primary, fallbacks } => Some((primary, fallbacks)),
                     _ => None,
                 })
-                .collect::<Vec<_>>();
-            let primary = sources.remove(0);
+                .ok_or(Error::MediaUnavailable)?;
             Ok(ResolvedPost::new_video(
                 platform,
                 post_id,
@@ -337,7 +366,7 @@ fn finish_post(
                 title,
                 cover_url,
                 primary,
-                sources,
+                fallbacks,
             ))
         }
         (false, true) => {
@@ -531,36 +560,24 @@ fn collect_page_video(page: &PageInfo, base: &Url) -> Result<(Vec<MediaItem>, Op
     let Some(media_info) = page.media_info.as_ref() else {
         return Err(Error::UpstreamChanged);
     };
-    let Some(source) = page_video_source(media_info, base) else {
+    let Some(item) = page_video_item(media_info, base) else {
         return Ok((Vec::new(), None));
     };
     let cover_url = page
         .page_pic
         .as_deref()
         .and_then(|raw| reviewed_media_url(raw, base));
-    Ok((
-        vec![MediaItem::Video {
-            primary: source,
-            fallbacks: Vec::new(),
-        }],
-        cover_url,
-    ))
+    Ok((vec![item], cover_url))
 }
 
 fn mix_video_item(data: &MixData, base: &Url) -> Option<(MediaItem, Option<Url>)> {
     let media_info = data.media_info.as_ref()?;
-    let source = page_video_source(media_info, base)?;
+    let item = page_video_item(media_info, base)?;
     let cover = data
         .page_pic
         .as_deref()
         .and_then(|raw| reviewed_media_url(raw, base));
-    Some((
-        MediaItem::Video {
-            primary: source,
-            fallbacks: Vec::new(),
-        },
-        cover,
-    ))
+    Some((item, cover))
 }
 
 fn mix_photo_item(data: &MixData, base: &Url) -> Option<(MediaItem, Option<Url>)> {
@@ -578,36 +595,72 @@ fn mix_photo_item(data: &MixData, base: &Url) -> Option<(MediaItem, Option<Url>)
     ))
 }
 
-fn page_video_source(media_info: &MediaInfo, base: &Url) -> Option<MediaSource> {
-    if let Some(play_info) = media_info
-        .playback_list
-        .first()
-        .and_then(|playback| playback.play_info.as_ref())
-    {
-        let url = play_info
+/// Builds one video item from every reviewed candidate: each `playback_list`
+/// entry in upstream order, then the HD and SD MP4 URLs. The first reviewed
+/// candidate is the primary source and the rest stay in order as fallbacks.
+fn page_video_item(media_info: &MediaInfo, base: &Url) -> Option<MediaItem> {
+    let mut sources = Vec::new();
+    let mut seen = HashSet::new();
+    for playback in &media_info.playback_list {
+        let Some(play_info) = playback.play_info.as_ref() else {
+            continue;
+        };
+        let Some(url) = play_info
             .url
             .as_deref()
-            .and_then(|raw| reviewed_media_url(raw, base))?;
-        return Some(video_source(
-            url,
-            play_info.width,
-            play_info.height,
-            play_info.bitrate,
-            play_info.size.or(media_info.prefetch_size),
-        ));
+            .and_then(|raw| reviewed_media_url(raw, base))
+        else {
+            continue;
+        };
+        // Only the entry's own byte count is a file length. `prefetch_size`
+        // is a constant player read-ahead chunk, so it is deliberately not
+        // parsed: a wrong hint would skip the Content-Length probe and break
+        // local-file reuse.
+        push_unique_source(
+            &mut sources,
+            &mut seen,
+            video_source(
+                url,
+                play_info.width,
+                play_info.height,
+                play_info.bitrate,
+                play_info.size,
+            ),
+        );
     }
-    let url = media_info
-        .mp4_hd_url
-        .as_deref()
-        .or(media_info.mp4_sd_url.as_deref())
-        .and_then(|raw| reviewed_media_url(raw, base))?;
-    Some(video_source(
-        url,
-        None,
-        None,
-        None,
-        media_info.prefetch_size,
-    ))
+    for raw in [
+        media_info.mp4_hd_url.as_deref(),
+        media_info.mp4_sd_url.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let Some(url) = reviewed_media_url(raw, base) else {
+            continue;
+        };
+        push_unique_source(
+            &mut sources,
+            &mut seen,
+            video_source(url, None, None, None, None),
+        );
+    }
+    let mut sources = sources.into_iter();
+    let primary = sources.next()?;
+    Some(MediaItem::Video {
+        primary,
+        fallbacks: sources.collect(),
+    })
+}
+
+/// Appends `source` unless the same URL was already collected.
+fn push_unique_source(
+    sources: &mut Vec<MediaSource>,
+    seen: &mut HashSet<Url>,
+    source: MediaSource,
+) {
+    if seen.insert(source.url.clone()) {
+        sources.push(source);
+    }
 }
 
 fn video_source(

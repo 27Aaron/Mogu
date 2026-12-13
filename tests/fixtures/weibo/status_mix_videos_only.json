@@ -1,0 +1,47 @@
+{
+  "ok": 1,
+  "text_raw": "兩段影片",
+  "mix_media_info": {
+    "items": [
+      {
+        "type": "video",
+        "data": {
+          "page_pic": "https://wx1.sinaimg.cn/large/clip-a-cover.jpg",
+          "media_info": {
+            "playback_list": [
+              {
+                "play_info": {
+                  "url": "https://f.video.weibocdn.com/clip-a.mp4?auth=1",
+                  "width": 1280,
+                  "height": 720,
+                  "bitrate": 1500000,
+                  "size": 5000000
+                }
+              }
+            ],
+            "mp4_hd_url": "https://f.video.weibocdn.com/clip-a-hd.mp4"
+          }
+        }
+      },
+      {
+        "type": "video",
+        "data": {
+          "page_pic": "https://wx2.sinaimg.cn/large/clip-b-cover.jpg",
+          "media_info": {
+            "playback_list": [
+              {
+                "play_info": {
+                  "url": "https://f.video.weibocdn.com/clip-b.mp4?auth=2",
+                  "width": 1920,
+                  "height": 1080,
+                  "bitrate": 3000000,
+                  "size": 9000000
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

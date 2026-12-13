@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::{
     Error, Result,
-    platforms::util::{is_embedded_match, with_default_scheme},
+    platforms::util::{has_identifier_suffix, is_embedded_match, with_default_scheme},
     url::trim_url_candidate,
 };
 
@@ -44,7 +44,10 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
     });
 
     for matched in pattern.find_iter(input) {
-        if is_embedded_match(input, matched.start()) {
+        // The id patterns are length-capped, so without the suffix guard an
+        // over-long id would be silently truncated to another post's id.
+        if is_embedded_match(input, matched.start()) || has_identifier_suffix(input, matched.end())
+        {
             continue;
         }
         let candidate = trim_url_candidate(matched.as_str());
@@ -175,7 +178,6 @@ fn valid_identifier(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-/// Rejects a match that is actually the tail of another host or identifier.
 /// Validates the authority and upgrades `http` to HTTPS.
 fn normalize_https_url(url: &Url) -> Result<Url> {
     if !matches!(url.scheme(), "http" | "https") {
@@ -247,6 +249,30 @@ mod tests {
             extract_share_url("https://weibo.com.evil.test/detail/4588187286771006"),
             Err(Error::UnsupportedUrl)
         ));
+    }
+
+    #[test]
+    fn rejects_identifiers_glued_to_extra_characters() {
+        // The patterns cap ids at 20 characters; without the suffix guard each
+        // of these would resolve as a truncated, different post id.
+        for raw in [
+            "https://weibo.com/detail/4588187286771006abcde",
+            "https://m.weibo.cn/status/4588187286771006abcde",
+            "https://weibo.com/1234567890/NexampleExtraLong0123",
+            "https://weibo.com/1234567890/Nexample_1",
+        ] {
+            assert!(
+                matches!(extract_share_url(raw), Err(Error::UnsupportedUrl)),
+                "expected rejection for {raw}"
+            );
+        }
+        // A query, fragment, or path separator after the id stays supported.
+        assert_eq!(
+            extract_share_url("https://weibo.com/1234567890/Nexample?from=page")
+                .unwrap()
+                .as_str(),
+            "https://weibo.com/detail/Nexample"
+        );
     }
 
     #[test]

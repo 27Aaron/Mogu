@@ -1,10 +1,12 @@
+use std::time::Instant;
+
 use reqwest::StatusCode;
 use url::Url;
 
 use super::{
     WeiboResolver,
     parse::{build_status, build_tv},
-    resolver::{map_status, validate_redirect},
+    resolver::{map_status, short_link_target, validate_redirect},
     share::{ShareTarget, extract_share_url, normalize_share_url},
 };
 use crate::{
@@ -21,7 +23,15 @@ const EMPTY: &[u8] = include_bytes!("../../../tests/fixtures/weibo/status_empty.
 const NO_MEDIA: &[u8] = include_bytes!("../../../tests/fixtures/weibo/status_no_media.json");
 const UNREVIEWED: &[u8] = include_bytes!("../../../tests/fixtures/weibo/status_unreviewed.json");
 const MISSING_PIC: &[u8] = include_bytes!("../../../tests/fixtures/weibo/status_missing_pic.json");
+const GIFS_ONLY: &[u8] = include_bytes!("../../../tests/fixtures/weibo/status_gifs_only.json");
+const MIX_VIDEOS_ONLY: &[u8] =
+    include_bytes!("../../../tests/fixtures/weibo/status_mix_videos_only.json");
+const PLAYBACK_FALLBACKS: &[u8] =
+    include_bytes!("../../../tests/fixtures/weibo/status_playback_fallbacks.json");
+const NULL_PLAYBACK: &[u8] =
+    include_bytes!("../../../tests/fixtures/weibo/status_null_playback.json");
 const TV_VIDEO: &[u8] = include_bytes!("../../../tests/fixtures/weibo/tv_video.json");
+const TV_FALLBACKS: &[u8] = include_bytes!("../../../tests/fixtures/weibo/tv_fallbacks.json");
 const TV_MISSING: &[u8] = include_bytes!("../../../tests/fixtures/weibo/tv_missing.json");
 const TV_BAD_CODE: &[u8] = include_bytes!("../../../tests/fixtures/weibo/tv_bad_code.json");
 const TV_MISSING_DATA: &[u8] = include_bytes!("../../../tests/fixtures/weibo/tv_missing_data.json");
@@ -188,6 +198,68 @@ fn parses_gif_and_live_photo_media_in_order() {
 }
 
 #[test]
+fn parses_gif_only_posts_as_independent_videos() {
+    let post = build_status_fixture(GIFS_ONLY, STATUS_URL, "4588187286771006").expect("gifs");
+    // Three GIFs or live photos are three files, not one video whose other
+    // clips are mislabelled as quality fallbacks.
+    assert_eq!(post.kind, ContentKind::Mixed);
+    assert_eq!(post.media.len(), 3);
+    assert!(
+        post.media
+            .iter()
+            .all(|item| matches!(item, MediaItem::Video { .. }))
+    );
+    let urls = post
+        .media_sources()
+        .map(|source| source.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        urls,
+        [
+            "https://g.us.sinaimg.cn/gif-one.mp4?auth=1",
+            "https://f.video.weibocdn.com/live-two.mp4?auth=2",
+            "https://g.us.sinaimg.cn/gif-three.mp4?auth=3",
+        ]
+    );
+    assert!(post.video_fallbacks().is_empty());
+    assert_eq!(
+        post.cover_url.as_ref().map(Url::as_str),
+        Some("https://wx1.sinaimg.cn/thumb/gif-one.jpg")
+    );
+}
+
+#[test]
+fn videos_only_mix_keeps_each_items_own_fallbacks() {
+    let post =
+        build_status_fixture(MIX_VIDEOS_ONLY, STATUS_URL, "4588187286771006").expect("videos");
+    assert_eq!(post.kind, ContentKind::Mixed);
+    let items = post.media.iter().collect::<Vec<_>>();
+    assert_eq!(items.len(), 2);
+
+    let (first, first_fallbacks) = items[0].as_video().expect("first video");
+    assert_eq!(
+        first.url.as_str(),
+        "https://f.video.weibocdn.com/clip-a.mp4?auth=1"
+    );
+    assert_eq!(first.size_hint, Some(5_000_000));
+    assert_eq!(
+        first_fallbacks
+            .iter()
+            .map(|source| source.url.as_str())
+            .collect::<Vec<_>>(),
+        ["https://f.video.weibocdn.com/clip-a-hd.mp4"]
+    );
+
+    let (second, second_fallbacks) = items[1].as_video().expect("second video");
+    assert_eq!(
+        second.url.as_str(),
+        "https://f.video.weibocdn.com/clip-b.mp4?auth=2"
+    );
+    // The second clip is not a fallback of the first one any more.
+    assert!(second_fallbacks.is_empty());
+}
+
+#[test]
 fn parses_page_video_quality_fields() {
     let post = build_status_fixture(VIDEO, STATUS_URL, "4588187286771006").expect("video");
     assert_eq!(post.kind, ContentKind::Video);
@@ -204,6 +276,57 @@ fn parses_page_video_quality_fields() {
         post.cover_url.as_ref().map(Url::as_str),
         Some("https://wx4.sinaimg.cn/large/cover.jpg")
     );
+    // The HD and SD MP4 URLs stay ordered as fallbacks of the same file.
+    assert_eq!(
+        post.video_fallbacks()
+            .iter()
+            .map(|source| source.url.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "https://f.video.weibocdn.com/fallback-hd.mp4",
+            "https://f.video.weibocdn.com/fallback-sd.mp4"
+        ]
+    );
+}
+
+#[test]
+fn skips_unreviewed_playback_entries_and_keeps_reviewed_fallbacks() {
+    let post =
+        build_status_fixture(PLAYBACK_FALLBACKS, STATUS_URL, "4588187286771006").expect("video");
+    assert_eq!(post.kind, ContentKind::Video);
+    let video = post.require_primary_video().expect("video source");
+    assert_eq!(
+        video.url.as_str(),
+        "https://f.video.weibocdn.com/reviewed.mp4?auth=2"
+    );
+    assert_eq!((video.width, video.height), (Some(1280), Some(720)));
+    assert_eq!(video.bitrate_bps, Some(1_500_000));
+    // `prefetch_size` is a read-ahead chunk, not this file's length.
+    assert_eq!(video.size_hint, None);
+    assert_eq!(
+        post.video_fallbacks()
+            .iter()
+            .map(|source| source.url.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "https://f.video.weibocdn.com/fallback-hd.mp4",
+            "https://f.video.weibocdn.com/fallback-sd.mp4"
+        ]
+    );
+    assert!(post.cover_url.is_none(), "unreviewed cover must be dropped");
+}
+
+#[test]
+fn null_playback_list_falls_back_to_mp4_urls() {
+    let post = build_status_fixture(NULL_PLAYBACK, STATUS_URL, "4588187286771006").expect("video");
+    assert_eq!(post.kind, ContentKind::Video);
+    let video = post.require_primary_video().expect("video source");
+    assert_eq!(
+        video.url.as_str(),
+        "https://f.video.weibocdn.com/hd-only.mp4?auth=1"
+    );
+    assert_eq!(video.size_hint, None);
+    assert!(post.video_fallbacks().is_empty());
 }
 
 #[test]
@@ -276,6 +399,14 @@ fn parses_tv_video_and_maps_tv_errors() {
         post.cover_url.as_ref().map(Url::as_str),
         Some("https://wx2.sinaimg.cn/large/tv-cover.jpg")
     );
+    // Lower qualities stay as fallbacks labelled with their upstream key.
+    let fallbacks = post.video_fallbacks();
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(
+        fallbacks[0].url.as_str(),
+        "https://f.video.weibocdn.com/tv-480.mp4"
+    );
+    assert_eq!(fallbacks[0].label.as_deref(), Some("标清 480P"));
 
     for fixture in [TV_MISSING, TV_BAD_CODE] {
         let error = build_tv_fixture(fixture, TV_URL, "1034:5307969483767845")
@@ -288,6 +419,53 @@ fn parses_tv_video_and_maps_tv_errors() {
     let error = build_tv_fixture(TV_UNREVIEWED, TV_URL, "1034:5307969483767845")
         .expect_err("unreviewed tv media");
     assert!(matches!(error, Error::MediaUnavailable));
+}
+
+#[test]
+fn tv_videos_skip_unreviewed_qualities() {
+    let post = build_tv_fixture(TV_FALLBACKS, TV_URL, "1034:5307969483767845").expect("tv");
+    assert_eq!(post.kind, ContentKind::Video);
+    let video = post.require_primary_video().expect("tv video");
+    assert_eq!(
+        video.url.as_str(),
+        "https://f.video.weibocdn.com/tv-1080.mp4?auth=1"
+    );
+    assert_eq!(video.label.as_deref(), Some("高清 1080P"));
+    let fallbacks = post.video_fallbacks();
+    assert_eq!(
+        fallbacks
+            .iter()
+            .map(|source| source.url.as_str())
+            .collect::<Vec<_>>(),
+        ["https://f.video.weibocdn.com/tv-480.mp4"]
+    );
+    assert_eq!(fallbacks[0].label.as_deref(), Some("标清 480P"));
+}
+
+#[test]
+fn short_links_landing_off_content_are_unsupported_urls() {
+    for raw in [
+        "https://weibo.com/",
+        "https://weibo.com/u/1234567890",
+        "https://weibo.com/ttarticle/p/show?id=2309405312350592041114",
+        // A short link that lands on another short link never became content.
+        "https://mapp.api.weibo.cn/fx/AbC123",
+    ] {
+        let url = Url::parse(raw).expect("test URL must parse");
+        assert!(
+            matches!(short_link_target(&url), Err(Error::UnsupportedUrl)),
+            "expected an unsupported-link error for {raw}"
+        );
+    }
+
+    match short_link_target(&Url::parse(STATUS_URL).unwrap()).expect("status landing") {
+        ShareTarget::Status { id, .. } => assert_eq!(id, "4588187286771006"),
+        _ => panic!("expected status target"),
+    }
+    assert!(matches!(
+        short_link_target(&Url::parse(TV_URL).unwrap()),
+        Ok(ShareTarget::Tv { .. })
+    ));
 }
 
 #[test]
@@ -311,9 +489,14 @@ fn redirects_stay_on_reviewed_weibo_hosts() {
 #[test]
 fn resolver_debug_does_not_expose_a_visitor_cookie() {
     let resolver = WeiboResolver::new().expect("resolver");
+    // A cached cookie must not leak through the resolver's `Debug` output.
+    resolver
+        .visitor_cache()
+        .store_for_test("SUB=sample-secret; SUBP=sample-secret", Instant::now());
     let debug = format!("{resolver:?}");
     assert!(!debug.contains("SUB="));
     assert!(!debug.contains("SUBP="));
+    assert!(!debug.contains("sample-secret"));
 }
 
 #[test]

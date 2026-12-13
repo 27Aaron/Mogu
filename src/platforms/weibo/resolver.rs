@@ -26,7 +26,7 @@ use super::{
     hosts::USER_AGENT_VALUE,
     parse::{build_status, build_tv},
     share::{ShareTarget, extract_share_url, is_page_host, normalize_share_url},
-    visitor,
+    visitor::VisitorCache,
 };
 
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
@@ -41,6 +41,7 @@ const MAX_REDIRECTS: usize = 5;
 pub struct WeiboResolver {
     client: Client,
     timeout: Duration,
+    visitor: VisitorCache,
 }
 
 impl std::fmt::Debug for WeiboResolver {
@@ -56,7 +57,17 @@ impl WeiboResolver {
     pub fn new() -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
         let client = resolver_http_client(timeout, "無法初始化微博 HTTP 用戶端")?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            visitor: VisitorCache::default(),
+        })
+    }
+
+    /// Exposes the visitor cache to adapter tests. Test-only.
+    #[cfg(test)]
+    pub(super) fn visitor_cache(&self) -> &VisitorCache {
+        &self.visitor
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -88,31 +99,53 @@ impl WeiboResolver {
     }
 
     async fn fetch_status_post(&self, id: &str, canonical_url: Url) -> Result<ResolvedPost> {
-        let payload = match self.request_status(id, None).await? {
-            FetchOutcome::Payload(payload) => payload,
-            FetchOutcome::NeedsVisitor => {
-                let cookie = visitor::fetch_cookie(&self.client).await?;
-                match self.request_status(id, Some(&cookie)).await? {
-                    FetchOutcome::Payload(payload) => payload,
-                    FetchOutcome::NeedsVisitor => return Err(Error::UpstreamChanged),
-                }
-            }
-        };
+        let payload = self
+            .with_visitor_cookie(VisitorRequest::Status { id })
+            .await?;
         build_status(&payload, canonical_url, id.to_owned())
     }
 
     async fn fetch_tv_post(&self, oid: &str, canonical_url: Url) -> Result<ResolvedPost> {
-        let payload = match self.request_tv(oid, None).await? {
-            FetchOutcome::Payload(payload) => payload,
-            FetchOutcome::NeedsVisitor => {
-                let cookie = visitor::fetch_cookie(&self.client).await?;
-                match self.request_tv(oid, Some(&cookie)).await? {
-                    FetchOutcome::Payload(payload) => payload,
-                    FetchOutcome::NeedsVisitor => return Err(Error::UpstreamChanged),
-                }
-            }
-        };
+        let payload = self.with_visitor_cookie(VisitorRequest::Tv { oid }).await?;
         build_tv(&payload, canonical_url, oid.to_owned())
+    }
+
+    /// Requests anonymously, then again with a visitor cookie when upstream
+    /// demands one.
+    async fn with_visitor_cookie(&self, request: VisitorRequest<'_>) -> Result<Vec<u8>> {
+        if let FetchOutcome::Payload(payload) = self.visitor_request(request, None).await? {
+            return Ok(payload);
+        }
+        let (cookie, cached) = self.visitor.get_or_fetch(&self.client).await?;
+        if let FetchOutcome::Payload(payload) = self.visitor_request(request, Some(&cookie)).await?
+        {
+            return Ok(payload);
+        }
+        // Upstream rejected the cookie, so it is never kept. A cached one is
+        // replaced exactly once; a freshly fetched one that is still rejected
+        // ends the flow instead of retrying.
+        self.visitor.invalidate().await;
+        if cached {
+            let (cookie, _) = self.visitor.get_or_fetch(&self.client).await?;
+            if let FetchOutcome::Payload(payload) =
+                self.visitor_request(request, Some(&cookie)).await?
+            {
+                return Ok(payload);
+            }
+            self.visitor.invalidate().await;
+        }
+        Err(Error::UpstreamChanged)
+    }
+
+    async fn visitor_request(
+        &self,
+        request: VisitorRequest<'_>,
+        cookie: Option<&str>,
+    ) -> Result<FetchOutcome> {
+        match request {
+            VisitorRequest::Status { id } => self.request_status(id, cookie).await,
+            VisitorRequest::Tv { oid } => self.request_tv(oid, cookie).await,
+        }
     }
 
     async fn request_status(&self, id: &str, cookie: Option<&str>) -> Result<FetchOutcome> {
@@ -218,14 +251,19 @@ impl WeiboResolver {
             }
 
             map_status(response.status())?;
-            return match normalize_share_url(&current) {
-                Ok(target @ ShareTarget::Status { .. }) | Ok(target @ ShareTarget::Tv { .. }) => {
-                    Ok(target)
-                }
-                _ => Err(Error::UpstreamChanged),
-            };
+            return short_link_target(&current);
         }
         Err(Error::UpstreamChanged)
+    }
+}
+
+/// Maps the page a short link finally lands on. A reviewed page host without
+/// a content path means the link expired or points at content this adapter
+/// does not support; neither is an upstream API change.
+pub(super) fn short_link_target(url: &Url) -> Result<ShareTarget> {
+    match normalize_share_url(url) {
+        Ok(target @ ShareTarget::Status { .. }) | Ok(target @ ShareTarget::Tv { .. }) => Ok(target),
+        _ => Err(Error::UnsupportedUrl),
     }
 }
 
@@ -268,6 +306,13 @@ fn looks_like_html(payload: &[u8]) -> bool {
 enum FetchOutcome {
     Payload(Vec<u8>),
     NeedsVisitor,
+}
+
+/// The visitor-gated request a resolve needs.
+#[derive(Clone, Copy)]
+enum VisitorRequest<'a> {
+    Status { id: &'a str },
+    Tv { oid: &'a str },
 }
 
 fn classify_status(bytes: Vec<u8>) -> Result<FetchOutcome> {
