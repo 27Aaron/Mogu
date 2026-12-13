@@ -7,7 +7,7 @@ can be enforced by the compiler, a test, or CI, put it there instead.
 
 ```bash
 nix develop                     # toolchain, ffprobe, cargo tools
-just check                      # CI gate: fmt, clippy -D warnings, tests, lib-only tests, docs
+just check                      # CI gate: fmt, clippy (all/no-default), tests, docs
 cargo test --locked <name>      # single test
 just test-douyin                # ignored live test; see also test-wechat / test-bilibili
 just resolve '<share text>'     # mogu resolve
@@ -15,8 +15,8 @@ just download '<share text>'    # mogu download
 just doctor                     # credential and platform health
 ```
 
-`just check` matches `.github/workflows/ci.yml`; do not weaken it.
-`test-lib` (`cargo test --no-default-features --lib`) catches `cli` feature
+`just check` matches the core CI `check` job; do not weaken it.
+`clippy-lib` and `test-lib` (`--no-default-features --lib`) catch `cli` feature
 leaks into the library; new library code must build without that feature.
 
 ## Architecture
