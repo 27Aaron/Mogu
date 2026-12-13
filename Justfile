@@ -19,6 +19,9 @@ fmt-check:
 clippy:
     cargo clippy --locked --all-targets --all-features -- -D warnings
 
+clippy-lib:
+    cargo clippy --locked --no-default-features --lib -- -D warnings
+
 # Tests and documentation
 
 test:
@@ -30,8 +33,11 @@ test-lib:
 doc:
     cargo doc --locked --no-default-features --no-deps
 
-# Matches the GitHub Actions gate.
-check: fmt-check clippy test test-lib doc
+doc-all:
+    cargo doc --locked --all-features --no-deps
+
+# Matches the core GitHub Actions check job.
+check: fmt-check clippy clippy-lib test test-lib doc doc-all
 
 # Ignored live tests; WeChat requires YUANBAO_COOKIE.
 test-wechat:

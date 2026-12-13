@@ -7,7 +7,7 @@ updates:
       interval: weekly
       day: monday
       time: "09:00"
-      timezone: Asia/Singapore
+      timezone: Asia/Taipei
     cooldown:
       default-days: 3
     target-branch: main
@@ -31,7 +31,7 @@ updates:
       interval: weekly
       day: monday
       time: "09:00"
-      timezone: Asia/Singapore
+      timezone: Asia/Taipei
     cooldown:
       default-days: 3
     target-branch: main
@@ -41,3 +41,7 @@ updates:
       - github-actions
     assignees:
       - 27Aaron
+    groups:
+      github-actions:
+        patterns:
+          - "*"
