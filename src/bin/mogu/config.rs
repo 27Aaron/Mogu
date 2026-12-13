@@ -28,7 +28,7 @@ fn load_dotenv_file(path: &Path) -> Result<()> {
         Ok(_) => Ok(()),
         Err(error) if error.not_found() => Ok(()),
         Err(error) => {
-            let detail = dotenv_error_detail(error);
+            let detail = dotenv_error_detail(error, path);
             Err(Error::Config(format!(
                 "無法載入 {}: {detail}",
                 path.display()
@@ -37,10 +37,25 @@ fn load_dotenv_file(path: &Path) -> Result<()> {
     }
 }
 
-fn dotenv_error_detail(error: dotenvy::Error) -> String {
+/// Locates the offending physical line without ever echoing its content.
+fn dotenv_line_number(path: &Path, offending: &str) -> Option<usize> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    let offending = offending.trim();
+    contents
+        .lines()
+        .position(|line| line.trim() == offending)
+        .map(|index| index + 1)
+}
+
+fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
     match error {
-        // Avoid exposing the source line, which may contain credentials.
-        dotenvy::Error::LineParse(_, offset) => format!("格式錯誤（位置 {offset}）"),
+        // Avoid exposing the source line, which may contain credentials: the
+        // parser's offset counts characters inside that hidden line, so report
+        // the physical line number instead when it can be located.
+        dotenvy::Error::LineParse(line, offset) => match dotenv_line_number(path, &line) {
+            Some(number) => format!("格式錯誤（第 {number} 行）"),
+            None => format!("格式錯誤（位置 {offset}）"),
+        },
         dotenvy::Error::Io(error) => error.to_string(),
         dotenvy::Error::EnvVar(error) => error.to_string(),
         _ => "未知錯誤".into(),
@@ -120,13 +135,41 @@ pub fn clear_yuanbao_cookie() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::dotenv_error_detail;
+    use super::{dotenv_error_detail, load_dotenv_file};
 
     #[test]
     fn dotenv_parse_errors_do_not_expose_secret_lines() {
-        let detail =
-            dotenv_error_detail(dotenvy::Error::LineParse("YUANBAO_COOKIE=secret".into(), 7));
+        let missing = std::path::Path::new("/nonexistent/.env.local");
+        let detail = dotenv_error_detail(
+            dotenvy::Error::LineParse("YUANBAO_COOKIE=secret".into(), 7),
+            missing,
+        );
         assert_eq!(detail, "格式錯誤（位置 7）");
         assert!(!detail.contains("secret"));
+    }
+
+    #[test]
+    fn dotenv_parse_errors_report_the_physical_line_number() {
+        let dir = std::env::temp_dir().join(format!("mogu-dotenv-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".env.local");
+        // An unterminated quote on the fourth physical line.
+        std::fs::write(
+            &path,
+            "OUTPUT_DIR=./out\nBILIBILI_COOKIE=a=1\nRUST_LOG=info\nYUANBAO_COOKIE=\"secret\n",
+        )
+        .unwrap();
+
+        // The CLI loader reports the same detail.
+        assert_eq!(
+            load_dotenv_file(&path).unwrap_err().to_string(),
+            format!("設定錯誤：無法載入 {}: 格式錯誤（第 4 行）", path.display())
+        );
+
+        let error = dotenvy::from_path(&path).unwrap_err();
+        let detail = dotenv_error_detail(error, &path);
+        assert_eq!(detail, "格式錯誤（第 4 行）");
+        assert!(!detail.contains("secret"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
