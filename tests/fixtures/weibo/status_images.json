@@ -1,0 +1,52 @@
+{
+  "ok": 1,
+  "text_raw": "第一行標題\n第二行正文",
+  "pic_ids": ["p1", "p2", "p3", "p4", "p5"],
+  "pic_infos": {
+    "p1": {
+      "type": "pic",
+      "largest": {
+        "url": "https://wx1.sinaimg.cn/large/one.jpg",
+        "width": 800,
+        "height": 600
+      },
+      "thumbnail": { "url": "https://wx1.sinaimg.cn/thumb/one.jpg" }
+    },
+    "p2": {
+      "type": "gif",
+      "video": "http://g.us.sinaimg.cn/gif.mp4?auth=1",
+      "largest": {
+        "url": "https://wx2.sinaimg.cn/large/two.jpg",
+        "width": 400,
+        "height": 400
+      },
+      "thumbnail": { "url": "https://wx2.sinaimg.cn/thumb/two.jpg" }
+    },
+    "p3": {
+      "type": "livephoto",
+      "video": "http://f.video.weibocdn.com/live.mp4?auth=2",
+      "largest": {
+        "url": "https://wx3.sinaimg.cn/large/three.jpg",
+        "width": 1080,
+        "height": 1440
+      },
+      "thumbnail": { "url": "https://wx3.sinaimg.cn/thumb/three.jpg" }
+    },
+    "p4": {
+      "type": "pic",
+      "largest": {
+        "url": "https://unreviewed.example.com/four.jpg",
+        "width": 100,
+        "height": 100
+      }
+    },
+    "p5": {
+      "type": "pic",
+      "largest": {
+        "url": "https://wx1.sinaimg.cn/large/one.jpg",
+        "width": 800,
+        "height": 600
+      }
+    }
+  }
+}

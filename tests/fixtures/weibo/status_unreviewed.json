@@ -1,0 +1,15 @@
+{
+  "ok": 1,
+  "text_raw": "未審核媒體",
+  "pic_ids": ["u1"],
+  "pic_infos": {
+    "u1": {
+      "type": "pic",
+      "largest": {
+        "url": "https://unreviewed.example.com/u1.jpg",
+        "width": 100,
+        "height": 100
+      }
+    }
+  }
+}

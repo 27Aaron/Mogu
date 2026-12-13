@@ -8,7 +8,8 @@ use crate::{
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
         self, BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PipixResolver,
-        Platform, TiebaResolver, WeixinArticleResolver, WeixinChannelsResolver, ZuiyouResolver,
+        Platform, TiebaResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver,
+        ZuiyouResolver,
     },
 };
 
@@ -80,6 +81,12 @@ impl MoguBuilder {
         self
     }
 
+    /// Registers anonymous Weibo resolution.
+    pub fn weibo(mut self) -> Result<Self> {
+        self.platforms.push(Platform::Weibo(WeiboResolver::new()?));
+        Ok(self)
+    }
+
     /// Registers anonymous Weixin Official Account article resolution.
     pub fn weixin_article(mut self) -> Result<Self> {
         self.platforms
@@ -113,9 +120,9 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Coolapk, Douyin, Jandan, Pipix, Tieba, Weixin
-    /// Official Account articles, Weixin Channels, and Zuiyou resolution in
-    /// default order.
+    /// Registers Bilibili, Coolapk, Douyin, Jandan, Pipix, Tieba, Weibo,
+    /// Weixin Official Account articles, Weixin Channels, and Zuiyou
+    /// resolution in default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?
@@ -124,6 +131,7 @@ impl Mogu {
             .jandan()?
             .pipix()?
             .tieba()?
+            .weibo()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
             .zuiyou()?
@@ -219,6 +227,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_tieba)
     }
 
+    pub fn weibo(&self) -> Option<&WeiboResolver> {
+        self.platforms.iter().find_map(Platform::as_weibo)
+    }
+
     pub fn weixin_article(&self) -> Option<&WeixinArticleResolver> {
         self.platforms.iter().find_map(Platform::as_weixin_article)
     }
@@ -280,6 +292,7 @@ mod tests {
         assert!(hub.jandan().is_some());
         assert!(hub.pipix().is_some());
         assert!(hub.tieba().is_some());
+        assert!(hub.weibo().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
         assert!(hub.zuiyou().is_some());
@@ -295,6 +308,7 @@ mod tests {
                 crate::PlatformId::Jandan,
                 crate::PlatformId::Pipix,
                 crate::PlatformId::Tieba,
+                crate::PlatformId::Weibo,
                 crate::PlatformId::WeixinArticle,
                 crate::PlatformId::WeixinChannels,
                 crate::PlatformId::Zuiyou,

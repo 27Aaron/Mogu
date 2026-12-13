@@ -1,0 +1,49 @@
+{
+  "ok": 1,
+  "text_raw": "混合貼文",
+  "mix_media_info": {
+    "items": [
+      {
+        "type": "pic",
+        "data": {
+          "largest": {
+            "url": "https://wx1.sinaimg.cn/large/a.jpg",
+            "width": 400,
+            "height": 300
+          },
+          "thumbnail": { "url": "https://wx1.sinaimg.cn/thumb/a.jpg" }
+        }
+      },
+      {
+        "type": "video",
+        "data": {
+          "object_type": "video",
+          "page_pic": "https://wx2.sinaimg.cn/large/cover.jpg",
+          "media_info": {
+            "playback_list": [
+              {
+                "play_info": {
+                  "url": "https://f.video.weibocdn.com/clip.mp4?auth=3",
+                  "width": 640,
+                  "height": 360,
+                  "bitrate": 800000,
+                  "size": 1000000
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "pic",
+        "data": {
+          "largest": {
+            "url": "https://wx3.sinaimg.cn/large/b.jpg",
+            "width": 300,
+            "height": 400
+          }
+        }
+      }
+    ]
+  }
+}
