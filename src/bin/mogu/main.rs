@@ -15,6 +15,7 @@ use clap::Parser;
 use self::args::{BilibiliCmd, Cli, Commands, WeixinCmd};
 
 fn main() -> ExitCode {
+    reset_sigpipe_to_default();
     let cli = Cli::parse();
     if let Err(error) = config::load_dotenv() {
         ui::err("Error", error.to_string());
@@ -66,6 +67,19 @@ fn main() -> ExitCode {
             ui::err("Error", error.to_string());
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Lets the process end quietly when a pipe reader such as `head` goes away.
+///
+/// Rust starts with `SIGPIPE` ignored, so a write to a closed pipe returns
+/// `EPIPE` and the `println!` helpers panic with a backtrace instead of
+/// exiting like every other Unix tool in a pipeline.
+fn reset_sigpipe_to_default() {
+    // SAFETY: `signal` only changes this process's own disposition for SIGPIPE
+    // and dereferences nothing.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
 
