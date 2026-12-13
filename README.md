@@ -20,10 +20,11 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Coolapk | `coolapk` | Image sets + Markdown text | Public web page; some posts need `shareKey` |
 | Douyin | `douyin` | Video / image sets | Signed mobile API; may break when upstream changes |
 | Jandan | `jandan` | Image sets + Markdown text | Public article page; no login |
+| Tieba | `tieba` | Video / image sets + Markdown text | Public thread page; no login |
 | Weixin Official Account articles | `weixin_article` | Image sets + Markdown text | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` |
 
-For `coolapk`, `jandan`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
+For `coolapk`, `jandan`, `tieba`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
 
 ## Requirements
 

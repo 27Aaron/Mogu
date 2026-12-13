@@ -13,6 +13,7 @@ pub mod bilibili;
 pub mod coolapk;
 pub mod douyin;
 pub mod jandan;
+pub mod tieba;
 pub(crate) mod util;
 pub mod weixin_article;
 pub mod weixin_channels;
@@ -21,6 +22,7 @@ pub use bilibili::BilibiliResolver;
 pub use coolapk::CoolapkResolver;
 pub use douyin::DouyinResolver;
 pub use jandan::JandanResolver;
+pub use tieba::TiebaResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
 
@@ -97,6 +99,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &coolapk::SPEC,
     &douyin::SPEC,
     &jandan::SPEC,
+    &tieba::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
 ];
@@ -108,6 +111,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Coolapk => &coolapk::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
+        PlatformId::Tieba => &tieba::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
     }
@@ -142,6 +146,7 @@ pub enum Platform {
     Coolapk(CoolapkResolver),
     Douyin(DouyinResolver),
     Jandan(JandanResolver),
+    Tieba(TiebaResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
 }
@@ -153,6 +158,7 @@ impl Platform {
             Self::Coolapk(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
+            Self::Tieba(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
         }
@@ -182,6 +188,7 @@ impl Platform {
             Self::Coolapk(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Tieba(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
@@ -193,6 +200,7 @@ impl Platform {
             Self::Coolapk(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Tieba(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
@@ -222,6 +230,13 @@ impl Platform {
     pub fn as_jandan(&self) -> Option<&JandanResolver> {
         match self {
             Self::Jandan(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_tieba(&self) -> Option<&TiebaResolver> {
+        match self {
+            Self::Tieba(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -282,6 +297,13 @@ mod tests {
         let url = extract_share_url("https://www.jandan.net/p/124561?utm_source=copy")
             .expect("jandan url should match");
         assert_eq!(url.as_str(), "https://jandan.net/p/124561");
+    }
+
+    #[test]
+    fn extract_share_url_accepts_tieba() {
+        let url = extract_share_url("https://tieba.baidu.com/p/9939510114?pn=2")
+            .expect("tieba url should match");
+        assert_eq!(url.as_str(), "https://tieba.baidu.com/p/9939510114");
     }
 
     #[test]

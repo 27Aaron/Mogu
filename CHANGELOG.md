@@ -9,6 +9,8 @@
   白名單。
 - 酷安（Coolapk）平台適配器：解析公開動態的標題、正文與圖片；`shareKey` /
   `s` 只用於請求，不會寫入正規化連結或輸出。
+- 貼吧（Tieba）平台適配器：解析公開帖子的標題、正文、影片與圖片集；以匿名
+  `tbs` 與簽章請求呼叫公開端點，無需登入。
 - `MediaDownloader`：僅允許 HTTPS 的下載，具備 DNS pinning、拒絕私有、
   link-local 與 metadata 位址、續傳，以及失敗時的回滾。
 - CLI 命令面：`mogu resolve`、`mogu download`、`mogu platforms`、

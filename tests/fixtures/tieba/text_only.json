@@ -1,0 +1,10 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "只有文字的貼文",
+      "content": [{ "type": 0, "text": "這裡只有文字，沒有圖片或影片。" }],
+      "media": []
+    }
+  }
+}

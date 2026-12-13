@@ -27,6 +27,8 @@ pub enum PlatformId {
     Douyin,
     #[serde(rename = "jandan")]
     Jandan,
+    #[serde(rename = "tieba")]
+    Tieba,
     #[serde(rename = "weixin_article", alias = "wechat_article")]
     WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
@@ -34,11 +36,12 @@ pub enum PlatformId {
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Bilibili,
         Self::Coolapk,
         Self::Douyin,
         Self::Jandan,
+        Self::Tieba,
         Self::WeixinArticle,
         Self::WeixinChannels,
     ];
@@ -49,6 +52,7 @@ impl PlatformId {
             Self::Coolapk => "coolapk",
             Self::Douyin => "douyin",
             Self::Jandan => "jandan",
+            Self::Tieba => "tieba",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
         }
@@ -61,6 +65,7 @@ impl PlatformId {
             Self::Coolapk => "Coolapk",
             Self::Douyin => "Douyin",
             Self::Jandan => "Jandan",
+            Self::Tieba => "Tieba",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
         }
@@ -72,6 +77,7 @@ impl PlatformId {
             Self::Coolapk => "酷安",
             Self::Douyin => "抖音",
             Self::Jandan => "煎蛋",
+            Self::Tieba => "貼吧",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
         }
@@ -83,6 +89,7 @@ impl PlatformId {
             Self::Coolapk => "酷安動態",
             Self::Douyin => "抖音影片",
             Self::Jandan => "煎蛋文章",
+            Self::Tieba => "貼吧帖子",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
         }
@@ -94,6 +101,7 @@ impl PlatformId {
             "coolapk" => Some(Self::Coolapk),
             "douyin" => Some(Self::Douyin),
             "jandan" => Some(Self::Jandan),
+            "tieba" => Some(Self::Tieba),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
             _ => None,

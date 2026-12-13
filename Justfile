@@ -53,6 +53,10 @@ test-douyin:
 test-jandan:
     cargo test --locked --test jandan -- --ignored --nocapture
 
+# Ignored live test; set TIEBA_URL to a public thread link with images or video.
+test-tieba:
+    cargo test --locked --test tieba -- --ignored --nocapture
+
 # Ignored live test; set WEIXIN_ARTICLE_URL to a public article link.
 test-weixin-article:
     cargo test --locked --test weixin_article -- --ignored --nocapture
@@ -65,7 +69,7 @@ test-weixin-channels:
 test-wechat: test-weixin-channels
 test-wechat-article: test-weixin-article
 
-test-live: test-bilibili test-coolapk test-douyin test-jandan test-weixin-article test-weixin-channels
+test-live: test-bilibili test-coolapk test-douyin test-jandan test-tieba test-weixin-article test-weixin-channels
 
 # Builds
 

@@ -1,0 +1,46 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "示例圖文貼文",
+      "content": [
+        { "type": 4, "text": "@示例作者：" },
+        { "type": 0, "text": "第一段正文。" },
+        { "type": 2, "text": "image_emoticon2" },
+        { "type": 0, "text": "第二段正文。" }
+      ],
+      "media": [
+        {
+          "big_pic": "http://imgsrc.baidu.com/forum/pic/item/one.jpg",
+          "small_pic": "https://imgsrc.baidu.com/forum/abpic/item/one.jpg",
+          "width": 480,
+          "height": 800
+        },
+        {
+          "big_pic": "https://tiebapic.baidu.com/forum/pic/item/two.png?tbpicau=1",
+          "small_pic": "https://tiebapic.baidu.com/forum/w%3D720/two.png",
+          "width": 560,
+          "height": 470
+        },
+        {
+          "big_pic": "https://unreviewed.example.com/three.jpg",
+          "small_pic": "https://hiphotos.baidu.com/forum/pic/item/three.jpg",
+          "width": 100,
+          "height": 100
+        },
+        {
+          "big_pic": "http://imgsrc.baidu.com/forum/pic/item/one.jpg",
+          "small_pic": "https://imgsrc.baidu.com/forum/abpic/item/one.jpg",
+          "width": 480,
+          "height": 800
+        },
+        {
+          "big_pic": "data:image/png;base64,AAAA",
+          "small_pic": "https://imgsrc.baidu.com/forum/pic/item/four.jpg",
+          "width": 300,
+          "height": 200
+        }
+      ]
+    }
+  }
+}
