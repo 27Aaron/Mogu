@@ -8,7 +8,7 @@ const MULTIPART_SHARE: &str = "https://www.bilibili.com/video/BV1Eb411u7Fw";
 
 #[test]
 fn extracts_bilibili_share_text_without_network_access() {
-    let url = extract_share_url(&format!("看看 {SAMPLE_SHARE}?utm_source=copy 这个"))
+    let url = extract_share_url(&format!("看看 {SAMPLE_SHARE}?utm_source=copy 這個"))
         .expect("Bilibili URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE);

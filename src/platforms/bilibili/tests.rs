@@ -34,7 +34,7 @@ fn selects_and_names_requested_page() {
     let view = serde_json::json!({
         "bvid": "BV1GJ411x7h7",
         "aid": 170001,
-        "title": "测试稿件",
+        "title": "測試稿件",
         "cid": 111,
         "pages": [{"cid": 111}, {"cid": 222}]
     });
@@ -96,7 +96,7 @@ fn builds_from_committed_fixtures() {
 
     let post = build_post_from_payloads(&view, &play).unwrap();
     assert_eq!(post.platform, PlatformId::Bilibili);
-    assert_eq!(post.title.as_deref(), Some("测试稿件"));
+    assert_eq!(post.title.as_deref(), Some("測試稿件"));
     let primary = post.primary_video().expect("primary video");
     assert!(primary.url.as_str().contains("bilivideo.com"));
     assert_eq!(primary.size_hint, Some(12345));

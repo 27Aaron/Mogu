@@ -32,7 +32,7 @@ fn build(fixture: &str, raw: &str, post_id: &str) -> Result<ResolvedPost> {
 
 #[test]
 fn extracts_both_post_sections_from_share_text() {
-    let post = extract_share_url("看看这个 https://jandan.net/p/124561。 谢谢").expect("post URL");
+    let post = extract_share_url("看看這個 https://jandan.net/p/124561。 謝謝").expect("post URL");
     assert_eq!(post.as_str(), POST_URL);
 
     let topic = extract_share_url("https://jandan.net/t/123456").expect("topic URL");
@@ -108,10 +108,10 @@ fn parses_ordered_deduplicated_images_and_content() {
     assert_eq!(post.cover_url.as_ref().map(Url::as_str), Some(urls[0]));
 
     let content = post.content.as_deref().expect("post Markdown content");
-    assert!(content.contains("第一段正文内容。"), "content: {content}");
-    assert!(content.contains("## 小标题"), "content: {content}");
+    assert!(content.contains("第一段正文內容。"), "content: {content}");
+    assert!(content.contains("## 小標題"), "content: {content}");
     assert!(
-        content.contains("![图片](https://img.wangmoyu.com/mw1024/one.jpg)"),
+        content.contains("![圖片](https://img.wangmoyu.com/mw1024/one.jpg)"),
         "content: {content}"
     );
     assert!(
@@ -126,13 +126,13 @@ fn parses_ordered_deduplicated_images_and_content() {
 #[test]
 fn falls_back_to_the_first_line_when_the_heading_is_absent() {
     let post = build(NO_HEADING_FIXTURE, POST_URL, "124561").expect("no heading fixture");
-    assert_eq!(post.title.as_deref(), Some("第一行标题"));
+    assert_eq!(post.title.as_deref(), Some("第一行標題"));
 }
 
 #[test]
 fn replaces_a_post_number_heading_with_the_first_line() {
     let post = build(NUMBER_HEADING_FIXTURE, POST_URL, "124561").expect("number heading fixture");
-    assert_eq!(post.title.as_deref(), Some("真正的标题"));
+    assert_eq!(post.title.as_deref(), Some("真正的標題"));
 }
 
 #[test]

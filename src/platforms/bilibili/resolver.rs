@@ -67,13 +67,13 @@ impl BilibiliResolver {
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cookie = cookie.into();
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("BILIBILI_COOKIE 不能为空".into()))?;
+            .ok_or_else(|| Error::Config("BILIBILI_COOKIE 不能為空".into()))?;
         Self::with_cookie_opt(Some(cred))
     }
 
     fn with_cookie_opt(cookie: Option<CookieCredential>) -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "无法初始化哔哩哔哩 HTTP 客户端")?;
+        let client = resolver_http_client(timeout, "無法初始化嗶哩嗶哩 HTTP 用戶端")?;
         Ok(Self {
             client,
             timeout,
@@ -116,7 +116,7 @@ impl BilibiliResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(url),
-            "哔哩哔哩解析总超时",
+            "嗶哩嗶哩解析總逾時",
         )
         .await
     }
@@ -147,7 +147,9 @@ impl BilibiliResolver {
                 .header(ACCEPT, "*/*")
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "短链请求超时", "无法展开 b23 短链"))?;
+                .map_err(|error| {
+                    map_network_error(&error, "短網址請求逾時", "無法展開 b23 短網址")
+                })?;
             if !response.status().is_redirection() {
                 return Err(Error::UpstreamChanged);
             }
@@ -164,7 +166,7 @@ impl BilibiliResolver {
 
     async fn request_view(&self, id: &VideoId) -> Result<Value> {
         let mut endpoint =
-            Url::parse(VIEW_API).map_err(|_| Error::Config("哔哩哔哩 view API 地址无效".into()))?;
+            Url::parse(VIEW_API).map_err(|_| Error::Config("嗶哩嗶哩 view API 位址無效".into()))?;
         match id {
             VideoId::Bvid(bvid) => {
                 endpoint.query_pairs_mut().append_pair("bvid", bvid);
@@ -225,7 +227,7 @@ impl BilibiliResolver {
         qn: u32,
     ) -> Result<Value> {
         let mut endpoint = Url::parse(PLAYURL_API)
-            .map_err(|_| Error::Config("哔哩哔哩 playurl API 地址无效".into()))?;
+            .map_err(|_| Error::Config("嗶哩嗶哩 playurl API 位址無效".into()))?;
         endpoint
             .query_pairs_mut()
             .append_pair("bvid", bvid)
@@ -262,10 +264,10 @@ impl BilibiliResolver {
         let response = request
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "上游请求超时", "无法连接上游服务"))?;
+            .map_err(|error| map_network_error(&error, "上游請求逾時", "無法連接上游服務"))?;
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "上游请求超时", "无法连接上游服务")
+            map_network_error(error, "上游請求逾時", "無法連接上游服務")
         })
         .await?;
         serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)
@@ -288,6 +290,6 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::LoginRequired),
-        _ => Err(Error::Network(format!("上游返回 HTTP {}", status.as_u16()))),
+        _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
     }
 }

@@ -78,7 +78,7 @@ impl MoguBuilder {
 
     pub fn build(self) -> Result<Mogu> {
         if self.platforms.is_empty() {
-            return Err(Error::Config("至少注册一个解析平台".into()));
+            return Err(Error::Config("至少註冊一個解析平台".into()));
         }
         Ok(Mogu {
             platforms: self.platforms,

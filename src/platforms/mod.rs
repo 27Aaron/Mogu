@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn extract_share_url_accepts_douyin() {
-        let url = extract_share_url("分享 https://v.douyin.com/q75E3VmAe6A/ 给你")
+        let url = extract_share_url("分享 https://v.douyin.com/q75E3VmAe6A/ 給你")
             .expect("douyin share url should match");
         assert_eq!(url.as_str(), "https://v.douyin.com/q75E3VmAe6A/");
     }
@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn extract_share_url_accepts_weixin_channels() {
-        let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD 不错")
+        let url = extract_share_url("看看這個 https://weixin.qq.com/sph/AzJ7CGPYWD 不錯")
             .expect("weixin channels share url should match");
         assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
     }
