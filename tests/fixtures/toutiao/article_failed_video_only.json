@@ -1,0 +1,7 @@
+{
+  "data": {
+    "title": "示例影片全部失效",
+    "biz_tag": "图文",
+    "content": "<p>只有失效的影片</p><div class=\"tt-video-box\" data-token=\"not-a-valid-token\"></div><div class=\"tt-video-box\" data-token=\"also-not-a-token\"></div>"
+  }
+}

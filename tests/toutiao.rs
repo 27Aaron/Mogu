@@ -22,6 +22,20 @@ fn extracts_toutiao_share_text_without_network_access() {
     );
 }
 
+#[test]
+fn rejects_toutiao_ids_glued_to_extra_characters() {
+    // An over-long id must not be truncated to a different article's id.
+    for raw in [
+        "https://www.toutiao.com/article/7714217577257386559abc",
+        "https://m.toutiao.com/video/7273709263993471547x",
+    ] {
+        assert!(
+            extract_share_url(raw).is_err(),
+            "expected rejection for {raw}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires network access to m.toutiao.com and TOUTIAO_URL"]
 async fn resolves_toutiao_sample() {

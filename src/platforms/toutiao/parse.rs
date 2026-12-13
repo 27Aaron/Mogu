@@ -1,6 +1,6 @@
 //! Map Toutiao API payloads into normalized posts.
 
-use ego_tree::NodeId;
+use ego_tree::{NodeId, NodeRef};
 use htmd::{
     HtmlToMarkdown,
     element_handler::{Element, HandlerResult, Handlers},
@@ -16,10 +16,22 @@ use crate::{
     platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
-use super::{hosts::REVIEWED_MEDIA_HOSTS, share::ContentHint, vod::PlayInfo};
+use super::{hosts::REVIEWED_MEDIA_HOSTS, nesting, share::ContentHint, vod::PlayInfo};
 
 const MAX_MEDIA_URL_LEN: usize = 4096;
 const VIDEO_BOX_CLASS: &str = "tt-video-box";
+/// Deepest node an article may have. The Markdown converter recurses once per
+/// level and measured at roughly 4-8 KiB of stack per level in a release build
+/// for heavy elements such as nested tables (twice that in debug builds), so
+/// this stays well below what tokio's default 2 MiB worker thread can hold and
+/// far above what real articles need.
+const MAX_ARTICLE_DEPTH: usize = 64;
+/// Most nodes an article may have; real articles stay far below this.
+const MAX_ARTICLE_NODES: usize = 200_000;
+/// Nesting at which the raw markup is rejected before parsing. The parser is
+/// iterative but its cost grows with the depth squared, so this bound only has
+/// to be generous enough to never reject a real article.
+const MAX_SCAN_DEPTH: usize = 2048;
 
 pub(super) enum MediaDescriptor {
     Image {
@@ -36,7 +48,14 @@ pub(super) fn article_descriptors(
     html: &str,
     base: &Url,
 ) -> Result<(Vec<MediaDescriptor>, Option<String>)> {
+    // Article markup is upstream content and may nest arbitrarily deep. Bound
+    // it before the parser, which is iterative but slows down with the depth
+    // squared, and again before the tree reaches anything recursive.
+    if nesting::exceeds(html, MAX_SCAN_DEPTH) {
+        return Err(Error::UpstreamChanged);
+    }
     let document = Html::parse_fragment(html);
+    ensure_bounded(&document, MAX_ARTICLE_DEPTH, MAX_ARTICLE_NODES)?;
     let mut descriptors = Vec::new();
     walk_children(document.root_element(), base, &mut descriptors);
 
@@ -58,7 +77,7 @@ pub(super) fn article_descriptors(
             move |_handlers: &dyn Handlers, element: &Element<'_>| -> Option<HandlerResult> {
                 let raw = element.node.attr("src");
                 let url = reviewed_media_url(raw.as_deref()?, &base)?;
-                Some(format!("![图片]({url})").into())
+                Some(format!("![圖片]({url})").into())
             },
         )
         .build();
@@ -68,6 +87,23 @@ pub(super) fn article_descriptors(
         .map(|markdown| normalize_markdown(&markdown))
         .filter(|content| !content.is_empty());
     Ok((descriptors, content))
+}
+
+/// Rejects markup that nests too deep or is too large. The check uses an
+/// explicit stack because it must survive exactly the input it rejects.
+fn ensure_bounded(document: &Html, max_depth: usize, max_nodes: usize) -> Result<()> {
+    let mut pending = vec![(document.tree.root(), 0usize)];
+    let mut nodes = 0usize;
+    while let Some((node, depth)) = pending.pop() {
+        nodes += 1;
+        if depth > max_depth || nodes > max_nodes {
+            return Err(Error::UpstreamChanged);
+        }
+        for child in node.children() {
+            pending.push((child, depth + 1));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn build_micro_post(data: &Value, post_id: String) -> Result<ResolvedPost> {
@@ -135,7 +171,7 @@ pub(super) fn build_video_post(
         title,
         cover_url,
         video_source(play_info),
-        Vec::new(),
+        play_info.fallbacks.clone(),
     ))
 }
 
@@ -178,14 +214,14 @@ pub(super) fn image_item(url: Url, width: Option<u32>, height: Option<u32>) -> M
 pub(super) fn video_item(play_info: &PlayInfo) -> MediaItem {
     MediaItem::Video {
         primary: video_source(play_info),
-        fallbacks: Vec::new(),
+        fallbacks: play_info.fallbacks.clone(),
     }
 }
 
 fn append_image_links(content: Option<&str>, sources: &[MediaSource]) -> Option<String> {
     let links = sources
         .iter()
-        .map(|source| format!("![图片]({})", source.url))
+        .map(|source| format!("![圖片]({})", source.url))
         .collect::<Vec<_>>()
         .join("\n\n");
     if links.is_empty() {
@@ -212,19 +248,27 @@ fn finish_post(
     let has_image = media
         .iter()
         .any(|item| matches!(item, MediaItem::Image { .. }));
+    let video_count = media
+        .iter()
+        .filter(|item| matches!(item, MediaItem::Video { .. }))
+        .count();
     let post = match (has_video, has_image) {
         (true, true) => {
             ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media)?
         }
+        // Each video item is a distinct embed, not a quality variant of the
+        // first one, so they stay independent with their own fallbacks.
+        (true, false) if video_count > 1 => {
+            ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media)?
+        }
         (true, false) => {
-            let mut sources = media
+            let (primary, fallbacks) = media
                 .into_iter()
-                .filter_map(|item| match item {
-                    MediaItem::Video { primary, .. } => Some(primary),
+                .find_map(|item| match item {
+                    MediaItem::Video { primary, fallbacks } => Some((primary, fallbacks)),
                     _ => None,
                 })
-                .collect::<Vec<_>>();
-            let primary = sources.remove(0);
+                .ok_or(Error::MediaUnavailable)?;
             ResolvedPost::new_video(
                 platform,
                 post_id,
@@ -232,7 +276,7 @@ fn finish_post(
                 title,
                 cover_url,
                 primary,
-                sources,
+                fallbacks,
             )
         }
         (false, true) => {
@@ -257,8 +301,13 @@ fn finish_post(
     Ok(post.with_content(content))
 }
 
-fn walk_children(element: ElementRef<'_>, base: &Url, out: &mut Vec<MediaDescriptor>) {
-    for child in element.children().filter_map(ElementRef::wrap) {
+/// Collects media descriptors in document order. Article markup is upstream
+/// content, so this walks with an explicit stack instead of recursing.
+fn walk_children(root: ElementRef<'_>, base: &Url, out: &mut Vec<MediaDescriptor>) {
+    // Children are pushed in reverse so that popping visits them left to
+    // right, which keeps the descriptors in document order.
+    let mut pending = element_children(root).rev().collect::<Vec<_>>();
+    while let Some(child) = pending.pop() {
         if is_video_box(child) {
             if let Some(token) = child
                 .value()
@@ -283,8 +332,12 @@ fn walk_children(element: ElementRef<'_>, base: &Url, out: &mut Vec<MediaDescrip
             }
             continue;
         }
-        walk_children(child, base, out);
+        pending.extend(element_children(child).rev());
     }
+}
+
+fn element_children(element: ElementRef<'_>) -> impl DoubleEndedIterator<Item = ElementRef<'_>> {
+    element.children().filter_map(ElementRef::wrap)
 }
 
 fn is_video_box(element: ElementRef<'_>) -> bool {
@@ -296,19 +349,20 @@ fn is_video_box(element: ElementRef<'_>) -> bool {
         })
 }
 
-fn collect_video_box_ids(node: ego_tree::NodeRef<'_, Node>, ids: &mut Vec<NodeId>) {
-    if let Node::Element(element) = node.value()
-        && element.attr("class").is_some_and(|classes| {
-            classes
-                .split_whitespace()
-                .any(|class| class == VIDEO_BOX_CLASS)
-        })
-    {
-        ids.push(node.id());
-        return;
-    }
-    for child in node.children() {
-        collect_video_box_ids(child, ids);
+fn collect_video_box_ids(root: NodeRef<'_, Node>, ids: &mut Vec<NodeId>) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Node::Element(element) = node.value()
+            && element.attr("class").is_some_and(|classes| {
+                classes
+                    .split_whitespace()
+                    .any(|class| class == VIDEO_BOX_CLASS)
+            })
+        {
+            ids.push(node.id());
+            continue;
+        }
+        pending.extend(node.children().rev());
     }
 }
 
@@ -395,4 +449,31 @@ fn first_non_empty_line(raw: &str) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_check_is_exact_and_survives_its_own_input() {
+        // Document(0) > html(1) > div(2) > p(3) > text(4); eight nodes in all.
+        let document = Html::parse_fragment("<div><p>x</p></div><div><p>y</p></div>");
+        assert!(ensure_bounded(&document, 4, 8).is_ok());
+        assert!(matches!(
+            ensure_bounded(&document, 3, 100),
+            Err(Error::UpstreamChanged)
+        ));
+        assert!(matches!(
+            ensure_bounded(&document, 100, 7),
+            Err(Error::UpstreamChanged)
+        ));
+
+        // The check must not recurse: this depth overflowed the old walkers.
+        let deep = Html::parse_fragment(&"<span>".repeat(70_000));
+        assert!(matches!(
+            ensure_bounded(&deep, MAX_ARTICLE_DEPTH, MAX_ARTICLE_NODES),
+            Err(Error::UpstreamChanged)
+        ));
+    }
 }

@@ -1,0 +1,8 @@
+{
+  "data": {
+    "title": "示例雙影片",
+    "biz_tag": "图文",
+    "content": "<p>第一段影片</p><div class=\"tt-video-box\" data-token=\"FAKE-VIDEO-TOKEN-A\"></div><p>第二段影片</p><div class=\"tt-video-box\" data-token=\"FAKE-VIDEO-TOKEN-B\"><img src=\"https://p3-sign.toutiaoimg.com/img/placeholder.jpg\"></div>",
+    "poster_url": "https://p3-sign.toutiaoimg.com/img/two-videos-poster.jpg"
+  }
+}

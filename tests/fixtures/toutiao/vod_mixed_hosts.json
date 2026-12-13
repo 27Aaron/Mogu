@@ -1,0 +1,32 @@
+{
+  "ResponseMetadata": {
+    "RequestId": "test"
+  },
+  "Result": {
+    "Data": {
+      "PlayInfoList": [
+        {
+          "MainPlayUrl": "https://v3-cha.toutiaovod.com/low.mp4?sign=1",
+          "BackupPlayUrl": "https://v3-default.ixigua.com/low-backup.mp4",
+          "Width": 1280,
+          "Height": 720,
+          "Size": 100
+        },
+        {
+          "MainPlayUrl": "https://v6-cha.toutiaovod.com/mid.mp4?sign=2",
+          "BackupPlayUrl": "https://v26-cha.toutiaovod.com/mid-backup.mp4",
+          "Width": 1920,
+          "Height": 1080,
+          "Size": 200
+        },
+        {
+          "MainPlayUrl": "https://v6-cha.toutiaovod.com/best.mp4?sign=3",
+          "BackupPlayUrl": "https://v6-cha.toutiaovod.com/best-backup.mp4",
+          "Width": 2160,
+          "Height": 3840,
+          "Size": 300
+        }
+      ]
+    }
+  }
+}

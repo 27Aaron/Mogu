@@ -1,5 +1,7 @@
 //! Decode Toutiao play tokens and select the best VOD play info.
 
+use std::{cmp::Reverse, collections::HashSet};
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{
     Client, StatusCode,
@@ -11,6 +13,7 @@ use url::Url;
 use crate::{
     Error, Result,
     media::host::is_reviewed_https_url,
+    model::{MediaSource, MediaSourceKind, VideoCodec},
     platforms::util::{map_network_error, read_body_limited},
 };
 
@@ -21,11 +24,14 @@ const REFERER_VALUE: &str = "https://www.toutiao.com/";
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MEDIA_URL_LEN: usize = 4096;
 
+/// Play sources of one video on reviewed hosts.
 pub(super) struct PlayInfo {
     pub(super) url: Url,
     pub(super) width: Option<u32>,
     pub(super) height: Option<u32>,
     pub(super) size: Option<u64>,
+    /// Other reviewed sources of the same video, best first.
+    pub(super) fallbacks: Vec<MediaSource>,
 }
 
 pub(super) async fn fetch_best_play_info(client: &Client, token: &str) -> Result<PlayInfo> {
@@ -61,21 +67,7 @@ pub(super) async fn fetch_best_play_info(client: &Client, token: &str) -> Result
     if play_infos.is_empty() {
         return Err(Error::MediaUnavailable);
     }
-    let best = select_best(play_infos).ok_or(Error::UpstreamChanged)?;
-    let raw_url = best
-        .get("MainPlayUrl")
-        .and_then(Value::as_str)
-        .ok_or(Error::UpstreamChanged)?;
-    let url = reviewed_media_url(raw_url).ok_or(Error::MediaUnavailable)?;
-    Ok(PlayInfo {
-        url,
-        width: nonzero(best.get("Width").and_then(Value::as_u64)),
-        height: nonzero(best.get("Height").and_then(Value::as_u64)),
-        size: best
-            .get("Size")
-            .and_then(Value::as_u64)
-            .filter(|size| *size > 0),
-    })
+    select_reviewed(play_infos).ok_or(Error::MediaUnavailable)
 }
 
 pub(super) fn decode_play_info_token(token: &str) -> Result<String> {
@@ -92,12 +84,73 @@ pub(super) fn decode_play_info_token(token: &str) -> Result<String> {
         .ok_or(Error::UpstreamChanged)
 }
 
-pub(super) fn select_best(play_infos: &[Value]) -> Option<&Value> {
-    play_infos.iter().max_by_key(|item| {
-        (
-            item.get("Height").and_then(Value::as_u64).unwrap_or(0),
-            item.get("Size").and_then(Value::as_u64).unwrap_or(0),
-        )
+/// One reviewed candidate together with the quality it is ranked by.
+struct Candidate {
+    height: u64,
+    size: u64,
+    source: MediaSource,
+}
+
+/// Picks the best source on a reviewed host. Candidates are gathered in
+/// upstream order from each entry's `MainPlayUrl` and then its
+/// `BackupPlayUrl`, and unreviewed hosts are dropped *before* any ranking, so
+/// the best entry cannot hide a reviewed one behind an unreviewed cluster.
+/// Every other reviewed candidate is returned as a fallback, best first.
+///
+/// Returns `None` when no candidate is on a reviewed host.
+pub(super) fn select_reviewed(play_infos: &[Value]) -> Option<PlayInfo> {
+    let mut candidates = Vec::<Candidate>::new();
+    let mut seen = HashSet::new();
+    for entry in play_infos {
+        let height = entry.get("Height").and_then(Value::as_u64).unwrap_or(0);
+        let size = entry.get("Size").and_then(Value::as_u64).unwrap_or(0);
+        for key in ["MainPlayUrl", "BackupPlayUrl"] {
+            let Some(raw) = entry.get(key).and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(url) = reviewed_media_url(raw) else {
+                continue;
+            };
+            if !seen.insert(url.clone()) {
+                continue;
+            }
+            candidates.push(Candidate {
+                height,
+                size,
+                source: MediaSource {
+                    url,
+                    codec: VideoCodec::Unknown,
+                    provenance: MediaSourceKind::Direct,
+                    width: nonzero(entry.get("Width").and_then(Value::as_u64)),
+                    height: nonzero(entry.get("Height").and_then(Value::as_u64)),
+                    size_hint: (size > 0).then_some(size),
+                    decode_key: None,
+                    label: None,
+                    bitrate_bps: None,
+                },
+            });
+        }
+    }
+
+    // `max_by_key` keeps the last maximum; the reversed index keeps the first,
+    // so an entry's main URL wins against its own backup of equal quality.
+    let best = candidates
+        .iter()
+        .enumerate()
+        .max_by_key(|(index, candidate)| (candidate.height, candidate.size, Reverse(*index)))
+        .map(|(index, _)| index)?;
+    let best = candidates.remove(best);
+    // A stable sort keeps upstream order between candidates of equal quality.
+    candidates.sort_by_key(|candidate| Reverse((candidate.height, candidate.size)));
+    Some(PlayInfo {
+        url: best.source.url,
+        width: best.source.width,
+        height: best.source.height,
+        size: best.source.size_hint,
+        fallbacks: candidates
+            .into_iter()
+            .map(|candidate| candidate.source)
+            .collect(),
     })
 }
 
@@ -114,6 +167,8 @@ pub(super) fn map_vod_error(error: &Value) -> Error {
         _ => "",
     };
     let lower = message.to_ascii_lowercase();
+    // "不存在" is a verbatim upstream message; do not translate it or the
+    // check stops matching live payloads.
     if lower.contains("notfound")
         || lower.contains("not found")
         || lower.contains("nosuch")

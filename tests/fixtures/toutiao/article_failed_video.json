@@ -1,0 +1,8 @@
+{
+  "data": {
+    "title": "示例失效影片",
+    "biz_tag": "图文",
+    "content": "<p>影片前文</p><div class=\"tt-video-box\" data-token=\"not-a-valid-token\"></div><p><img src=\"https://p3-sign.toutiaoimg.com/img/kept.jpg\" width=\"640\" height=\"480\"></p><p>影片後文</p>",
+    "poster_url": "https://p3-sign.toutiaoimg.com/img/poster.jpg"
+  }
+}

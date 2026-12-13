@@ -96,9 +96,11 @@ impl ToutiaoResolver {
             .filter(|data| !data.is_null())
             .ok_or(Error::NotFound)?;
 
-        if data.get("thread").is_some() {
+        if is_micro_post(data) {
             return build_micro_post(data, id.to_owned());
         }
+        // "图文" is a verbatim upstream value; do not translate it or the
+        // article route stops matching live payloads.
         if data.get("biz_tag").and_then(Value::as_str) == Some("图文") {
             return self.build_article(data, canonical_url, id).await;
         }
@@ -117,7 +119,7 @@ impl ToutiaoResolver {
         self.build_article(data, canonical_url, id).await
     }
 
-    async fn build_article(
+    pub(super) async fn build_article(
         &self,
         data: &Value,
         canonical_url: Url,
@@ -126,16 +128,39 @@ impl ToutiaoResolver {
         let html = data.get("content").and_then(Value::as_str).unwrap_or("");
         let (descriptors, content) = article_descriptors(html, &canonical_url)?;
         let mut media = Vec::with_capacity(descriptors.len());
+        let mut first_video_error = None;
+        let mut videos_rate_limited = false;
         for descriptor in descriptors {
             match descriptor {
                 MediaDescriptor::Image { url, width, height } => {
                     media.push(image_item(url, width, height));
                 }
                 MediaDescriptor::Video { token } => {
-                    let play_info = vod::fetch_best_play_info(&self.client, &token).await?;
-                    media.push(video_item(&play_info));
+                    // Upstream asked to back off, so the remaining videos are
+                    // not requested either. Images and text are still kept.
+                    if videos_rate_limited {
+                        continue;
+                    }
+                    match vod::fetch_best_play_info(&self.client, &token).await {
+                        Ok(play_info) => media.push(video_item(&play_info)),
+                        Err(error) => {
+                            // One dead embed must not sink the text and the
+                            // images around it. Only the typed error is logged:
+                            // the token and the play URLs are credentials.
+                            tracing::warn!(
+                                error = %error,
+                                "skipping an unavailable Toutiao article video"
+                            );
+                            videos_rate_limited = matches!(error, Error::RateLimited);
+                            first_video_error.get_or_insert(error);
+                        }
+                    }
                 }
             }
+        }
+        if media.is_empty() {
+            // Nothing usable remains, so report why the videos failed.
+            return Err(first_video_error.unwrap_or(Error::MediaUnavailable));
         }
         build_article_post(data, media, content, id.to_owned())
     }
@@ -192,12 +217,25 @@ impl ToutiaoResolver {
             }
 
             map_status(response.status())?;
-            return match normalize_share_url(&current) {
-                Ok(target @ ShareTarget::Content { .. }) => Ok(target),
-                _ => Err(Error::UpstreamChanged),
-            };
+            return short_link_target(&current);
         }
         Err(Error::UpstreamChanged)
+    }
+}
+
+/// True for micro-post payloads, which carry a `thread` object. An explicit
+/// `null` is an article-shaped payload, not a micro post.
+pub(super) fn is_micro_post(data: &Value) -> bool {
+    data.get("thread").is_some_and(Value::is_object)
+}
+
+/// Maps the page a short link finally lands on. A reviewed page host without
+/// a content path means the link expired or points at content this adapter
+/// does not support; neither is an upstream API change.
+pub(super) fn short_link_target(url: &Url) -> Result<ShareTarget> {
+    match normalize_share_url(url) {
+        Ok(target @ ShareTarget::Content { .. }) => Ok(target),
+        _ => Err(Error::UnsupportedUrl),
     }
 }
 

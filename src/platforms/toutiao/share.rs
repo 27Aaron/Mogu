@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::{
     Error, Result,
-    platforms::util::{is_embedded_match, with_default_scheme},
+    platforms::util::{has_identifier_suffix, is_embedded_match, with_default_scheme},
     url::trim_url_candidate,
 };
 
@@ -56,7 +56,10 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
     });
 
     for matched in pattern.find_iter(input) {
-        if is_embedded_match(input, matched.start()) {
+        // Without the suffix guard an id followed by more identifier
+        // characters is accepted truncated, resolving different content.
+        if is_embedded_match(input, matched.start()) || has_identifier_suffix(input, matched.end())
+        {
             continue;
         }
         let candidate = trim_url_candidate(matched.as_str());
@@ -122,7 +125,6 @@ fn short_target(code: &str) -> Result<ShareTarget> {
     Ok(ShareTarget::Short { url })
 }
 
-/// Rejects a match that is actually the tail of another host or identifier.
 /// Validates the authority and upgrades `http` to HTTPS.
 fn normalize_https_url(url: &Url) -> Result<Url> {
     if !matches!(url.scheme(), "http" | "https") {
@@ -188,6 +190,28 @@ mod tests {
     fn accepts_schemeless_article_links() {
         assert_eq!(
             extract_share_url("看看 toutiao.com/article/7714217577257386559。")
+                .unwrap()
+                .as_str(),
+            "https://www.toutiao.com/article/7714217577257386559/"
+        );
+    }
+
+    #[test]
+    fn rejects_identifiers_glued_to_extra_characters() {
+        // Each of these would otherwise be accepted as article `...86559`.
+        for raw in [
+            "https://www.toutiao.com/article/7714217577257386559abc",
+            "https://www.toutiao.com/a7714217577257386559x",
+            "https://m.toutiao.com/group/7714217577257386559-1",
+        ] {
+            assert!(
+                matches!(extract_share_url(raw), Err(Error::UnsupportedUrl)),
+                "expected rejection for {raw}"
+            );
+        }
+        // A query or trailing slash after the id stays supported.
+        assert_eq!(
+            extract_share_url("https://www.toutiao.com/article/7714217577257386559?log_from=x")
                 .unwrap()
                 .as_str(),
             "https://www.toutiao.com/article/7714217577257386559/"
