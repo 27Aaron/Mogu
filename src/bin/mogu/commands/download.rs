@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use mogu::{
-    ContentKind, MediaSource, ResolvedPost, Result,
+    MediaSource, ResolvedPost, Result,
     media::{DownloadedMedia, MediaDownloader},
 };
 use url::Url;
@@ -13,7 +13,10 @@ use crate::{
     config::{self, build_kit},
     output::{print_post_json, print_post_summary, stream_post_header, stream_post_summary},
     select,
-    sources::{is_independent_set, requested_source_index, select_sources},
+    sources::{
+        self, DownloadPlan, download_plan, is_independent_set, requested_source_index,
+        select_sources,
+    },
     ui::{self, Spinner},
 };
 
@@ -146,63 +149,44 @@ pub async fn download(
         return Err(mogu::Error::MediaUnavailable);
     }
 
-    // Independent sets are images or mixed media; video variants are fallbacks.
-    let strategy = download_strategy(post.kind, chosen.len(), chosen[0].0)?;
-    if strategy == DownloadStrategy::IndependentSet {
-        return download_many(human, &post, &downloader, &chosen, json, &dir).await;
+    let plan = download_plan(&post, &chosen)?;
+    if let DownloadPlan::Independent(units) = &plan {
+        return download_many(human, &post, &downloader, units, json, &dir).await;
     }
 
-    let sources = chosen;
+    // One file: a pinned source, the first item, or a video with fallbacks.
+    let DownloadPlan::Playable(sequence, sources) = plan else {
+        unreachable!("independent plans return above")
+    };
     let download_spin = if human {
         Some(Spinner::start("Downloading…"))
     } else {
         None
     };
-    let media = if let Some(spinner) = download_spin.as_ref() {
-        let label = spinner.label();
-        let on_progress = move |progress: mogu::media::DownloadProgress| {
-            label.set(ui::download_progress_label(
-                progress.percent,
-                progress.downloaded_bytes,
-                progress.total_bytes,
-            ));
-        };
-        let result = match strategy {
-            DownloadStrategy::IndexedSingle(sequence) => {
-                downloader
-                    .download_indexed_with_progress(sources[0].1, sequence, on_progress)
-                    .await
-            }
-            DownloadStrategy::PlayableFallback => {
-                downloader
-                    .download_playable_with_progress(
-                        sources.iter().map(|(_, source)| *source),
-                        on_progress,
-                    )
-                    .await
-            }
-            DownloadStrategy::IndependentSet => unreachable!("handled above"),
-        };
-        match result {
-            Ok(media) => media,
-            Err(error) => {
-                if let Some(spinner) = download_spin {
-                    spinner.finish_err("Failed", "download").await;
+    let label = download_spin.as_ref().map(|spinner| spinner.label());
+    let media = downloader
+        .download_playable_indexed_with_progress(
+            sources.iter().copied(),
+            sequence,
+            move |progress| {
+                if let Some(label) = &label {
+                    label.set(ui::download_progress_label(
+                        "Downloading…",
+                        progress.percent,
+                        progress.downloaded_bytes,
+                        progress.total_bytes,
+                    ));
                 }
-                return Err(error);
+            },
+        )
+        .await;
+    let media = match media {
+        Ok(media) => media,
+        Err(error) => {
+            if let Some(spinner) = download_spin {
+                spinner.finish_err("Failed", "download").await;
             }
-        }
-    } else {
-        match strategy {
-            DownloadStrategy::IndexedSingle(sequence) => {
-                downloader.download_indexed(sources[0].1, sequence).await?
-            }
-            DownloadStrategy::PlayableFallback => {
-                downloader
-                    .download_playable(sources.iter().map(|(_, source)| *source))
-                    .await?
-            }
-            DownloadStrategy::IndependentSet => unreachable!("handled above"),
+            return Err(error);
         }
     };
     let skipped = media.skipped;
@@ -218,64 +202,84 @@ pub async fn download(
             )
             .await;
     }
-    let local_images = sources
-        .first()
-        .and_then(|(_, source)| {
-            path.file_name()
-                .map(|name| vec![(&source.url, name.to_string_lossy().into_owned())])
-        })
+    let local_images = path
+        .file_name()
+        .map(|name| vec![(&sources[0].url, name.to_string_lossy().into_owned())])
         .unwrap_or_default();
-    let text_path = write_article_markdown(&post, &dir, &local_images)?;
-    if human && let Some(text_path) = &text_path {
-        ui::ok("text", text_path.display().to_string());
-    }
+    let files = [(path.as_path(), bytes, skipped)];
+    finish_with_sidecar(human, json, &post, &dir, &local_images, &files)
+}
 
+/// Writes the Markdown sidecar, then reports the saved files.
+///
+/// The media are already on disk when the sidecar is attempted, so a sidecar
+/// failure still reports them before surfacing the error: a script must be
+/// able to find what was saved even when the run exits non-zero.
+fn finish_with_sidecar(
+    human: bool,
+    json: bool,
+    post: &ResolvedPost,
+    directory: &Path,
+    local_images: &[(&Url, String)],
+    files: &[(&Path, u64, bool)],
+) -> Result<()> {
+    match write_article_markdown(post, directory, local_images) {
+        Ok(text_path) => report_results(human, json, post, files, &text_path),
+        Err(error) => {
+            let _ = report_results(human, json, post, files, &None);
+            Err(error)
+        }
+    }
+}
+
+fn report_results(
+    human: bool,
+    json: bool,
+    post: &ResolvedPost,
+    files: &[(&Path, u64, bool)],
+    text_path: &Option<PathBuf>,
+) -> Result<()> {
     if json {
-        let files = [(path.clone(), bytes, skipped)];
-        print_download_json(&post, &files, &text_path)?;
+        let files: Vec<(PathBuf, u64, bool)> = files
+            .iter()
+            .map(|(path, bytes, skipped)| ((*path).to_path_buf(), *bytes, *skipped))
+            .collect();
+        print_download_json(post, &files, text_path)
     } else if !human {
-        print_post_summary(&post);
-        let verb = if skipped { "exists" } else { "saved" };
+        print_saved_files(files, text_path);
+        Ok(())
+    } else if let Some(text_path) = text_path {
+        ui::ok("text", text_path.display().to_string());
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+
+/// Prints the machine-friendly result: one `saved`/`exists` line per file.
+///
+/// The post summary is deliberately left out. Its source rows carry signed
+/// media URLs, which must not end up in redirected output and captured logs;
+/// `mogu resolve` is the command that reports them.
+fn print_saved_files(files: &[(&Path, u64, bool)], text_path: &Option<PathBuf>) {
+    for (path, bytes, skipped) in files {
+        let verb = if *skipped { "exists" } else { "saved" };
         println!("{verb}: {} ({} bytes)", path.display(), bytes);
-        if let Some(text_path) = &text_path {
+        if let Some(text_path) = text_path {
             println!("text: {}", text_path.display());
         }
     }
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DownloadStrategy {
-    IndependentSet,
-    IndexedSingle(u32),
-    PlayableFallback,
-}
-
-fn download_strategy(
-    kind: ContentKind,
-    source_count: usize,
-    source_index: usize,
-) -> Result<DownloadStrategy> {
-    if !is_independent_set(kind) {
-        return Ok(DownloadStrategy::PlayableFallback);
-    }
-    if source_count > 1 {
-        return Ok(DownloadStrategy::IndependentSet);
-    }
-    let sequence = u32::try_from(source_index)
-        .map_err(|_| mogu::Error::Config("媒體源序號超出支援範圍".to_owned()))?;
-    Ok(DownloadStrategy::IndexedSingle(sequence))
 }
 
 async fn download_many(
     human: bool,
     post: &ResolvedPost,
     downloader: &MediaDownloader,
-    sources: &[(usize, &MediaSource)],
+    units: &[(u32, sources::DownloadSources<'_>)],
     json: bool,
     directory: &Path,
 ) -> Result<()> {
-    let total_files = sources.len();
+    let total_files = units.len();
     let download_spin = if human {
         Some(Spinner::start(format!("Downloading  1/{total_files}…")))
     } else {
@@ -283,28 +287,30 @@ async fn download_many(
     };
 
     let mut downloads = Vec::with_capacity(total_files);
-    let mut skipped = 0usize;
-    for (download_index, &(source_index, media_source)) in sources.iter().enumerate() {
-        let file_no = download_index + 1;
-        let sequence = u32::try_from(source_index)
-            .map_err(|_| mogu::Error::Config("媒體源數量超出支援範圍".into()))?;
-        let media_result = if let Some(spinner) = download_spin.as_ref() {
+    for (file_index, (sequence, sources)) in units.iter().enumerate() {
+        let file_no = file_index + 1;
+        let label = download_spin.as_ref().map(|spinner| {
             let label = spinner.label();
             label.set(format!("Downloading  {file_no}/{total_files}…"));
-            let label_prefix = format!("Downloading  {file_no}/{total_files}");
-            downloader
-                .download_indexed_with_progress(media_source, sequence, move |progress| {
-                    label.set(format!(
-                        "{label_prefix}  {:>3}%  ·  {} / {}",
-                        progress.percent,
-                        ui::format_bytes(progress.downloaded_bytes),
-                        ui::format_bytes(progress.total_bytes)
-                    ));
-                })
-                .await
-        } else {
-            downloader.download_indexed(media_source, sequence).await
-        };
+            label
+        });
+        let label_prefix = format!("Downloading  {file_no}/{total_files}");
+        let media_result = downloader
+            .download_playable_indexed_with_progress(
+                sources.iter().copied(),
+                *sequence,
+                move |progress| {
+                    if let Some(label) = &label {
+                        label.set(ui::download_progress_label(
+                            &label_prefix,
+                            progress.percent,
+                            progress.downloaded_bytes,
+                            progress.total_bytes,
+                        ));
+                    }
+                },
+            )
+            .await;
         let media = match media_result {
             Ok(media) => media,
             Err(error) => {
@@ -315,9 +321,6 @@ async fn download_many(
                 return Err(error);
             }
         };
-        if media.skipped {
-            skipped += 1;
-        }
         downloads.push(media);
     }
 
@@ -331,6 +334,7 @@ async fn download_many(
         .collect();
 
     if let Some(spinner) = download_spin {
+        let skipped = paths.iter().filter(|(_, _, skipped)| *skipped).count();
         let total = paths
             .iter()
             .fold(0_u64, |total, (_, bytes, _)| total.saturating_add(*bytes));
@@ -357,32 +361,19 @@ async fn download_many(
         };
         spinner.finish_ok(action, detail).await;
     }
-    let local_images = sources
+    let local_images = units
         .iter()
         .zip(&paths)
-        .filter_map(|((_, source), (path, _, _))| {
+        .filter_map(|((_, sources), (path, _, _))| {
             path.file_name()
-                .map(|name| (&source.url, name.to_string_lossy().into_owned()))
+                .map(|name| (&sources[0].url, name.to_string_lossy().into_owned()))
         })
         .collect::<Vec<_>>();
-    let text_path = write_article_markdown(post, directory, &local_images)?;
-    if human && let Some(text_path) = &text_path {
-        ui::ok("text", text_path.display().to_string());
-    }
-
-    if json {
-        print_download_json(post, &paths, &text_path)?;
-    } else if !human {
-        print_post_summary(post);
-        for (path, bytes, was_skipped) in &paths {
-            let verb = if *was_skipped { "exists" } else { "saved" };
-            println!("{verb}: {} ({} bytes)", path.display(), bytes);
-        }
-        if let Some(text_path) = &text_path {
-            println!("text: {}", text_path.display());
-        }
-    }
-    Ok(())
+    let files: Vec<(&Path, u64, bool)> = paths
+        .iter()
+        .map(|(path, bytes, skipped)| (path.as_path(), *bytes, *skipped))
+        .collect();
+    finish_with_sidecar(human, json, post, directory, &local_images, &files)
 }
 
 /// Prints a stable download result with one entry per saved file.
@@ -447,25 +438,18 @@ fn write_article_markdown(
 }
 
 fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::{io::Write as _, os::unix::fs::OpenOptionsExt};
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|source| mogu::Error::Storage {
+    // The library writer replaces the path through a rename, which would
+    // swallow a user-managed link; refuse those instead of touching them.
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Err(mogu::Error::Storage {
             path: path.to_owned(),
-            source,
-        })?;
-    file.write_all(bytes)
-        .and_then(|()| file.flush())
-        .map_err(|source| mogu::Error::Storage {
-            path: path.to_owned(),
-            source,
-        })
+            source: std::io::Error::other("文字檔是符號連結，拒絕覆寫"),
+        });
+    }
+    mogu::write_private_file(path, bytes).map_err(|source| mogu::Error::Storage {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
@@ -483,30 +467,6 @@ async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn preserves_the_selected_index_for_single_images() {
-        assert_eq!(
-            download_strategy(ContentKind::ImageSet, 3, 0).unwrap(),
-            DownloadStrategy::IndependentSet
-        );
-        assert_eq!(
-            download_strategy(ContentKind::ImageSet, 1, 7).unwrap(),
-            DownloadStrategy::IndexedSingle(7)
-        );
-        assert_eq!(
-            download_strategy(ContentKind::Video, 3, 7).unwrap(),
-            DownloadStrategy::PlayableFallback
-        );
-        assert_eq!(
-            download_strategy(ContentKind::Mixed, 3, 0).unwrap(),
-            DownloadStrategy::IndependentSet
-        );
-        assert_eq!(
-            download_strategy(ContentKind::Mixed, 1, 4).unwrap(),
-            DownloadStrategy::IndexedSingle(4)
-        );
-    }
 
     #[test]
     fn writes_article_markdown_with_local_images_and_private_permissions() {
@@ -548,11 +508,49 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "# 文章標題\n\n正文內容\n\n![圖片](WeixinArticle_post-id.jpg)\n\n結尾\n"
         );
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // A rewrite replaces the sidecar and leaves no temporary behind.
+        let path = write_article_markdown(&post, &directory, &[])
+            .unwrap()
+            .expect("expected a Markdown sidecar");
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(image_url.as_str())
         );
+        let entries = std::fs::read_dir(&directory).unwrap().count();
+        assert_eq!(entries, 1);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_writer_refuses_to_replace_a_symlink() {
+        let directory =
+            std::env::temp_dir().join(format!("mogu-article-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("notes.md");
+        std::fs::write(&target, "KEEP\n").unwrap();
+        let link = directory.join("sidecar.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert!(write_private_file(&link, b"new").is_err());
+
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "KEEP\n");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 }

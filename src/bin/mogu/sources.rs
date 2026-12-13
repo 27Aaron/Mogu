@@ -1,6 +1,6 @@
 //! Select media sources for CLI downloads.
 
-use mogu::{ContentKind, Error, MediaSource, MediaSourceKind, ResolvedPost, Result};
+use mogu::{ContentKind, Error, MediaItem, MediaSource, MediaSourceKind, ResolvedPost, Result};
 
 use crate::args::Prefer;
 
@@ -55,6 +55,77 @@ pub fn select_sources(
     }
 
     Ok(sources)
+}
+
+/// Sources to try in order for one file.
+pub type DownloadSources<'a> = Vec<&'a MediaSource>;
+
+/// The files a download command has to fetch.
+#[derive(Debug)]
+pub enum DownloadPlan<'a> {
+    /// One file; later sources are fallbacks of the first.
+    Playable(u32, DownloadSources<'a>),
+    /// One independent file per chosen media item, named by item position.
+    Independent(Vec<(u32, DownloadSources<'a>)>),
+}
+
+/// Groups chosen sources into one download per media item.
+///
+/// Every media item of an independent set is one file, named by its position
+/// in the post. A video item keeps its fallbacks and tries them in order;
+/// choosing one of the fallbacks puts it first. Items keep post order whatever
+/// order the sources were chosen in, so file names never depend on `--prefer`.
+pub fn independent_units<'a>(
+    post: &'a ResolvedPost,
+    chosen: &[(usize, &'a MediaSource)],
+) -> Result<Vec<(u32, DownloadSources<'a>)>> {
+    let mut units = Vec::new();
+    let mut cursor = 0usize;
+    for (item_index, item) in post.media.iter().enumerate() {
+        let mut sources: DownloadSources<'a> = match item {
+            MediaItem::Video { primary, fallbacks } => {
+                std::iter::once(primary).chain(fallbacks).collect()
+            }
+            MediaItem::Image { source } | MediaItem::Audio { source } => vec![source],
+        };
+        let picked = chosen
+            .iter()
+            .filter_map(|(index, _)| index.checked_sub(cursor))
+            .filter(|offset| *offset < sources.len())
+            .min();
+        let count = sources.len();
+        if let Some(first) = picked {
+            // The chosen variant leads; the rest keep their fallback order.
+            let chosen_source = sources.remove(first);
+            sources.insert(0, chosen_source);
+            let sequence = u32::try_from(item_index)
+                .map_err(|_| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+            units.push((sequence, sources));
+        }
+        cursor += count;
+    }
+    if units.is_empty() {
+        return Err(Error::MediaUnavailable);
+    }
+    Ok(units)
+}
+
+/// Turns a source selection into the files to fetch.
+pub fn download_plan<'a>(
+    post: &'a ResolvedPost,
+    chosen: &[(usize, &'a MediaSource)],
+) -> Result<DownloadPlan<'a>> {
+    if !is_independent_set(post.kind) {
+        // Every source is a variant of one video.
+        let sources = chosen.iter().map(|(_, source)| *source).collect();
+        return Ok(DownloadPlan::Playable(0, sources));
+    }
+    let mut units = independent_units(post, chosen)?;
+    if let [(sequence, sources)] = units.as_mut_slice() {
+        // A single chosen item is one file even when it has fallbacks.
+        return Ok(DownloadPlan::Playable(*sequence, std::mem::take(sources)));
+    }
+    Ok(DownloadPlan::Independent(units))
 }
 
 #[cfg(test)]
@@ -175,5 +246,163 @@ mod tests {
             assert_eq!(selected[0].0, index);
             assert_eq!(selected[0].1.url, expected.url);
         }
+    }
+
+    /// `[image, video(primary + 2 fallbacks), image]`, flattened as `[0..5)`.
+    fn mixed_post() -> (ResolvedPost, MediaSource, MediaSource, MediaSource) {
+        let first = source("first");
+        let video = source("clip");
+        let mirror = source("clip-mirror");
+        let smaller = source("clip-small");
+        let second = source("second");
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Weibo,
+            "1034_abc",
+            Url::parse("https://weibo.com/tv/show/1034:abc").unwrap(),
+            None,
+            None,
+            vec![
+                MediaItem::Image {
+                    source: first.clone(),
+                },
+                MediaItem::Video {
+                    primary: video.clone(),
+                    fallbacks: vec![mirror.clone(), smaller.clone()],
+                },
+                MediaItem::Image {
+                    source: second.clone(),
+                },
+            ],
+        )
+        .unwrap();
+        (post, first, second, smaller)
+    }
+
+    fn urls<'a>(sources: &[&'a MediaSource]) -> Vec<&'a url::Url> {
+        sources.iter().map(|source| &source.url).collect()
+    }
+
+    #[test]
+    fn independent_sets_download_one_file_per_media_item() {
+        let (post, first, second, _) = mixed_post();
+        let chosen = post.media_sources().enumerate().collect::<Vec<_>>();
+
+        let plan = download_plan(&post, &chosen).unwrap();
+
+        let DownloadPlan::Independent(units) = plan else {
+            panic!("a multi-item selection stays independent");
+        };
+        assert_eq!(units.len(), 3);
+        // The video keeps both fallbacks instead of becoming three files.
+        assert_eq!(units[0].0, 0);
+        assert_eq!(units[1].0, 1);
+        assert_eq!(units[2].0, 2);
+        assert_eq!(units[0].1[0].url, first.url);
+        assert_eq!(units[2].1[0].url, second.url);
+        assert!(units[1].1[0].url.path().ends_with("clip.mp4"));
+        assert!(units[1].1[1].url.path().ends_with("clip-mirror.mp4"));
+        assert!(units[1].1[2].url.path().ends_with("clip-small.mp4"));
+    }
+
+    #[test]
+    fn choosing_a_fallback_keeps_it_as_one_file_with_the_variant_first() {
+        let (post, _, _, _) = mixed_post();
+        let chosen = [
+            (4, post.media_sources().nth(4).unwrap()),
+            (3, post.media_sources().nth(3).unwrap()),
+        ];
+
+        let DownloadPlan::Independent(units) = download_plan(&post, &chosen).unwrap() else {
+            panic!("two items are independent");
+        };
+
+        // Item order and names follow the post, not the selection order.
+        assert_eq!(units.len(), 2);
+        assert_eq!((units[0].0, units[1].0), (1, 2));
+        assert!(units[0].1[0].url.path().ends_with("clip-small.mp4"));
+        assert!(units[0].1[1].url.path().ends_with("clip.mp4"));
+        assert!(units[0].1[2].url.path().ends_with("clip-mirror.mp4"));
+    }
+
+    #[test]
+    fn a_single_item_keeps_its_position_and_fallbacks() {
+        let (post, _, _, _) = mixed_post();
+        let chosen = [(1, post.media_sources().nth(1).unwrap())];
+
+        let plan = download_plan(&post, &chosen).unwrap();
+
+        let DownloadPlan::Playable(sequence, sources) = plan else {
+            panic!("one chosen item is one file");
+        };
+        assert_eq!(sequence, 1);
+        assert_eq!(sources.len(), 3);
+    }
+
+    #[test]
+    fn image_sets_map_sources_to_items_one_to_one() {
+        let images = [source("a"), source("b"), source("c")];
+        let post = ResolvedPost::new_image_set(
+            PlatformId::Jandan,
+            "124561",
+            Url::parse("https://jandan.net/p/124561").unwrap(),
+            None,
+            None,
+            images.to_vec(),
+        )
+        .unwrap();
+        let all = post.media_sources().enumerate().collect::<Vec<_>>();
+        let DownloadPlan::Independent(units) = download_plan(&post, &all).unwrap() else {
+            panic!("image sets are independent");
+        };
+        assert_eq!(
+            units
+                .iter()
+                .map(|(sequence, _)| *sequence)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(urls(&units[2].1), vec![&images[2].url]);
+
+        let last = [(2, post.media_sources().nth(2).unwrap())];
+        let DownloadPlan::Playable(sequence, sources) = download_plan(&post, &last).unwrap() else {
+            panic!("one chosen image is one file");
+        };
+        assert_eq!(sequence, 2);
+        assert_eq!(urls(&sources), vec![&images[2].url]);
+    }
+
+    #[test]
+    fn video_posts_treat_every_source_as_one_file_with_fallbacks() {
+        let best = source("best");
+        let middle = source("middle");
+        let smallest = source("smallest");
+        let post = ResolvedPost::new_video(
+            PlatformId::Douyin,
+            "7661946724177829115",
+            Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
+            None,
+            None,
+            best.clone(),
+            vec![middle.clone(), smallest.clone()],
+        );
+        let smallest_first = select_sources(&post, Prefer::Smallest, None).unwrap();
+
+        let DownloadPlan::Playable(sequence, sources) =
+            download_plan(&post, &smallest_first).unwrap()
+        else {
+            panic!("a video post is one file");
+        };
+
+        assert_eq!(sequence, 0);
+        assert_eq!(urls(&sources), vec![&smallest.url, &middle.url, &best.url]);
+    }
+
+    #[test]
+    fn an_empty_selection_has_nothing_to_download() {
+        let (post, _, _, _) = mixed_post();
+        assert!(matches!(
+            independent_units(&post, &[]),
+            Err(Error::MediaUnavailable)
+        ));
     }
 }

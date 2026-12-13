@@ -290,9 +290,10 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-pub fn download_progress_label(percent: u8, downloaded: u64, total: u64) -> String {
+/// One spinner row: `prefix`, whole-percent progress, and transferred bytes.
+pub fn download_progress_label(prefix: &str, percent: u8, downloaded: u64, total: u64) -> String {
     format!(
-        "Downloading…  {percent:>3}%  ·  {} / {}",
+        "{prefix}  {percent:>3}%  ·  {} / {}",
         format_bytes(downloaded),
         format_bytes(total)
     )
