@@ -6,7 +6,6 @@ use reqwest::{
     Client,
     header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, ORIGIN, REFERER, USER_AGENT},
 };
-use serde::Deserialize as _;
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -23,9 +22,9 @@ use crate::{
 use super::{
     SPEC,
     api::{
-        FeedBaseRequest, FeedRequest, ParseData, ParseRequest, cookie_value, integer_at,
-        map_network_error, map_status, non_empty, read_json, response_looks_like_login,
-        value_to_text,
+        FeedBaseRequest, FeedRequest, ParseData, ParseRequest, cookie_value,
+        feed_error_looks_like_not_found, integer_at, map_network_error, map_status, non_empty,
+        parse_data_from_response, read_json, response_looks_like_login,
     },
     parse::build_post,
     share::{
@@ -196,24 +195,7 @@ impl WeixinChannelsResolver {
             .map_err(|error| map_network_error(&error))?;
         map_status(response.status(), true)?;
         let value = read_json(response).await?;
-
-        let code = integer_at(&value, "code").unwrap_or(0);
-        if code != 0 {
-            return if response_looks_like_login(&value) {
-                Err(Error::LoginRequired)
-            } else {
-                Err(Error::UpstreamChanged)
-            };
-        }
-
-        let data = value.get("data").ok_or_else(|| {
-            if response_looks_like_login(&value) {
-                Error::LoginRequired
-            } else {
-                Error::UpstreamChanged
-            }
-        })?;
-        ParseData::deserialize(data).map_err(|_| Error::UpstreamChanged)
+        parse_data_from_response(&value)
     }
 
     async fn request_feed(&self, export_id: &str, general_token: &str) -> Result<Value> {
@@ -277,8 +259,7 @@ impl WeixinChannelsResolver {
         if err_code != 0 {
             return if response_looks_like_login(&value) {
                 Err(Error::LoginRequired)
-            } else if value_to_text(value.get("errMsg")).contains("不存在") {
-                // "不存在" is a verbatim upstream message; do not translate it.
+            } else if feed_error_looks_like_not_found(&value) {
                 Err(Error::NotFound)
             } else {
                 Err(Error::UpstreamChanged)
