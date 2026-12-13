@@ -215,7 +215,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn decrypts_known_wechat_prefix() {
+    fn decrypts_known_weixin_channels_prefix() {
         let mut encrypted = hex::decode("23766a16ff8ffe1a1ca6cd5f994846ab").unwrap();
         xor_keystream(&mut encrypted, 2_136_343_393);
         assert_eq!(hex::encode(encrypted), "000000206674797069736f6d00000200");

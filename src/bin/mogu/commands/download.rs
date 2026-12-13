@@ -522,7 +522,7 @@ mod tests {
             bitrate_bps: None,
         };
         let post = ResolvedPost::new_image_set(
-            PlatformId::WechatArticle,
+            PlatformId::WeixinArticle,
             "post-id",
             Url::parse("https://mp.weixin.qq.com/s/Example123").unwrap(),
             Some("文章标题".into()),
@@ -532,13 +532,13 @@ mod tests {
         .unwrap()
         .with_content(Some(format!("正文内容\n\n![图片]({image_url})\n\n结尾")));
 
-        let local_images = [(&image_url, "WechatArticle_post-id.jpg".to_owned())];
+        let local_images = [(&image_url, "WeixinArticle_post-id.jpg".to_owned())];
         let path = write_article_markdown(&post, &directory, &local_images)
             .unwrap()
             .expect("expected a Markdown sidecar");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# 文章标题\n\n正文内容\n\n![图片](WechatArticle_post-id.jpg)\n\n结尾\n"
+            "# 文章标题\n\n正文内容\n\n![图片](WeixinArticle_post-id.jpg)\n\n结尾\n"
         );
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(

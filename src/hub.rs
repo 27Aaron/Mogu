@@ -7,8 +7,8 @@ use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
-        self, BilibiliResolver, DouyinResolver, JandanResolver, Platform, WechatArticleResolver,
-        WechatResolver,
+        self, BilibiliResolver, DouyinResolver, JandanResolver, Platform, WeixinArticleResolver,
+        WeixinChannelsResolver,
     },
 };
 
@@ -61,16 +61,18 @@ impl MoguBuilder {
         self
     }
 
-    pub fn wechat(mut self, yuanbao_cookie: impl Into<String>) -> Result<Self> {
+    /// Registers anonymous WeChat Official Account article resolution.
+    pub fn weixin_article(mut self) -> Result<Self> {
         self.platforms
-            .push(Platform::Wechat(WechatResolver::new(yuanbao_cookie)?));
+            .push(Platform::WeixinArticle(WeixinArticleResolver::new()?));
         Ok(self)
     }
 
-    /// Registers anonymous WeChat Official Account article resolution.
-    pub fn wechat_article(mut self) -> Result<Self> {
+    pub fn weixin_channels(mut self, yuanbao_cookie: impl Into<String>) -> Result<Self> {
         self.platforms
-            .push(Platform::WechatArticle(WechatArticleResolver::new()?));
+            .push(Platform::WeixinChannels(WeixinChannelsResolver::new(
+                yuanbao_cookie,
+            )?));
         Ok(self)
     }
 
@@ -85,15 +87,15 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Douyin, Jandan, WeChat Channels, and WeChat
-    /// Official Account article resolution in default order.
-    pub fn new(wechat_yuanbao_cookie: impl Into<String>) -> Result<Self> {
+    /// Registers Bilibili, Douyin, Jandan, WeChat Official Account articles,
+    /// and WeChat Channels resolution in default order.
+    pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?
             .douyin()?
             .jandan()?
-            .wechat(wechat_yuanbao_cookie)?
-            .wechat_article()?
+            .weixin_article()?
+            .weixin_channels(yuanbao_cookie)?
             .build()
     }
 
@@ -174,12 +176,12 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_jandan)
     }
 
-    pub fn wechat(&self) -> Option<&WechatResolver> {
-        self.platforms.iter().find_map(Platform::as_wechat)
+    pub fn weixin_article(&self) -> Option<&WeixinArticleResolver> {
+        self.platforms.iter().find_map(Platform::as_weixin_article)
     }
 
-    pub fn wechat_article(&self) -> Option<&WechatArticleResolver> {
-        self.platforms.iter().find_map(Platform::as_wechat_article)
+    pub fn weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
+        self.platforms.iter().find_map(Platform::as_weixin_channels)
     }
 
     pub fn platforms(&self) -> &[Platform] {
@@ -217,7 +219,7 @@ mod tests {
     #[test]
     fn builder_can_register_douyin_only() {
         let hub = Mogu::builder().douyin().unwrap().build().unwrap();
-        assert!(hub.wechat().is_none());
+        assert!(hub.weixin_channels().is_none());
         assert!(hub.douyin().is_some());
         assert_eq!(hub.platforms().len(), 1);
     }
@@ -228,8 +230,8 @@ mod tests {
         assert!(hub.bilibili().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.jandan().is_some());
-        assert!(hub.wechat().is_some());
-        assert!(hub.wechat_article().is_some());
+        assert!(hub.weixin_article().is_some());
+        assert!(hub.weixin_channels().is_some());
         assert_eq!(
             hub.platforms()
                 .iter()
@@ -239,8 +241,8 @@ mod tests {
                 crate::PlatformId::Bilibili,
                 crate::PlatformId::Douyin,
                 crate::PlatformId::Jandan,
-                crate::PlatformId::Wechat,
-                crate::PlatformId::WechatArticle,
+                crate::PlatformId::WeixinArticle,
+                crate::PlatformId::WeixinChannels,
             ]
         );
     }

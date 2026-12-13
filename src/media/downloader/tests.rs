@@ -229,7 +229,7 @@ fn uses_a_canonical_hyphenated_uuid_for_temporary_video_names() {
 fn media_task_path_uses_platform_stem_and_sequence() {
     let dir = test_workspace();
     let url = Url::parse("https://cdn.example/v.mp4").unwrap();
-    let stem = "Wechat_AzJ7CGPYWD";
+    let stem = "WeixinChannels_AzJ7CGPYWD";
 
     assert_eq!(
         media_task_path(dir.as_path(), &url, Some(stem), 0)
@@ -237,7 +237,7 @@ fn media_task_path_uses_platform_stem_and_sequence() {
             .unwrap()
             .to_str()
             .unwrap(),
-        "Wechat_AzJ7CGPYWD.mp4"
+        "WeixinChannels_AzJ7CGPYWD.mp4"
     );
     assert_eq!(
         media_task_path(dir.as_path(), &url, Some(stem), 1)
@@ -245,14 +245,14 @@ fn media_task_path_uses_platform_stem_and_sequence() {
             .unwrap()
             .to_str()
             .unwrap(),
-        "Wechat_AzJ7CGPYWD_1.mp4"
+        "WeixinChannels_AzJ7CGPYWD_1.mp4"
     );
 }
 
 #[tokio::test]
 async fn path_claim_serializes_the_same_stem_and_sequence() {
     let dir = test_workspace();
-    let first = acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 3)
+    let first = acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 3)
         .await
         .unwrap()
         .expect("deterministic paths must acquire a claim");
@@ -260,7 +260,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     assert!(
         tokio::time::timeout(
             Duration::from_millis(30),
-            acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 3),
+            acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 3),
         )
         .await
         .is_err()
@@ -268,7 +268,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
-            acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 4),
+            acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 4),
         )
         .await
         .unwrap()
@@ -277,11 +277,11 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     );
 
     drop(first);
-    assert!(!dir.join(".Wechat_demo_3.mogu.lock").exists());
+    assert!(!dir.join(".WeixinChannels_demo_3.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
-            acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 3),
+            acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 3),
         )
         .await
         .unwrap()
@@ -295,10 +295,10 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
 async fn stale_lock_files_are_removed_on_release() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();
-    let lock_path = dir.join(".Wechat_demo.mogu.lock");
+    let lock_path = dir.join(".WeixinChannels_demo.mogu.lock");
     std::fs::write(&lock_path, b"").unwrap();
 
-    let claim = acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0)
+    let claim = acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0)
         .await
         .unwrap()
         .expect("deterministic paths must acquire a claim");
@@ -316,10 +316,10 @@ async fn path_claim_rejects_symlink_lock_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("target");
     std::fs::write(&target, b"unchanged").unwrap();
-    std::os::unix::fs::symlink(&target, dir.join(".Wechat_demo.mogu.lock")).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join(".WeixinChannels_demo.mogu.lock")).unwrap();
 
     assert!(matches!(
-        acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
+        acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0).await,
         Err(Error::Storage { .. })
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
@@ -333,10 +333,10 @@ async fn path_claim_rejects_hard_linked_lock_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("target");
     std::fs::write(&target, b"unchanged").unwrap();
-    std::fs::hard_link(&target, dir.join(".Wechat_demo.mogu.lock")).unwrap();
+    std::fs::hard_link(&target, dir.join(".WeixinChannels_demo.mogu.lock")).unwrap();
 
     assert!(matches!(
-        acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
+        acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0).await,
         Err(Error::Storage { .. })
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
@@ -348,7 +348,7 @@ async fn path_claim_rejects_hard_linked_lock_files() {
 fn lock_file_identity_rejects_a_replaced_inode() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();
-    let lock_path = dir.join(".Wechat_demo.mogu.lock");
+    let lock_path = dir.join(".WeixinChannels_demo.mogu.lock");
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -369,9 +369,9 @@ fn lock_file_identity_rejects_a_replaced_inode() {
 async fn downloaded_media_holds_its_path_claim_until_keep() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("Wechat_demo.mp4");
+    let path = dir.join("WeixinChannels_demo.mp4");
     std::fs::write(&path, b"data").unwrap();
-    let claim = acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0)
+    let claim = acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0)
         .await
         .unwrap()
         .expect("deterministic paths must acquire a claim");
@@ -380,17 +380,17 @@ async fn downloaded_media_holds_its_path_claim_until_keep() {
     assert!(
         tokio::time::timeout(
             Duration::from_millis(30),
-            acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0),
+            acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0),
         )
         .await
         .is_err()
     );
     assert_eq!(media.keep(), path);
-    assert!(!dir.join(".Wechat_demo.mogu.lock").exists());
+    assert!(!dir.join(".WeixinChannels_demo.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
-            acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0),
+            acquire_path_claim(dir.as_path(), Some("WeixinChannels_demo"), 0),
         )
         .await
         .unwrap()
@@ -408,11 +408,11 @@ async fn reused_download_keeps_competing_calls_serialized() {
         0, 0, 0, 16, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 0, 0,
     ];
     bytes.resize(2048, 0);
-    let path = dir.join("Wechat_demo.mp4");
+    let path = dir.join("WeixinChannels_demo.mp4");
     std::fs::write(&path, bytes).unwrap();
     let downloader = MediaDownloader::with_allowed_hosts(&dir, ["example.com"])
         .unwrap()
-        .with_file_stem("Wechat_demo");
+        .with_file_stem("WeixinChannels_demo");
     let source = MediaSource {
         url: Url::parse("https://example.com/video.mp4").unwrap(),
         codec: VideoCodec::H264,
@@ -462,16 +462,16 @@ fn media_task_path_confines_untrusted_stems_to_the_workspace() {
 fn with_file_stem_is_exposed_on_downloader() {
     let downloader = MediaDownloader::with_allowed_hosts(test_workspace(), ["finder.video.qq.com"])
         .unwrap()
-        .with_file_stem("Wechat_AzJ7CGPYWD");
-    assert_eq!(downloader.file_stem(), Some("Wechat_AzJ7CGPYWD"));
+        .with_file_stem("WeixinChannels_AzJ7CGPYWD");
+    assert_eq!(downloader.file_stem(), Some("WeixinChannels_AzJ7CGPYWD"));
 }
 
 #[test]
 fn with_file_stem_sanitizes_path_components() {
     let downloader = MediaDownloader::with_allowed_hosts(test_workspace(), ["finder.video.qq.com"])
         .unwrap()
-        .with_file_stem("../Wechat Demo/clip");
-    assert_eq!(downloader.file_stem(), Some("Wechat_Demo_clip"));
+        .with_file_stem("../Weixin Channels/clip");
+    assert_eq!(downloader.file_stem(), Some("Weixin_Channels_clip"));
 }
 
 #[test]
@@ -830,31 +830,48 @@ async fn existing_complete_download_requires_exact_known_size() {
         0, 0, 0, 16, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 0, 0,
     ];
     bytes.resize(2048, 0);
-    let path = dir.join("wechat_demo.mp4");
+    let path = dir.join("weixin_channels_demo.mp4");
     std::fs::write(&path, &bytes).unwrap();
 
     assert!(
-        existing_complete_download(dir.as_path(), Some("wechat_demo"), 0, "mp4", None)
+        existing_complete_download(dir.as_path(), Some("weixin_channels_demo"), 0, "mp4", None)
             .await
             .is_none()
     );
     assert!(
-        existing_complete_download(dir.as_path(), Some("wechat_demo"), 0, "mp4", Some(1024))
-            .await
-            .is_none()
+        existing_complete_download(
+            dir.as_path(),
+            Some("weixin_channels_demo"),
+            0,
+            "mp4",
+            Some(1024)
+        )
+        .await
+        .is_none()
     );
 
-    let found =
-        existing_complete_download(dir.as_path(), Some("wechat_demo"), 0, "mp4", Some(2048))
-            .await
-            .expect("should reuse an exact-size local file");
+    let found = existing_complete_download(
+        dir.as_path(),
+        Some("weixin_channels_demo"),
+        0,
+        "mp4",
+        Some(2048),
+    )
+    .await
+    .expect("should reuse an exact-size local file");
     assert_eq!(found.0, path);
     assert_eq!(found.1, 2048);
 
     assert!(
-        existing_complete_download(dir.as_path(), Some("wechat_demo"), 0, "mp4", Some(4096))
-            .await
-            .is_none()
+        existing_complete_download(
+            dir.as_path(),
+            Some("weixin_channels_demo"),
+            0,
+            "mp4",
+            Some(4096)
+        )
+        .await
+        .is_none()
     );
 
     let invalid = dir.join("invalid.mp4");
@@ -875,13 +892,19 @@ async fn existing_complete_download_never_reuses_a_symlink() {
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("outside.mp4");
     std::fs::write(&target, vec![0_u8; 2048]).unwrap();
-    let link = dir.join("wechat_demo.mp4");
+    let link = dir.join("weixin_channels_demo.mp4");
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
     assert!(
-        existing_complete_download(dir.as_path(), Some("wechat_demo"), 0, "mp4", Some(1024))
-            .await
-            .is_none()
+        existing_complete_download(
+            dir.as_path(),
+            Some("weixin_channels_demo"),
+            0,
+            "mp4",
+            Some(1024)
+        )
+        .await
+        .is_none()
     );
 
     let _ = std::fs::remove_dir_all(&dir);

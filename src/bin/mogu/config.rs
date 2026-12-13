@@ -57,10 +57,10 @@ pub fn build_kit() -> Result<Mogu> {
     }
     builder = builder.douyin()?;
     builder = builder.jandan()?;
+    builder = builder.weixin_article()?;
     if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
-        builder = builder.wechat(cookie)?;
+        builder = builder.weixin_channels(cookie)?;
     }
-    builder = builder.wechat_article()?;
     builder.build()
 }
 

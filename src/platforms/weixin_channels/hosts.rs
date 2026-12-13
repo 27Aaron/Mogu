@@ -10,7 +10,7 @@ pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
     "findermp.video.wechat.com",
 ];
 
-pub const REVIEWED_WECHAT_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;
+pub const REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;
 
 const CHANNELS_ORIGIN: &str = "https://channels.weixin.qq.com";
 const CHANNELS_REFERER: &str = "https://channels.weixin.qq.com/";

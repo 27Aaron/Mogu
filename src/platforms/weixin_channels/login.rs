@@ -28,10 +28,10 @@ use crate::{
 
 use super::resolver::assess_yuanbao_cookie;
 
-const WECHAT_APP_ID: &str = "wx12b75947931a04ec";
-const WECHAT_QRCONNECT_URL: &str = "https://open.weixin.qq.com/connect/qrconnect";
-const WECHAT_QR_IMAGE_ORIGIN: &str = "https://open.weixin.qq.com";
-const WECHAT_QR_POLL_URL: &str = "https://lp.open.weixin.qq.com/connect/l/qrconnect";
+const WEIXIN_APP_ID: &str = "wx12b75947931a04ec";
+const WEIXIN_QRCONNECT_URL: &str = "https://open.weixin.qq.com/connect/qrconnect";
+const WEIXIN_QR_IMAGE_ORIGIN: &str = "https://open.weixin.qq.com";
+const WEIXIN_QR_POLL_URL: &str = "https://lp.open.weixin.qq.com/connect/l/qrconnect";
 const YUANBAO_LOGIN_URL: &str = "https://yuanbao.tencent.com/api/joint/login";
 const YUANBAO_SCAN_URL: &str = "https://yuanbao.tencent.com/scan";
 const YUANBAO_ORIGIN: &str = "https://yuanbao.tencent.com";
@@ -119,7 +119,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
     let page = std::str::from_utf8(&page).map_err(|_| Error::UpstreamChanged)?;
     let uuid = qrcode_uuid_from_page(page).ok_or(Error::UpstreamChanged)?;
 
-    let qrcode_url = Url::parse(&format!("{WECHAT_QR_IMAGE_ORIGIN}/connect/qrcode/{uuid}"))
+    let qrcode_url = Url::parse(&format!("{WEIXIN_QR_IMAGE_ORIGIN}/connect/qrcode/{uuid}"))
         .map_err(|_| Error::UpstreamChanged)?;
     let response = client
         .get(qrcode_url.clone())
@@ -159,7 +159,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
 /// Polls a QR session once.
 pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus> {
     let mut endpoint =
-        Url::parse(WECHAT_QR_POLL_URL).map_err(|_| Error::Config("微信扫码轮询地址无效".into()))?;
+        Url::parse(WEIXIN_QR_POLL_URL).map_err(|_| Error::Config("微信扫码轮询地址无效".into()))?;
     {
         let mut query = endpoint.query_pairs_mut();
         query.append_pair("uuid", &session.uuid);
@@ -299,7 +299,7 @@ async fn exchange_code_for_cookie(
         .json(&JointLoginRequest {
             kind: "wx",
             js_code: authorization_code,
-            appid: WECHAT_APP_ID,
+            appid: WEIXIN_APP_ID,
             api_feature: "team",
         })
         .send()
@@ -379,10 +379,10 @@ fn callback_url(nonce: &str) -> Result<Url> {
 }
 
 fn qrconnect_url(callback_url: &Url, timestamp: u128) -> Result<Url> {
-    let mut url = Url::parse(WECHAT_QRCONNECT_URL)
+    let mut url = Url::parse(WEIXIN_QRCONNECT_URL)
         .map_err(|_| Error::Config("微信扫码登录地址无效".into()))?;
     url.query_pairs_mut()
-        .append_pair("appid", WECHAT_APP_ID)
+        .append_pair("appid", WEIXIN_APP_ID)
         .append_pair("scope", "snsapi_login")
         .append_pair("redirect_uri", callback_url.as_str())
         .append_pair("state", "wechat_login")
@@ -520,7 +520,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_qrcode_uuid_from_wechat_page() {
+    fn extracts_qrcode_uuid_from_weixin_page() {
         let page = r#"<img class="qrcode" src="/connect/qrcode/041DnvaV3L8MGa1e">"#;
         assert_eq!(
             qrcode_uuid_from_page(page).as_deref(),
@@ -538,7 +538,7 @@ mod tests {
             .collect::<std::collections::HashMap<_, _>>();
         assert_eq!(
             query.get("appid").map(|value| value.as_ref()),
-            Some(WECHAT_APP_ID)
+            Some(WEIXIN_APP_ID)
         );
         assert_eq!(
             query.get("state").map(|value| value.as_ref()),
@@ -551,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_wechat_poll_javascript() {
+    fn parses_weixin_poll_javascript() {
         assert_eq!(
             parse_poll_response("window.wx_errcode=408;window.wx_code='';").unwrap(),
             (408, Some(String::new()))

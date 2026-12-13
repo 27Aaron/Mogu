@@ -39,25 +39,29 @@ doc-all:
 # Matches the core GitHub Actions check job.
 check: fmt-check clippy clippy-lib test test-lib doc doc-all
 
-# Ignored live tests; WeChat Channels requires YUANBAO_COOKIE.
-test-wechat:
-    cargo test --locked --test wechat -- --ignored --nocapture
+test-bilibili:
+    cargo test --locked --test bilibili -- --ignored --nocapture
 
-# Ignored live test; set WECHAT_ARTICLE_URL to a public article link.
-test-wechat-article:
-    cargo test --locked --test wechat_article -- --ignored --nocapture
+test-douyin:
+    cargo test --locked --test douyin -- --ignored --nocapture
 
 # Ignored live test; set JANDAN_URL to a public post link with images.
 test-jandan:
     cargo test --locked --test jandan -- --ignored --nocapture
 
-test-douyin:
-    cargo test --locked --test douyin -- --ignored --nocapture
+# Ignored live test; set WEIXIN_ARTICLE_URL to a public article link.
+test-weixin-article:
+    cargo test --locked --test weixin_article -- --ignored --nocapture
 
-test-bilibili:
-    cargo test --locked --test bilibili -- --ignored --nocapture
+# Ignored live tests; Weixin Channels requires YUANBAO_COOKIE.
+test-weixin-channels:
+    cargo test --locked --test weixin_channels -- --ignored --nocapture
 
-test-live: test-wechat test-wechat-article test-jandan test-douyin test-bilibili
+# Legacy aliases for the previous recipe names.
+test-wechat: test-weixin-channels
+test-wechat-article: test-weixin-article
+
+test-live: test-bilibili test-douyin test-jandan test-weixin-article test-weixin-channels
 
 # Builds
 

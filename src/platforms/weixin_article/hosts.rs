@@ -8,7 +8,7 @@ pub(super) const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS 
 /// Reviewed exact-match media hosts. Article images are served from `mmbiz.qpic.cn`.
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &["mmbiz.qpic.cn"];
 
-pub const REVIEWED_WECHAT_ARTICLE_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;
+pub const REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS: &[&str] = REVIEWED_MEDIA_HOSTS;
 
 pub fn download_identity() -> DownloadRequestIdentity {
     DownloadRequestIdentity {

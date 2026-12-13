@@ -15,16 +15,16 @@ use super::PlatformSpec;
 use crate::PlatformId;
 
 pub use decrypt::decrypt_file_prefix;
-pub use hosts::{REVIEWED_MEDIA_HOSTS, REVIEWED_WECHAT_MEDIA_HOSTS, download_identity};
+pub use hosts::{REVIEWED_MEDIA_HOSTS, REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS, download_identity};
 pub use login::{
     QrLoginSession, QrPollStatus, poll_web_qr_login, start_web_qr_login, wait_web_qr_login,
 };
-pub use resolver::{WechatCredentialStatus, WechatResolver, assess_yuanbao_cookie};
+pub use resolver::{WeixinChannelsCredentialStatus, WeixinChannelsResolver, assess_yuanbao_cookie};
 pub use share::{derive_direct_media_url, extract_share_url};
 
 /// Static WeChat Channels adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
-    PlatformId::Wechat,
+    PlatformId::WeixinChannels,
     "needs YUANBAO_COOKIE (mogu wechat login)",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,

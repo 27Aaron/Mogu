@@ -25,10 +25,10 @@ pub enum PlatformId {
     Douyin,
     #[serde(rename = "jandan")]
     Jandan,
-    #[serde(rename = "wechat")]
-    Wechat,
-    #[serde(rename = "wechat_article")]
-    WechatArticle,
+    #[serde(rename = "weixin_article", alias = "wechat_article")]
+    WeixinArticle,
+    #[serde(rename = "weixin_channels", alias = "wechat")]
+    WeixinChannels,
 }
 
 impl PlatformId {
@@ -36,8 +36,8 @@ impl PlatformId {
         Self::Bilibili,
         Self::Douyin,
         Self::Jandan,
-        Self::Wechat,
-        Self::WechatArticle,
+        Self::WeixinArticle,
+        Self::WeixinChannels,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -45,19 +45,19 @@ impl PlatformId {
             Self::Bilibili => "bilibili",
             Self::Douyin => "douyin",
             Self::Jandan => "jandan",
-            Self::Wechat => "wechat",
-            Self::WechatArticle => "wechat_article",
+            Self::WeixinArticle => "weixin_article",
+            Self::WeixinChannels => "weixin_channels",
         }
     }
 
-    /// Filename prefix such as `Wechat` or `Douyin`.
+    /// Filename prefix such as `WeixinChannels` or `Douyin`.
     pub const fn file_prefix(self) -> &'static str {
         match self {
             Self::Bilibili => "Bilibili",
             Self::Douyin => "Douyin",
             Self::Jandan => "Jandan",
-            Self::Wechat => "Wechat",
-            Self::WechatArticle => "WechatArticle",
+            Self::WeixinArticle => "WeixinArticle",
+            Self::WeixinChannels => "WeixinChannels",
         }
     }
 
@@ -66,8 +66,8 @@ impl PlatformId {
             Self::Bilibili => "哔哩哔哩",
             Self::Douyin => "抖音",
             Self::Jandan => "煎蛋",
-            Self::Wechat => "微信视频号",
-            Self::WechatArticle => "微信公众号",
+            Self::WeixinArticle => "微信公众号",
+            Self::WeixinChannels => "微信视频号",
         }
     }
 
@@ -76,8 +76,8 @@ impl PlatformId {
             Self::Bilibili => "哔哩哔哩视频",
             Self::Douyin => "抖音视频",
             Self::Jandan => "煎蛋文章",
-            Self::Wechat => "微信视频号视频",
-            Self::WechatArticle => "微信公众号文章",
+            Self::WeixinArticle => "微信公众号文章",
+            Self::WeixinChannels => "微信视频号视频",
         }
     }
 
@@ -86,8 +86,8 @@ impl PlatformId {
             "bilibili" => Some(Self::Bilibili),
             "douyin" => Some(Self::Douyin),
             "jandan" => Some(Self::Jandan),
-            "wechat" => Some(Self::Wechat),
-            "wechat_article" => Some(Self::WechatArticle),
+            "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
+            "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
             _ => None,
         }
     }
@@ -486,7 +486,7 @@ impl ResolvedPost {
 pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
     // The query-form article URL ends in `/s`, which is not an article
     // identifier; use the derived post id for a stable, collision-free stem.
-    if platform == PlatformId::WechatArticle {
+    if platform == PlatformId::WeixinArticle {
         let slug = sanitize_filename_component(post_id);
         if !slug.is_empty() {
             return format!("{}_{slug}", platform.file_prefix());
@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn download_file_stem_uses_platform_and_canonical_path_slug() {
         let post = ResolvedPost::new_video(
-            PlatformId::Wechat,
+            PlatformId::WeixinChannels,
             "export/UzFfBgAAxN6nSDBBUACfjMzT4DCgIrzfaAMsA2Z5MZdjdIWLCi-NdGBi-Q",
             Url::parse("https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap(),
             Some("免费领强力道具！零氪也能当大佬！".into()),
@@ -598,7 +598,7 @@ mod tests {
             sample_source("v.mp4"),
             Vec::new(),
         );
-        assert_eq!(post.download_file_stem(), "Wechat_AzJ7CGPYWD");
+        assert_eq!(post.download_file_stem(), "WeixinChannels_AzJ7CGPYWD");
 
         assert_eq!(
             download_file_stem(
@@ -626,22 +626,22 @@ mod tests {
         );
         assert_eq!(
             download_file_stem(
-                PlatformId::WechatArticle,
+                PlatformId::WeixinArticle,
                 &Url::parse("https://mp.weixin.qq.com/s/AbCdEf123456").unwrap(),
                 "AbCdEf123456",
             ),
-            "WechatArticle_AbCdEf123456"
+            "WeixinArticle_AbCdEf123456"
         );
         // The query-form path segment is `/s`, so the stem must come from the
         // derived post id instead.
         assert_eq!(
             download_file_stem(
-                PlatformId::WechatArticle,
+                PlatformId::WeixinArticle,
                 &Url::parse("https://mp.weixin.qq.com/s?__biz=abc&mid=42&idx=1&sn=deadbeef")
                     .unwrap(),
                 "deadbeef",
             ),
-            "WechatArticle_deadbeef"
+            "WeixinArticle_deadbeef"
         );
     }
 

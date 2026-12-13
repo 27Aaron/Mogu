@@ -20,12 +20,12 @@ pub mod jandan {
     pub use crate::platforms::jandan::*;
 }
 
-pub mod wechat {
-    pub use crate::platforms::wechat::*;
+pub mod weixin_article {
+    pub use crate::platforms::weixin_article::*;
 }
 
-pub mod wechat_article {
-    pub use crate::platforms::wechat_article::*;
+pub mod weixin_channels {
+    pub use crate::platforms::weixin_channels::*;
 }
 
 pub use auth::{
@@ -40,9 +40,9 @@ pub use model::{
 pub use platforms::bilibili::REVIEWED_BILIBILI_MEDIA_HOSTS;
 pub use platforms::douyin::REVIEWED_DOUYIN_MEDIA_HOSTS;
 pub use platforms::jandan::REVIEWED_JANDAN_MEDIA_HOSTS;
-pub use platforms::wechat::REVIEWED_WECHAT_MEDIA_HOSTS;
-pub use platforms::wechat_article::REVIEWED_WECHAT_ARTICLE_MEDIA_HOSTS;
+pub use platforms::weixin_article::REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS;
+pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::{
     BilibiliResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS, Platform, PlatformResolver,
-    PlatformSpec, WechatArticleResolver, WechatResolver, platform_spec,
+    PlatformSpec, WeixinArticleResolver, WeixinChannelsResolver, platform_spec,
 };
