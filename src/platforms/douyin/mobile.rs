@@ -86,6 +86,9 @@ pub async fn fetch_aweme_detail(
             Err(error) => {
                 last_error = error;
                 *device = None;
+                if retry_decision(&last_error) == RetryDecision::Stop {
+                    break;
+                }
                 continue;
             }
         };
@@ -96,11 +99,33 @@ pub async fn fetch_aweme_detail(
             }
             Err(error) => {
                 last_error = error;
-                *device = None;
+                match retry_decision(&last_error) {
+                    RetryDecision::Stop => break,
+                    RetryDecision::RetryKeepDevice => {}
+                    RetryDecision::RetryResetDevice => *device = None,
+                }
             }
         }
     }
     Err(last_error)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryDecision {
+    /// The upstream gave a definitive answer; another round cannot help.
+    Stop,
+    /// A transient failure; retry with the same device.
+    RetryKeepDevice,
+    /// The device or signature may be stale; register a new one.
+    RetryResetDevice,
+}
+
+fn retry_decision(error: &Error) -> RetryDecision {
+    match error {
+        Error::NotFound | Error::RateLimited | Error::LoginRequired => RetryDecision::Stop,
+        Error::Network(_) => RetryDecision::RetryKeepDevice,
+        _ => RetryDecision::RetryResetDevice,
+    }
 }
 
 async fn ensure_device(client: &Client, device: &mut Option<MobileDevice>) -> Result<MobileDevice> {
@@ -176,8 +201,16 @@ async fn request_aweme_detail(
                         return Ok(payload);
                     }
                     last_error = classify_detail_error(&payload);
+                    if retry_decision(&last_error) == RetryDecision::Stop {
+                        return Err(last_error);
+                    }
                 }
-                Err(error) => last_error = error,
+                Err(error) => {
+                    last_error = error;
+                    if retry_decision(&last_error) == RetryDecision::Stop {
+                        return Err(last_error);
+                    }
+                }
             }
         }
     }
@@ -432,4 +465,53 @@ fn hex_of(bytes: &[u8]) -> String {
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn definitive_errors_stop_retrying() {
+        for error in [Error::NotFound, Error::RateLimited, Error::LoginRequired] {
+            assert_eq!(retry_decision(&error), RetryDecision::Stop);
+        }
+    }
+
+    #[test]
+    fn transient_network_errors_keep_the_device() {
+        assert_eq!(
+            retry_decision(&Error::Network("timeout".into())),
+            RetryDecision::RetryKeepDevice
+        );
+    }
+
+    #[test]
+    fn signing_or_payload_failures_reset_the_device() {
+        for error in [Error::UpstreamChanged, Error::MediaUnavailable] {
+            assert_eq!(retry_decision(&error), RetryDecision::RetryResetDevice);
+        }
+    }
+
+    #[test]
+    fn detail_errors_are_classified_from_status_messages() {
+        assert!(matches!(
+            classify_detail_error(&json!({"status_msg": "作品不存在"})),
+            Error::NotFound
+        ));
+        assert!(matches!(
+            classify_detail_error(&json!({"status_msg": "已删除"})),
+            Error::NotFound
+        ));
+        assert!(matches!(
+            classify_detail_error(&json!({"status_code": 0})),
+            Error::MediaUnavailable
+        ));
+        assert!(matches!(
+            classify_detail_error(&json!({"status_code": 1})),
+            Error::UpstreamChanged
+        ));
+    }
 }

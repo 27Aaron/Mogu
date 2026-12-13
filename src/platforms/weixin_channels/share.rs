@@ -7,6 +7,10 @@ use crate::{Error, Result, media::host::is_reviewed_https_url, url::trim_url_can
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
 
+const SHARE_HOST: &str = "weixin.qq.com";
+const PREVIEW_HOST: &str = "channels.weixin.qq.com";
+const PREVIEW_PATH: &str = "/finder-preview/pages/sph";
+
 pub(super) struct NormalizedShareUrl {
     pub(super) share_id: String,
     pub(super) canonical_url: Url,
@@ -15,8 +19,10 @@ pub(super) struct NormalizedShareUrl {
 pub fn extract_share_url(input: &str) -> Result<Url> {
     static URL_PATTERN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let pattern = URL_PATTERN.get_or_init(|| {
-        Regex::new(r#"https://weixin\.qq\.com/sph/[^\s<>\"']+"#)
-            .expect("constant URL regex must compile")
+        Regex::new(
+            r#"https://weixin\.qq\.com/sph/[^\s<>\"']+|https://channels\.weixin\.qq\.com/finder-preview/pages/sph\?[^\s<>\"']+"#,
+        )
+        .expect("constant URL regex must compile")
     });
 
     for matched in pattern.find_iter(input) {
@@ -36,7 +42,6 @@ pub(super) fn normalize_share_url(url: &Url) -> Result<NormalizedShareUrl> {
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
-        || url.query().is_some()
         || url.fragment().is_some()
     {
         return Err(Error::UnsupportedUrl);
@@ -48,15 +53,25 @@ pub(super) fn normalize_share_url(url: &Url) -> Result<NormalizedShareUrl> {
     }
     let host = host.to_ascii_lowercase();
 
-    if host != "weixin.qq.com" {
-        return Err(Error::UnsupportedUrl);
-    }
-    let share_id = url
-        .path()
-        .strip_prefix("/sph/")
-        .filter(|value| !value.is_empty() && !value.contains('/'))
-        .ok_or(Error::UnsupportedUrl)?
-        .to_owned();
+    let share_id = match host.as_str() {
+        SHARE_HOST => {
+            if url.query().is_some() {
+                return Err(Error::UnsupportedUrl);
+            }
+            url.path()
+                .strip_prefix("/sph/")
+                .filter(|value| !value.is_empty() && !value.contains('/'))
+                .ok_or(Error::UnsupportedUrl)?
+                .to_owned()
+        }
+        PREVIEW_HOST => {
+            if url.path() != PREVIEW_PATH {
+                return Err(Error::UnsupportedUrl);
+            }
+            query_value(url, "id").ok_or(Error::UnsupportedUrl)?
+        }
+        _ => return Err(Error::UnsupportedUrl),
+    };
 
     if !(6..=128).contains(&share_id.len())
         || !share_id
