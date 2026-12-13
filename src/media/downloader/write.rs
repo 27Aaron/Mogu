@@ -18,6 +18,7 @@ use crate::{Error, Result};
 use super::progress::ProgressReporter;
 use super::{DiskWriteBudget, DownloadedMedia};
 
+#[cfg(unix)]
 pub(super) const MIN_FREE_DISK_BYTES: u64 = 512 * 1024 * 1024;
 const DISK_CHECK_INTERVAL_BYTES: u64 = 16 * 1024 * 1024;
 const PARTIAL_SUFFIX: &str = ".part";

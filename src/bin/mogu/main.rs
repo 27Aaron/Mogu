@@ -75,6 +75,7 @@ fn main() -> ExitCode {
 /// Rust starts with `SIGPIPE` ignored, so a write to a closed pipe returns
 /// `EPIPE` and the `println!` helpers panic with a backtrace instead of
 /// exiting like every other Unix tool in a pipeline.
+#[cfg(unix)]
 fn reset_sigpipe_to_default() {
     // SAFETY: `signal` only changes this process's own disposition for SIGPIPE
     // and dereferences nothing.
@@ -82,6 +83,9 @@ fn reset_sigpipe_to_default() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
+
+#[cfg(not(unix))]
+fn reset_sigpipe_to_default() {}
 
 fn init_tracing(verbose: bool) {
     if !verbose && std::env::var_os("RUST_LOG").is_none() {

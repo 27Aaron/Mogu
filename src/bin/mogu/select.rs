@@ -245,7 +245,9 @@ fn format_bitrate(bps: u64) -> String {
 }
 
 fn stdin_stdout_tty() -> bool {
-    io::stdin().is_terminal() && io::stdout().is_terminal()
+    // Raw keyboard input is only implemented for Unix platforms; elsewhere the
+    // picker is skipped and the default selection applies.
+    cfg!(unix) && io::stdin().is_terminal() && io::stdout().is_terminal()
 }
 
 enum Mode {
@@ -450,9 +452,11 @@ fn parse_key(buf: &[u8]) -> Key {
 }
 
 struct RawMode {
+    #[cfg(unix)]
     original: libc::termios,
 }
 
+#[cfg(unix)]
 impl RawMode {
     fn enter() -> io::Result<Self> {
         let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
@@ -473,12 +477,24 @@ impl RawMode {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawMode {
     fn drop(&mut self) {
         let fd = libc::STDIN_FILENO;
         unsafe {
             let _ = libc::tcsetattr(fd, libc::TCSANOW, &self.original);
         }
+    }
+}
+
+#[cfg(not(unix))]
+impl RawMode {
+    /// Unreachable today: the picker is disabled where raw input is missing.
+    fn enter() -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "終端機原始模式尚未支援此平臺",
+        ))
     }
 }
 

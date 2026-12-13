@@ -18,10 +18,14 @@ use uuid::Uuid;
 use super::http::{check_response_status, parse_content_range};
 use super::ssrf::{is_forbidden_ip, normalize_allowed_hosts, validate_media_url};
 use super::write::{
-    MIN_FREE_DISK_BYTES, PendingFile, acquire_path_claim, claim_file_is_current,
-    discard_stale_partials, disk_space_is_sufficient, effective_resume_offset, existing_media_file,
-    extension_from_content_type, extension_from_url, is_trusted_own_file, looks_like_media_header,
+    PendingFile, acquire_path_claim, discard_stale_partials, effective_resume_offset,
+    existing_media_file, extension_from_content_type, extension_from_url, looks_like_media_header,
     media_task_path, partial_task_path, path_with_better_extension, safe_file_stem, write_chunks,
+};
+// Only the Unix builds give these checks something to test.
+#[cfg(unix)]
+use super::write::{
+    MIN_FREE_DISK_BYTES, claim_file_is_current, disk_space_is_sufficient, is_trusted_own_file,
 };
 use super::*;
 use crate::{MediaSourceKind, VideoCodec};

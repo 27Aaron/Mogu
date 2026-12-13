@@ -209,7 +209,7 @@ impl DownloadedMedia {
                 tokio::fs::rename(&self.path, &target)
                     .await
                     .map_err(|source| Error::Storage {
-                        path: target,
+                        path: target.clone(),
                         source,
                     })?;
             }
