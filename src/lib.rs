@@ -8,24 +8,24 @@ pub mod model;
 pub mod platforms;
 pub mod url;
 
-pub mod wechat {
-    pub use crate::platforms::wechat::*;
+pub mod bilibili {
+    pub use crate::platforms::bilibili::*;
 }
 
 pub mod douyin {
     pub use crate::platforms::douyin::*;
 }
 
-pub mod bilibili {
-    pub use crate::platforms::bilibili::*;
+pub mod jandan {
+    pub use crate::platforms::jandan::*;
+}
+
+pub mod wechat {
+    pub use crate::platforms::wechat::*;
 }
 
 pub mod wechat_article {
     pub use crate::platforms::wechat_article::*;
-}
-
-pub mod jandan {
-    pub use crate::platforms::jandan::*;
 }
 
 pub use auth::{
