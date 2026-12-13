@@ -114,7 +114,8 @@ fn source_cols(source: &MediaSource) -> SourceCols {
         .unwrap_or_default();
     let kind = source_kind_label(source.provenance).to_owned();
     SourceCols {
-        label: source.quality_label(),
+        // Labels can be upstream strings; the picker writes them in raw mode.
+        label: ui::sanitize(&source.quality_label()),
         dims,
         rate,
         size,

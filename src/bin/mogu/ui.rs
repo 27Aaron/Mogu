@@ -48,15 +48,35 @@ fn colors_allowed() -> bool {
     env::var_os("NO_COLOR").is_none()
 }
 
+/// Removes characters a terminal would interpret or that mislead the eye.
+///
+/// Post text comes from upstream and is untrusted. Escape sequences in a title
+/// can rewrite the screen, spawn a hyperlink, or overwrite the clipboard, and
+/// bidi overrides can make a title read differently from how it is stored.
+/// Zero-width joiners stay: they carry emoji, not control.
+pub fn sanitize(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() && !is_bidi_override(*ch))
+        .collect()
+}
+
+fn is_bidi_override(ch: char) -> bool {
+    matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 pub fn ok(action: &str, detail: impl AsRef<str>) {
     if stdout_color() {
         println!(
             "{GREEN}{ICON_OK}{RESET}  {:<ACTION_WIDTH$}  {}",
             action,
-            detail.as_ref()
+            sanitize(detail.as_ref())
         );
     } else {
-        println!("{ICON_OK}  {:<ACTION_WIDTH$}  {}", action, detail.as_ref());
+        println!(
+            "{ICON_OK}  {:<ACTION_WIDTH$}  {}",
+            action,
+            sanitize(detail.as_ref())
+        );
     }
     let _ = io::stdout().flush();
 }
@@ -66,34 +86,46 @@ pub fn err(action: &str, detail: impl AsRef<str>) {
         eprintln!(
             "{RED}{ICON_ERR}{RESET}  {:<ACTION_WIDTH$}  {}",
             action,
-            detail.as_ref()
+            sanitize(detail.as_ref())
         );
     } else {
-        eprintln!("{ICON_ERR}  {:<ACTION_WIDTH$}  {}", action, detail.as_ref());
+        eprintln!(
+            "{ICON_ERR}  {:<ACTION_WIDTH$}  {}",
+            action,
+            sanitize(detail.as_ref())
+        );
     }
     let _ = io::stderr().flush();
 }
 
 pub fn note(message: impl AsRef<str>) {
     if stderr_color() {
-        eprintln!("{DIM}·{RESET}  {:<ACTION_WIDTH$}  {}", "", message.as_ref());
+        eprintln!(
+            "{DIM}·{RESET}  {:<ACTION_WIDTH$}  {}",
+            "",
+            sanitize(message.as_ref())
+        );
     } else {
-        eprintln!("·  {:<ACTION_WIDTH$}  {}", "", message.as_ref());
+        eprintln!("·  {:<ACTION_WIDTH$}  {}", "", sanitize(message.as_ref()));
     }
 }
 
 pub fn sub(detail: impl AsRef<str>) {
     if stdout_color() {
-        println!("{DIM}   {:<ACTION_WIDTH$}  {}{RESET}", "", detail.as_ref());
+        println!(
+            "{DIM}   {:<ACTION_WIDTH$}  {}{RESET}",
+            "",
+            sanitize(detail.as_ref())
+        );
     } else {
-        println!("   {:<ACTION_WIDTH$}  {}", "", detail.as_ref());
+        println!("   {:<ACTION_WIDTH$}  {}", "", sanitize(detail.as_ref()));
     }
     let _ = io::stdout().flush();
 }
 
 /// Animates one success row when stdout is a terminal.
 pub async fn reveal_ok(action: &str, detail: impl AsRef<str>) {
-    let detail = detail.as_ref();
+    let detail = &sanitize(detail.as_ref());
     if !stdout_tty() {
         ok(action, detail);
         return;
@@ -300,7 +332,8 @@ pub fn download_progress_label(prefix: &str, percent: u8, downloaded: u64, total
 }
 
 pub fn one_line(text: &str, max_chars: usize) -> String {
-    let mut words = text.split_whitespace();
+    let sanitized = sanitize(text);
+    let mut words = sanitized.split_whitespace();
     let mut collapsed = words.next().unwrap_or_default().to_owned();
     for word in words {
         collapsed.push(' ');
@@ -332,6 +365,18 @@ mod tests {
         assert_eq!(display_width("你好"), 4);
         assert_eq!(display_width("e\u{301}"), 1);
         assert_eq!(pad_display("好", 4), "好  ");
+    }
+
+    #[test]
+    fn sanitize_strips_terminal_controls_and_bidi_overrides() {
+        use super::sanitize;
+        assert_eq!(sanitize("a\u{1b}[2Jb"), "a[2Jb");
+        assert_eq!(sanitize("x\u{9b}31my"), "x31my");
+        assert_eq!(sanitize("tab\tline\n"), "tabline");
+        assert_eq!(sanitize("\u{202E}gnp.exe"), "gnp.exe");
+        assert_eq!(sanitize("\u{2066}hide\u{2069}"), "hide");
+        // Legitimate text, including emoji sequences, is left alone.
+        assert_eq!(sanitize("你好 👩\u{200d}💻 ok"), "你好 👩\u{200d}💻 ok");
     }
 
     #[test]
