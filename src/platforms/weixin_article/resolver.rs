@@ -32,21 +32,21 @@ const MAX_HTML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
 #[derive(Clone)]
-pub struct WechatArticleResolver {
+pub struct WeixinArticleResolver {
     client: Client,
     timeout: Duration,
 }
 
-impl std::fmt::Debug for WechatArticleResolver {
+impl std::fmt::Debug for WeixinArticleResolver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("WechatArticleResolver")
+            .debug_struct("WeixinArticleResolver")
             .field("timeout", &self.timeout)
             .finish_non_exhaustive()
     }
 }
 
-impl WechatArticleResolver {
+impl WeixinArticleResolver {
     pub fn new() -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
         let client = resolver_http_client(timeout, "无法初始化微信公众号文章 HTTP 客户端")?;
@@ -116,13 +116,13 @@ impl WechatArticleResolver {
     }
 }
 
-impl PlatformResolver for WechatArticleResolver {
+impl PlatformResolver for WeixinArticleResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
-        WechatArticleResolver::resolve_url(self, url).await
+        WeixinArticleResolver::resolve_url(self, url).await
     }
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use mogu::{
     CredentialStatus, Result,
-    wechat::{self, WechatCredentialStatus},
+    weixin_channels::{self, WeixinChannelsCredentialStatus},
 };
 
 use crate::{
@@ -29,7 +29,7 @@ pub fn platforms(check: bool) -> Result<()> {
     {
         ui::note("optional: BILIBILI_COOKIE or `mogu bilibili login` for higher quality");
     }
-    if kit.wechat().is_none() {
+    if kit.weixin_channels().is_none() {
         ui::note("set YUANBAO_COOKIE or run: mogu wechat login");
     }
     if check {
@@ -76,20 +76,23 @@ fn print_health(kit: &mogu::Mogu) {
     } else {
         ui::note("douyin disabled");
     }
-    match kit.wechat() {
-        None => ui::note("wechat disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
-        Some(wechat) => match wechat.credential_status() {
-            WechatCredentialStatus::Present => {
-                ui::ok("wechat", "cookie present (shape ok; not network-verified)");
+    match kit.weixin_channels() {
+        None => ui::note("weixin_channels disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
+        Some(channels) => match channels.credential_status() {
+            WeixinChannelsCredentialStatus::Present => {
+                ui::ok(
+                    "weixin_channels",
+                    "cookie present (shape ok; not network-verified)",
+                );
             }
-            WechatCredentialStatus::Incomplete => {
+            WeixinChannelsCredentialStatus::Incomplete => {
                 ui::err(
-                    "wechat",
+                    "weixin_channels",
                     "cookie incomplete (missing hy_user/token markers)",
                 );
             }
-            WechatCredentialStatus::Absent => {
-                ui::note("wechat cookie empty");
+            WeixinChannelsCredentialStatus::Absent => {
+                ui::note("weixin_channels cookie empty");
             }
         },
     }
@@ -98,14 +101,17 @@ fn print_health(kit: &mogu::Mogu) {
 /// Runs WeChat QR login and saves `YUANBAO_COOKIE`.
 pub async fn wechat_login() -> Result<()> {
     ui::note("requesting Yuanbao WeChat QR login…");
-    let session = wechat::start_web_qr_login().await?;
+    let session = weixin_channels::start_web_qr_login().await?;
     qr::print_yuanbao_qr(&session);
 
     ui::note("open WeChat → scan → confirm");
     ui::note("waiting for scan (timeout 180s)…");
-    let cookie =
-        wechat::wait_web_qr_login(&session, Duration::from_secs(1), Duration::from_secs(180))
-            .await?;
+    let cookie = weixin_channels::wait_web_qr_login(
+        &session,
+        Duration::from_secs(1),
+        Duration::from_secs(180),
+    )
+    .await?;
     config::save_yuanbao_cookie(cookie.as_str())?;
     let path = config::env_local_path();
     ui::ok(
@@ -128,25 +134,25 @@ pub fn wechat_logout() -> Result<()> {
 
 pub fn wechat_status() -> Result<()> {
     let kit = build_kit()?;
-    match kit.wechat() {
+    match kit.weixin_channels() {
         None => {
-            ui::note("wechat disabled — set YUANBAO_COOKIE or run: mogu wechat login");
+            ui::note("weixin_channels disabled — set YUANBAO_COOKIE or run: mogu wechat login");
         }
-        Some(wechat) => match wechat.credential_status() {
+        Some(channels) => match channels.credential_status() {
             CredentialStatus::Present => {
                 ui::ok(
-                    "wechat",
+                    "weixin_channels",
                     "logged in (hy_user/token present; not network-verified)",
                 );
             }
             CredentialStatus::Incomplete => {
                 ui::err(
-                    "wechat",
+                    "weixin_channels",
                     "YUANBAO_COOKIE set but missing hy_user/token markers",
                 );
             }
             CredentialStatus::Absent => {
-                ui::note("wechat cookie empty");
+                ui::note("weixin_channels cookie empty");
             }
         },
     }

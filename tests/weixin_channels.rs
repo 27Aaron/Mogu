@@ -4,7 +4,10 @@ use mogu::{
     PlatformId,
     media::{MediaDownloader, probe_media},
     model::{MediaSource, MediaSourceKind, ResolvedPost},
-    wechat::{REVIEWED_WECHAT_MEDIA_HOSTS, WechatResolver, download_identity, extract_share_url},
+    weixin_channels::{
+        REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS, WeixinChannelsResolver, download_identity,
+        extract_share_url,
+    },
 };
 use uuid::Uuid;
 
@@ -12,19 +15,19 @@ const SAMPLE_SHARE_URL: &str = "https://weixin.qq.com/sph/AzJ7CGPYWD";
 const LIVE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 #[test]
-fn extracts_wechat_share_text_without_network_access() {
+fn extracts_weixin_channels_share_text_without_network_access() {
     let url = extract_share_url(&format!("看看这个 {SAMPLE_SHARE_URL}】"))
-        .expect("WeChat URL extraction");
+        .expect("Weixin Channels URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);
 }
 
 #[tokio::test]
 #[ignore = "requires YUANBAO_COOKIE and live Tencent endpoints"]
-async fn resolves_wechat_sample() {
+async fn resolves_weixin_channels_sample() {
     let post = resolve_sample().await;
 
-    assert_eq!(post.platform, PlatformId::Wechat);
+    assert_eq!(post.platform, PlatformId::WeixinChannels);
     assert_eq!(post.canonical_url.as_str(), SAMPLE_SHARE_URL);
     assert!(!post.post_id.trim().is_empty(), "missing post identifier");
     let primary = post.primary_video().expect("resolved post has no video");
@@ -50,12 +53,12 @@ async fn resolves_wechat_sample() {
 
 #[tokio::test]
 #[ignore = "downloads live Tencent media and requires YUANBAO_COOKIE plus ffprobe"]
-async fn downloads_decrypts_and_probes_wechat_sample() {
+async fn downloads_decrypts_and_probes_weixin_channels_sample() {
     let post = resolve_sample().await;
     let directory = TestDirectory::new();
     let downloader = MediaDownloader::with_options(
         directory.path(),
-        REVIEWED_WECHAT_MEDIA_HOSTS.iter().copied(),
+        REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS.iter().copied(),
         LIVE_DOWNLOAD_TIMEOUT,
         download_identity(),
     )
@@ -63,12 +66,12 @@ async fn downloads_decrypts_and_probes_wechat_sample() {
     let downloaded = downloader
         .download_playable(post.media_sources())
         .await
-        .unwrap_or_else(|_| panic!("live WeChat media download failed"));
+        .unwrap_or_else(|_| panic!("live Weixin Channels media download failed"));
 
     assert!(downloaded.bytes > 0, "downloaded media is empty");
     let probe = probe_media(&downloaded.path)
         .await
-        .unwrap_or_else(|_| panic!("live WeChat media probe failed"));
+        .unwrap_or_else(|_| panic!("live Weixin Channels media probe failed"));
     assert!(
         probe.width > 0 && probe.height > 0,
         "invalid video dimensions"
@@ -95,20 +98,22 @@ async fn resolve_sample() -> ResolvedPost {
         }
     };
 
-    let resolver = WechatResolver::new(cookie)
+    let resolver = WeixinChannelsResolver::new(cookie)
         .unwrap_or_else(|_| panic!("failed to initialize the WeChat resolver"));
     resolver
         .resolve_text(SAMPLE_SHARE_URL)
         .await
-        .unwrap_or_else(|_| panic!("live WeChat resolution failed"))
+        .unwrap_or_else(|_| panic!("live Weixin Channels resolution failed"))
 }
 
 struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     fn new() -> Self {
-        let path =
-            env::temp_dir().join(format!("mogu-wechat-live-{}", Uuid::new_v4().hyphenated()));
+        let path = env::temp_dir().join(format!(
+            "mogu-weixin-channels-live-{}",
+            Uuid::new_v4().hyphenated()
+        ));
         std::fs::create_dir_all(&path)
             .unwrap_or_else(|_| panic!("failed to create live test directory"));
         Self(path)
@@ -140,7 +145,7 @@ fn assert_safe_media_source(source: &MediaSource) {
         source
             .url
             .host_str()
-            .is_some_and(|host| REVIEWED_WECHAT_MEDIA_HOSTS.contains(&host)),
+            .is_some_and(|host| REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS.contains(&host)),
         "media source host is not allowlisted"
     );
 }

@@ -9,7 +9,7 @@ can be enforced by the compiler, a test, or CI, put it there instead.
 nix develop                     # toolchain, ffprobe, cargo tools
 just check                      # CI gate: fmt, clippy (all/no-default), tests, docs
 cargo test --locked <name>      # single test
-just test-douyin                # ignored live test; see also test-wechat / test-bilibili
+just test-douyin                # ignored live test; see also test-weixin-channels / test-bilibili
 just resolve '<share text>'     # mogu resolve
 just download '<share text>'    # mogu download
 just doctor                     # credential and platform health
@@ -40,7 +40,7 @@ reference adapter); do not add platform branches to the downloader, CLI, or
 `Mogu` (`hub.rs`) routes input to the first resolver that accepts it, then fills
 missing size hints. Download security lives in `media/downloader/` (host
 allowlist, DNS pinning, SSRF checks, resume, rollback). WeChat's encrypted
-prefix is handled by `platforms/wechat/decrypt.rs` and validated with
+prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 `media/bmff.rs`.
 
 ## Rules that checks cannot enforce

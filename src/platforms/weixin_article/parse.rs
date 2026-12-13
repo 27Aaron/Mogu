@@ -64,7 +64,7 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
     }
 
     let post = ResolvedPost::new_image_set(
-        PlatformId::WechatArticle,
+        PlatformId::WeixinArticle,
         post_id,
         canonical_url,
         title,

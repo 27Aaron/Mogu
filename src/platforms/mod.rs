@@ -13,14 +13,14 @@ pub mod bilibili;
 pub mod douyin;
 pub mod jandan;
 pub(crate) mod util;
-pub mod wechat;
-pub mod wechat_article;
+pub mod weixin_article;
+pub mod weixin_channels;
 
 pub use bilibili::BilibiliResolver;
 pub use douyin::DouyinResolver;
 pub use jandan::JandanResolver;
-pub use wechat::WechatResolver;
-pub use wechat_article::WechatArticleResolver;
+pub use weixin_article::WeixinArticleResolver;
+pub use weixin_channels::WeixinChannelsResolver;
 
 /// Static routing and download policy for one platform.
 #[derive(Clone, Copy)]
@@ -94,8 +94,8 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &bilibili::SPEC,
     &douyin::SPEC,
     &jandan::SPEC,
-    &wechat::SPEC,
-    &wechat_article::SPEC,
+    &weixin_article::SPEC,
+    &weixin_channels::SPEC,
 ];
 
 /// Returns the registered spec for a stable platform id.
@@ -104,8 +104,8 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Bilibili => &bilibili::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
-        PlatformId::Wechat => &wechat::SPEC,
-        PlatformId::WechatArticle => &wechat_article::SPEC,
+        PlatformId::WeixinArticle => &weixin_article::SPEC,
+        PlatformId::WeixinChannels => &weixin_channels::SPEC,
     }
 }
 
@@ -137,8 +137,8 @@ pub enum Platform {
     Bilibili(BilibiliResolver),
     Douyin(DouyinResolver),
     Jandan(JandanResolver),
-    Wechat(WechatResolver),
-    WechatArticle(WechatArticleResolver),
+    WeixinArticle(WeixinArticleResolver),
+    WeixinChannels(WeixinChannelsResolver),
 }
 
 impl Platform {
@@ -147,8 +147,8 @@ impl Platform {
             Self::Bilibili(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
-            Self::Wechat(resolver) => resolver.spec(),
-            Self::WechatArticle(resolver) => resolver.spec(),
+            Self::WeixinArticle(resolver) => resolver.spec(),
+            Self::WeixinChannels(resolver) => resolver.spec(),
         }
     }
 
@@ -175,8 +175,8 @@ impl Platform {
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
-            Self::Wechat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
-            Self::WechatArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
 
@@ -185,8 +185,8 @@ impl Platform {
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
-            Self::Wechat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
-            Self::WechatArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
 
@@ -211,16 +211,16 @@ impl Platform {
         }
     }
 
-    pub fn as_wechat(&self) -> Option<&WechatResolver> {
+    pub fn as_weixin_article(&self) -> Option<&WeixinArticleResolver> {
         match self {
-            Self::Wechat(resolver) => Some(resolver),
+            Self::WeixinArticle(resolver) => Some(resolver),
             _ => None,
         }
     }
 
-    pub fn as_wechat_article(&self) -> Option<&WechatArticleResolver> {
+    pub fn as_weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         match self {
-            Self::WechatArticle(resolver) => Some(resolver),
+            Self::WeixinChannels(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -263,17 +263,17 @@ mod tests {
     }
 
     #[test]
-    fn extract_share_url_accepts_wechat() {
-        let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD 不错")
-            .expect("wechat share url should match");
-        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    fn extract_share_url_accepts_weixin_article() {
+        let url = extract_share_url("https://mp.weixin.qq.com/s/AbCdEf123456?scene=1")
+            .expect("weixin article url should match");
+        assert_eq!(url.as_str(), "https://mp.weixin.qq.com/s/AbCdEf123456");
     }
 
     #[test]
-    fn extract_share_url_accepts_wechat_article() {
-        let url = extract_share_url("https://mp.weixin.qq.com/s/AbCdEf123456?scene=1")
-            .expect("wechat article url should match");
-        assert_eq!(url.as_str(), "https://mp.weixin.qq.com/s/AbCdEf123456");
+    fn extract_share_url_accepts_weixin_channels() {
+        let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD 不错")
+            .expect("weixin channels share url should match");
+        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
     }
 
     #[test]

@@ -19,10 +19,10 @@
 | 嗶哩嗶哩 | `bilibili` | 影片 | 登入 Cookie 可解鎖更高畫質 |
 | 抖音 | `douyin` | 影片 / 圖片集 | 簽名行動端 API，上游變更時可能失效 |
 | 煎蛋 | `jandan` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
-| 微信視頻號 | `wechat` | 影片 | 需要 `YUANBAO_COOKIE` |
-| 微信公眾號文章 | `wechat_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
+| 微信公眾號文章 | `weixin_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
+| 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE` |
 
-對於 `jandan` 與 `wechat_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
+對於 `jandan` 與 `weixin_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
 
 ## 環境需求
 

@@ -48,7 +48,7 @@ const SEC_CH_UA_VALUE: &str =
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
 
 #[derive(Clone)]
-pub struct WechatResolver {
+pub struct WeixinChannelsResolver {
     client: Client,
     cookie: CookieCredential,
     parse_endpoint: Url,
@@ -56,10 +56,10 @@ pub struct WechatResolver {
     timeout: Duration,
 }
 
-impl std::fmt::Debug for WechatResolver {
+impl std::fmt::Debug for WeixinChannelsResolver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("WechatResolver")
+            .debug_struct("WeixinChannelsResolver")
             .field("cookie", &self.cookie)
             .field("endpoints", &"<redacted>")
             .finish_non_exhaustive()
@@ -67,9 +67,9 @@ impl std::fmt::Debug for WechatResolver {
 }
 
 /// Legacy alias for local Yuanbao credential state.
-pub type WechatCredentialStatus = CredentialStatus;
+pub type WeixinChannelsCredentialStatus = CredentialStatus;
 
-impl WechatResolver {
+impl WeixinChannelsResolver {
     pub fn new(cookie: impl Into<String>) -> Result<Self> {
         Self::with_endpoints(
             cookie,
@@ -304,12 +304,12 @@ pub fn assess_yuanbao_cookie(cookie: &str) -> CredentialStatus {
     }
 }
 
-impl PlatformResolver for WechatResolver {
+impl PlatformResolver for WeixinChannelsResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
-        WechatResolver::resolve_url(self, url).await
+        WeixinChannelsResolver::resolve_url(self, url).await
     }
 }

@@ -68,7 +68,7 @@ pub(super) fn build_post(
             merge_source_metadata(&mut direct, candidate, same_url, share_key);
         }
         if direct.label.is_none() {
-            direct.label = wechat_quality_label(&direct);
+            direct.label = weixin_channels_quality_label(&direct);
         }
         direct
     });
@@ -91,7 +91,7 @@ pub(super) fn build_post(
                 height: candidate.height,
                 size_hint: candidate.size_hint,
                 decode_key: candidate.decode_key,
-                label: wechat_quality_label(candidate),
+                label: weixin_channels_quality_label(candidate),
                 bitrate_bps: candidate.bitrate_bps,
             };
             if !derived_sources
@@ -125,7 +125,7 @@ pub(super) fn build_post(
         .and_then(|raw| Url::parse(&raw).ok())
         .filter(is_allowed_media_url);
     Ok(ResolvedPost::new_video(
-        PlatformId::Wechat,
+        PlatformId::WeixinChannels,
         non_empty(export_id).unwrap_or(normalized.share_id),
         normalized.canonical_url,
         title,
@@ -194,11 +194,11 @@ pub(super) fn parse_source(
     };
     source.label = query_value(&source.url, "quality")
         .map(|q| q.to_ascii_uppercase())
-        .or_else(|| wechat_quality_label(&source));
+        .or_else(|| weixin_channels_quality_label(&source));
     Some(source)
 }
 
-fn wechat_quality_label(source: &MediaSource) -> Option<String> {
+fn weixin_channels_quality_label(source: &MediaSource) -> Option<String> {
     if let Some(tier) = crate::model::resolution_tier_label(source.width, source.height) {
         return Some(match source.codec {
             VideoCodec::H265 => format!("{tier}+H265"),
@@ -350,7 +350,7 @@ pub(super) fn merge_source_metadata(
         target.label = source
             .label
             .clone()
-            .or_else(|| wechat_quality_label(target));
+            .or_else(|| weixin_channels_quality_label(target));
     }
     if target.bitrate_bps.is_none() {
         target.bitrate_bps = source.bitrate_bps;
