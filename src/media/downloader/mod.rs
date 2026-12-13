@@ -29,7 +29,6 @@ use url::Url;
 use crate::{
     error::{Error, Result},
     model::MediaSource,
-    platforms,
 };
 
 use self::http::{
@@ -46,7 +45,9 @@ use self::write::{
 
 const MAX_REDIRECTS: usize = 5;
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+/// Default wall-clock limit for one media download, including retries.
+pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+const REQUEST_TIMEOUT: Duration = DEFAULT_REQUEST_TIMEOUT;
 const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_MEDIA_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
      (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -59,24 +60,6 @@ pub struct DownloadRequestIdentity {
     pub origin: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
-}
-
-impl DownloadRequestIdentity {
-    pub fn for_platform(platform_id: crate::PlatformId) -> Self {
-        platforms::platform_spec(platform_id).download_identity()
-    }
-
-    pub fn wechat() -> Self {
-        Self::for_platform(crate::PlatformId::Wechat)
-    }
-
-    pub fn douyin() -> Self {
-        Self::for_platform(crate::PlatformId::Douyin)
-    }
-
-    pub fn bilibili() -> Self {
-        Self::for_platform(crate::PlatformId::Bilibili)
-    }
 }
 
 /// Cumulative whole-percent download progress.
@@ -223,31 +206,6 @@ impl MediaDownloader {
             allowed_hosts,
             REQUEST_TIMEOUT,
             DownloadRequestIdentity::default(),
-        )
-    }
-
-    pub fn for_wechat(workspace_dir: impl Into<PathBuf>) -> Result<Self> {
-        Self::for_platform(crate::PlatformId::Wechat, workspace_dir)
-    }
-
-    pub fn for_douyin(workspace_dir: impl Into<PathBuf>) -> Result<Self> {
-        Self::for_platform(crate::PlatformId::Douyin, workspace_dir)
-    }
-
-    pub fn for_bilibili(workspace_dir: impl Into<PathBuf>) -> Result<Self> {
-        Self::for_platform(crate::PlatformId::Bilibili, workspace_dir)
-    }
-
-    pub fn for_platform(
-        platform_id: crate::PlatformId,
-        workspace_dir: impl Into<PathBuf>,
-    ) -> Result<Self> {
-        let spec = platforms::platform_spec(platform_id);
-        Self::with_options(
-            workspace_dir,
-            spec.reviewed_media_hosts().iter().copied(),
-            REQUEST_TIMEOUT,
-            spec.download_identity(),
         )
     }
 

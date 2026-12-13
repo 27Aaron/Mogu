@@ -2,9 +2,9 @@ use std::{env, path::PathBuf, time::Duration};
 
 use parse_kit::{
     PlatformId,
-    media::{DownloadRequestIdentity, MediaDownloader, probe_media},
+    media::{MediaDownloader, probe_media},
     model::{MediaSource, MediaSourceKind, ResolvedPost},
-    wechat::{REVIEWED_WECHAT_MEDIA_HOSTS, WechatResolver, extract_share_url},
+    wechat::{REVIEWED_WECHAT_MEDIA_HOSTS, WechatResolver, download_identity, extract_share_url},
 };
 use uuid::Uuid;
 
@@ -57,7 +57,7 @@ async fn downloads_decrypts_and_probes_wechat_sample() {
         directory.path(),
         REVIEWED_WECHAT_MEDIA_HOSTS.iter().copied(),
         LIVE_DOWNLOAD_TIMEOUT,
-        DownloadRequestIdentity::wechat(),
+        download_identity(),
     )
     .unwrap_or_else(|_| panic!("failed to initialize the live media downloader"));
     let downloaded = downloader

@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::{
     Error, ResolvedPost, Result,
-    media::MediaDownloader,
+    media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{self, BilibiliResolver, DouyinResolver, Platform, WechatResolver},
 };
 
@@ -89,14 +89,19 @@ impl ParseKit {
         let span = tracing::info_span!("parse_kit.resolve_text");
         async move {
             let (platform, share_url) = self.matching_platform(input)?;
+            let spec = platform.spec();
             let id = platform.platform_id().as_str();
             let mut post = platform
                 .resolve_url(&share_url)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
-            crate::media::enrich_missing_size_hints(&mut post)
-                .instrument(tracing::info_span!("media.probe_size", platform = id))
-                .await;
+            crate::media::enrich_missing_size_hints(
+                &mut post,
+                spec.reviewed_media_hosts(),
+                spec.download_identity(),
+            )
+            .instrument(tracing::info_span!("media.probe_size", platform = id))
+            .await;
             Ok(post)
         }
         .instrument(span)
@@ -107,14 +112,19 @@ impl ParseKit {
         let span = tracing::info_span!("parse_kit.resolve_url");
         async move {
             let (platform, normalized_url) = self.matching_platform(url.as_str())?;
+            let spec = platform.spec();
             let id = platform.platform_id().as_str();
             let mut post = platform
                 .resolve_url(&normalized_url)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
-            crate::media::enrich_missing_size_hints(&mut post)
-                .instrument(tracing::info_span!("media.probe_size", platform = id))
-                .await;
+            crate::media::enrich_missing_size_hints(
+                &mut post,
+                spec.reviewed_media_hosts(),
+                spec.download_identity(),
+            )
+            .instrument(tracing::info_span!("media.probe_size", platform = id))
+            .await;
             Ok(post)
         }
         .instrument(span)
@@ -154,8 +164,14 @@ impl ParseKit {
         post: &ResolvedPost,
         workspace_dir: impl Into<PathBuf>,
     ) -> Result<MediaDownloader> {
-        Ok(MediaDownloader::for_platform(post.platform, workspace_dir)?
-            .with_file_stem(post.download_file_stem()))
+        let spec = platforms::platform_spec(post.platform);
+        Ok(MediaDownloader::with_options(
+            workspace_dir,
+            spec.reviewed_media_hosts().iter().copied(),
+            DEFAULT_REQUEST_TIMEOUT,
+            spec.download_identity(),
+        )?
+        .with_file_stem(post.download_file_stem()))
     }
 }
 
