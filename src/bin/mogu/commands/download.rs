@@ -13,7 +13,7 @@ use crate::{
     config::{self, build_kit},
     output::{print_post_json, print_post_summary, stream_post_header, stream_post_summary},
     select,
-    sources::{requested_source_index, select_sources},
+    sources::{is_independent_set, requested_source_index, select_sources},
     ui::{self, Spinner},
 };
 
@@ -90,14 +90,14 @@ pub async fn download(
     }
 
     let all_sources: Vec<&MediaSource> = post.media_sources().collect();
-    let multi_image = post.kind == ContentKind::ImageSet && source.is_none() && !first_only;
+    let multi_media = is_independent_set(post.kind) && source.is_none() && !first_only;
 
     // Prompt only when the source is not pinned.
     let chosen: Vec<(usize, &MediaSource)> =
         if human && source.is_none() && !first_only && all_sources.len() > 1 {
             let table = select::source_option_table(&all_sources);
             let header = Some(table.header.as_str());
-            let picked = if multi_image {
+            let picked = if multi_media {
                 let indices = select::pick_many(&table.rows, true, header)?;
                 match indices {
                     Some(idxs) => idxs,
@@ -135,7 +135,7 @@ pub async fn download(
                 .into_iter()
                 .map(|index| (index, all_sources[index]))
                 .collect()
-        } else if multi_image {
+        } else if multi_media {
             all_sources.into_iter().enumerate().collect()
         } else {
             let selected_index = requested_source_index(post.kind, source, first_only);
@@ -146,7 +146,7 @@ pub async fn download(
         return Err(mogu::Error::MediaUnavailable);
     }
 
-    // Images are independent; video variants are fallbacks.
+    // Independent sets are images or mixed media; video variants are fallbacks.
     let strategy = download_strategy(post.kind, chosen.len(), chosen[0].0)?;
     if strategy == DownloadStrategy::IndependentSet {
         return download_many(human, &post, &downloader, &chosen, json, &dir).await;
@@ -256,7 +256,7 @@ fn download_strategy(
     source_count: usize,
     source_index: usize,
 ) -> Result<DownloadStrategy> {
-    if kind != ContentKind::ImageSet {
+    if !is_independent_set(kind) {
         return Ok(DownloadStrategy::PlayableFallback);
     }
     if source_count > 1 {
@@ -497,6 +497,14 @@ mod tests {
         assert_eq!(
             download_strategy(ContentKind::Video, 3, 7).unwrap(),
             DownloadStrategy::PlayableFallback
+        );
+        assert_eq!(
+            download_strategy(ContentKind::Mixed, 3, 0).unwrap(),
+            DownloadStrategy::IndependentSet
+        );
+        assert_eq!(
+            download_strategy(ContentKind::Mixed, 1, 4).unwrap(),
+            DownloadStrategy::IndexedSingle(4)
         );
     }
 

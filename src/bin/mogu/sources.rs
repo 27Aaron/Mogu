@@ -14,12 +14,18 @@ pub fn source_kind_label(kind: MediaSourceKind) -> &'static str {
     }
 }
 
+/// True for kinds whose media items are independent files rather than video
+/// variants.
+pub fn is_independent_set(kind: ContentKind) -> bool {
+    matches!(kind, ContentKind::ImageSet | ContentKind::Mixed)
+}
+
 pub fn requested_source_index(
     kind: ContentKind,
     source: Option<usize>,
     first_only: bool,
 ) -> Option<usize> {
-    source.or_else(|| (kind == ContentKind::ImageSet && first_only).then_some(0))
+    source.or_else(|| (is_independent_set(kind) && first_only).then_some(0))
 }
 
 pub fn select_sources(
@@ -113,9 +119,16 @@ mod tests {
     }
 
     #[test]
-    fn first_only_selects_the_first_image_but_does_not_change_video_fallbacks() {
+    fn first_only_selects_the_first_media_item_for_independent_sets() {
+        assert!(is_independent_set(ContentKind::ImageSet));
+        assert!(is_independent_set(ContentKind::Mixed));
+        assert!(!is_independent_set(ContentKind::Video));
         assert_eq!(
             requested_source_index(ContentKind::ImageSet, None, true),
+            Some(0)
+        );
+        assert_eq!(
+            requested_source_index(ContentKind::Mixed, None, true),
             Some(0)
         );
         assert_eq!(requested_source_index(ContentKind::Video, None, true), None);
@@ -123,5 +136,44 @@ mod tests {
             requested_source_index(ContentKind::ImageSet, Some(2), true),
             Some(2)
         );
+        assert_eq!(
+            requested_source_index(ContentKind::Mixed, Some(2), true),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn mixed_source_indices_follow_resolve_output_order() {
+        use mogu::MediaItem;
+
+        let first = source("first.jpg");
+        let video = source("clip.mp4");
+        let second = source("second.jpg");
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Zuiyou,
+            "423835942",
+            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
+            None,
+            None,
+            vec![
+                MediaItem::Image {
+                    source: first.clone(),
+                },
+                MediaItem::Video {
+                    primary: video.clone(),
+                    fallbacks: Vec::new(),
+                },
+                MediaItem::Image {
+                    source: second.clone(),
+                },
+            ],
+        )
+        .unwrap();
+
+        for (index, expected) in [(0, &first), (1, &video), (2, &second)] {
+            let selected = select_sources(&post, Prefer::Best, Some(index)).expect("source");
+            assert_eq!(selected[0].0, index);
+            assert_eq!(selected[0].1.url, expected.url);
+        }
     }
 }

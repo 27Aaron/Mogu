@@ -35,10 +35,12 @@ pub enum PlatformId {
     WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
     WeixinChannels,
+    #[serde(rename = "zuiyou")]
+    Zuiyou,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Bilibili,
         Self::Coolapk,
         Self::Douyin,
@@ -47,6 +49,7 @@ impl PlatformId {
         Self::Tieba,
         Self::WeixinArticle,
         Self::WeixinChannels,
+        Self::Zuiyou,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -59,6 +62,7 @@ impl PlatformId {
             Self::Tieba => "tieba",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
+            Self::Zuiyou => "zuiyou",
         }
     }
 
@@ -73,6 +77,7 @@ impl PlatformId {
             Self::Tieba => "Tieba",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
+            Self::Zuiyou => "Zuiyou",
         }
     }
 
@@ -86,6 +91,7 @@ impl PlatformId {
             Self::Tieba => "貼吧",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
+            Self::Zuiyou => "最右",
         }
     }
 
@@ -99,6 +105,7 @@ impl PlatformId {
             Self::Tieba => "貼吧帖子",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
+            Self::Zuiyou => "最右動態",
         }
     }
 
@@ -112,6 +119,7 @@ impl PlatformId {
             "tieba" => Some(Self::Tieba),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
+            "zuiyou" => Some(Self::Zuiyou),
             _ => None,
         }
     }
@@ -462,6 +470,31 @@ impl ResolvedPost {
         })
     }
 
+    /// Builds a post whose media items stay in the given order as independent
+    /// files. Use this for mixed video and image posts.
+    pub fn new_mixed(
+        platform: PlatformId,
+        post_id: impl Into<String>,
+        canonical_url: Url,
+        title: Option<String>,
+        cover_url: Option<Url>,
+        media: Vec<MediaItem>,
+    ) -> Result<Self> {
+        if media.is_empty() {
+            return Err(Error::MediaUnavailable);
+        }
+        Ok(Self {
+            platform,
+            post_id: post_id.into(),
+            canonical_url,
+            title,
+            content: None,
+            cover_url,
+            kind: ContentKind::Mixed,
+            media,
+        })
+    }
+
     /// Attaches platform-provided article text (Markdown), dropping blanks.
     pub fn with_content(mut self, content: Option<String>) -> Self {
         self.content = content
@@ -508,9 +541,9 @@ impl ResolvedPost {
 }
 
 pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
-    // The query-form article URL ends in `/s`, which is not an article
-    // identifier; use the derived post id for a stable, collision-free stem.
-    if platform == PlatformId::WeixinArticle {
+    // The query-form article and share URLs end in a non-identifier segment;
+    // use the derived post id for a stable, collision-free stem.
+    if matches!(platform, PlatformId::WeixinArticle | PlatformId::Zuiyou) {
         let slug = sanitize_filename_component(post_id);
         if !slug.is_empty() {
             return format!("{}_{slug}", platform.file_prefix());
@@ -667,6 +700,15 @@ mod tests {
             ),
             "WeixinArticle_deadbeef"
         );
+        assert_eq!(
+            download_file_stem(
+                PlatformId::Zuiyou,
+                &Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942")
+                    .unwrap(),
+                "423835942",
+            ),
+            "Zuiyou_423835942"
+        );
     }
 
     #[test]
@@ -761,6 +803,51 @@ mod tests {
             Vec::new(),
         );
         assert!(matches!(result, Err(Error::MediaUnavailable)));
+    }
+
+    #[test]
+    fn mixed_posts_require_at_least_one_item() {
+        let result = ResolvedPost::new_mixed(
+            PlatformId::Zuiyou,
+            "423835942",
+            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
+            None,
+            None,
+            Vec::new(),
+        );
+        assert!(matches!(result, Err(Error::MediaUnavailable)));
+    }
+
+    #[test]
+    fn mixed_posts_preserve_media_item_order() {
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Zuiyou,
+            "423835942",
+            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
+            Some("混合貼文".into()),
+            Some(sample_source("cover.jpg").url),
+            vec![
+                MediaItem::Image {
+                    source: sample_source("one.jpg"),
+                },
+                MediaItem::Video {
+                    primary: sample_source("clip.mp4"),
+                    fallbacks: Vec::new(),
+                },
+                MediaItem::Image {
+                    source: sample_source("two.jpg"),
+                },
+            ],
+        )
+        .expect("mixed post");
+
+        assert_eq!(post.kind, ContentKind::Mixed);
+        assert_eq!(post.media.len(), 3);
+        let paths = post
+            .media_sources()
+            .map(|source| source.url.path().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["/one.jpg", "/clip.mp4", "/two.jpg"]);
     }
 
     #[test]

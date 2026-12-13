@@ -8,7 +8,7 @@ use crate::{
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
         self, BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PipixResolver,
-        Platform, TiebaResolver, WeixinArticleResolver, WeixinChannelsResolver,
+        Platform, TiebaResolver, WeixinArticleResolver, WeixinChannelsResolver, ZuiyouResolver,
     },
 };
 
@@ -95,6 +95,13 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Zuiyou resolution.
+    pub fn zuiyou(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Zuiyou(ZuiyouResolver::new()?));
+        Ok(self)
+    }
+
     pub fn build(self) -> Result<Mogu> {
         if self.platforms.is_empty() {
             return Err(Error::Config("至少註冊一個解析平台".into()));
@@ -107,8 +114,8 @@ impl MoguBuilder {
 
 impl Mogu {
     /// Registers Bilibili, Coolapk, Douyin, Jandan, Pipix, Tieba, Weixin
-    /// Official Account articles, and Weixin Channels resolution in default
-    /// order.
+    /// Official Account articles, Weixin Channels, and Zuiyou resolution in
+    /// default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?
@@ -119,6 +126,7 @@ impl Mogu {
             .tieba()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
+            .zuiyou()?
             .build()
     }
 
@@ -219,6 +227,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_weixin_channels)
     }
 
+    pub fn zuiyou(&self) -> Option<&ZuiyouResolver> {
+        self.platforms.iter().find_map(Platform::as_zuiyou)
+    }
+
     pub fn platforms(&self) -> &[Platform] {
         &self.platforms
     }
@@ -270,6 +282,7 @@ mod tests {
         assert!(hub.tieba().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
+        assert!(hub.zuiyou().is_some());
         assert_eq!(
             hub.platforms()
                 .iter()
@@ -284,6 +297,7 @@ mod tests {
                 crate::PlatformId::Tieba,
                 crate::PlatformId::WeixinArticle,
                 crate::PlatformId::WeixinChannels,
+                crate::PlatformId::Zuiyou,
             ]
         );
     }

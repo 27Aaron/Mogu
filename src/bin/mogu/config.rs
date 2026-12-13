@@ -64,6 +64,7 @@ pub fn build_kit() -> Result<Mogu> {
     if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
         builder = builder.weixin_channels(cookie)?;
     }
+    builder = builder.zuiyou()?;
     builder.build()
 }
 

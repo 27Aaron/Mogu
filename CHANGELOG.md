@@ -13,6 +13,10 @@
   `tbs` 與簽章請求呼叫公開端點，無需登入。
 - 皮皮蝦（Pipix）平台適配器：展開短連結、解碼頁面資料，解析公開貼文的影片或
   圖片集，無需登入。
+- 最右（Zuiyou）平台適配器：解析公開分享貼文的影片、圖片集與混合媒體，並將
+  上游刪除與錯誤回應轉為具型別的錯誤。
+- 混合媒體（`ContentKind::Mixed`）支援：影片與圖片依原始順序視為獨立檔案，
+  CLI 會一次下載全部，也可用 `--source` 或 `--first-only` 指定。
 - `MediaDownloader`：僅允許 HTTPS 的下載，具備 DNS pinning、拒絕私有、
   link-local 與 metadata 位址、續傳，以及失敗時的回滾。
 - CLI 命令面：`mogu resolve`、`mogu download`、`mogu platforms`、

@@ -40,6 +40,10 @@ pub mod weixin_channels {
     pub use crate::platforms::weixin_channels::*;
 }
 
+pub mod zuiyou {
+    pub use crate::platforms::zuiyou::*;
+}
+
 pub use auth::{
     CookieCredential, CredentialStatus, cookie_value, query_string_to_cookie_header,
     remove_dotenv_var, upsert_dotenv_var,
@@ -57,8 +61,9 @@ pub use platforms::pipix::REVIEWED_PIPIX_MEDIA_HOSTS;
 pub use platforms::tieba::REVIEWED_TIEBA_MEDIA_HOSTS;
 pub use platforms::weixin_article::REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS;
 pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
+pub use platforms::zuiyou::REVIEWED_ZUIYOU_MEDIA_HOSTS;
 pub use platforms::{
     BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS,
     PipixResolver, Platform, PlatformResolver, PlatformSpec, TiebaResolver, WeixinArticleResolver,
-    WeixinChannelsResolver, platform_spec,
+    WeixinChannelsResolver, ZuiyouResolver, platform_spec,
 };

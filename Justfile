@@ -69,11 +69,15 @@ test-weixin-article:
 test-weixin-channels:
     cargo test --locked --test weixin_channels -- --ignored --nocapture
 
+# Ignored live test; set ZUIYOU_URL to a public share or short link.
+test-zuiyou:
+    cargo test --locked --test zuiyou -- --ignored --nocapture
+
 # Legacy aliases for the previous recipe names.
 test-wechat: test-weixin-channels
 test-wechat-article: test-weixin-article
 
-test-live: test-bilibili test-coolapk test-douyin test-jandan test-pipix test-tieba test-weixin-article test-weixin-channels
+test-live: test-bilibili test-coolapk test-douyin test-jandan test-pipix test-tieba test-weixin-article test-weixin-channels test-zuiyou
 
 # Builds
 
