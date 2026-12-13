@@ -1,4 +1,4 @@
-//! Yuanbao and WeChat API payload, cookie, and response helpers.
+//! Yuanbao and Weixin API payload, cookie, and response helpers.
 
 use reqwest::{Response, StatusCode};
 use serde::{Deserialize, Serialize};

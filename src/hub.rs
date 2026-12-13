@@ -68,7 +68,7 @@ impl MoguBuilder {
         self
     }
 
-    /// Registers anonymous WeChat Official Account article resolution.
+    /// Registers anonymous Weixin Official Account article resolution.
     pub fn weixin_article(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::WeixinArticle(WeixinArticleResolver::new()?));
@@ -94,8 +94,8 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Coolapk, Douyin, Jandan, WeChat Official Account
-    /// articles, and WeChat Channels resolution in default order.
+    /// Registers Bilibili, Coolapk, Douyin, Jandan, Weixin Official Account
+    /// articles, and Weixin Channels resolution in default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bilibili()?

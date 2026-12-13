@@ -1,4 +1,4 @@
-//! Network orchestration for public WeChat Official Account articles.
+//! Network orchestration for public Weixin Official Account articles.
 
 use std::time::Duration;
 

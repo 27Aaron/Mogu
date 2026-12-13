@@ -1,4 +1,4 @@
-//! Extract and normalize WeChat share URLs, then derive media URLs.
+//! Extract and normalize Weixin share URLs, then derive media URLs.
 
 use regex::Regex;
 use url::Url;

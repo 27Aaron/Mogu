@@ -68,8 +68,8 @@ mogu doctor
 
 ```bash
 mogu bilibili login            # 掃描 -> BILIBILI_COOKIE
-mogu wechat login              # 掃描 -> YUANBAO_COOKIE
-mogu bilibili status && mogu wechat status
+mogu weixin login              # 掃描 -> YUANBAO_COOKIE
+mogu bilibili status && mogu weixin status
 ```
 
 ## 開發
