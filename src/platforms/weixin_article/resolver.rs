@@ -88,7 +88,7 @@ impl WeixinArticleResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "微信公眾號文章請求逾時", "無法連接微信公眾號")
+                    map_network_error(&error, "微信公眾號文章請求逾時", "無法連線微信公眾號")
                 })?;
 
             if response.status().is_redirection() {
@@ -107,7 +107,7 @@ impl WeixinArticleResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "微信公眾號文章請求逾時", "無法連接微信公眾號")
+                map_network_error(error, "微信公眾號文章請求逾時", "無法連線微信公眾號")
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);

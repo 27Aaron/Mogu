@@ -1,6 +1,6 @@
 //! Map Weixin Official Account article HTML into normalized posts.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use htmd::{
     HtmlToMarkdown,
@@ -17,6 +17,20 @@ use crate::{
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
+
+static TITLE_SELECTOR: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse("#activity-name").expect("constant title selector must compile")
+});
+static META_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("meta").expect("constant meta selector must compile"));
+static CONTENT_SELECTORS: [LazyLock<Selector>; 2] = [
+    LazyLock::new(|| {
+        Selector::parse("#js_content").expect("constant content selector must compile")
+    }),
+    LazyLock::new(|| {
+        Selector::parse(".rich_media_content").expect("constant content selector must compile")
+    }),
+];
 
 // Upstream Weixin renders these notices in Simplified Chinese. The literals
 // below are matched verbatim against live pages, so they must not be
@@ -64,6 +78,9 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
         }
     }
     if images.is_empty() {
+        // Some pages keep an empty content container next to an explicit
+        // upstream notice; the notice is the more accurate answer.
+        check_page_state(html)?;
         return Err(Error::MediaUnavailable);
     }
 
@@ -96,9 +113,7 @@ pub(super) fn check_page_state(html: &str) -> Result<()> {
 }
 
 fn article_title(document: &Html) -> Option<String> {
-    let title_selector =
-        Selector::parse("#activity-name").expect("constant title selector must compile");
-    if let Some(title) = document.select(&title_selector).next().and_then(|element| {
+    if let Some(title) = document.select(&TITLE_SELECTOR).next().and_then(|element| {
         let text = element.text().collect::<String>();
         normalize_whitespace(&text)
     }) {
@@ -112,8 +127,7 @@ fn article_cover(document: &Html) -> Option<Url> {
 }
 
 fn meta_content(document: &Html, keys: &[&str]) -> Option<String> {
-    let selector = Selector::parse("meta").expect("constant meta selector must compile");
-    for element in document.select(&selector) {
+    for element in document.select(&META_SELECTOR) {
         let value = element.value();
         let name = value
             .attr("property")
@@ -131,13 +145,9 @@ fn meta_content(document: &Html, keys: &[&str]) -> Option<String> {
 }
 
 fn find_content_container(document: &Html) -> Option<ElementRef<'_>> {
-    for selector in ["#js_content", ".rich_media_content"] {
-        let selector = Selector::parse(selector).expect("constant content selector must compile");
-        if let Some(element) = document.select(&selector).next() {
-            return Some(element);
-        }
-    }
-    None
+    CONTENT_SELECTORS
+        .iter()
+        .find_map(|selector| document.select(selector).next())
 }
 
 /// Converts the article body to Markdown and collects reviewed images in the

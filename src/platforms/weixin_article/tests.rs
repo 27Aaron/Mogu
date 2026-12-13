@@ -16,6 +16,8 @@ const NO_IMAGE_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_arti
 const MISSING_CONTAINER_FIXTURE: &str =
     include_str!("../../../tests/fixtures/weixin_article/missing_container.html");
 const DELETED_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/deleted.html");
+const DELETED_EMPTY_CONTAINER_FIXTURE: &str =
+    include_str!("../../../tests/fixtures/weixin_article/deleted_empty_container.html");
 const RATE_LIMITED_FIXTURE: &str =
     include_str!("../../../tests/fixtures/weixin_article/rate_limited.html");
 const OG_TITLE_FIXTURE: &str = include_str!("../../../tests/fixtures/weixin_article/og_title.html");
@@ -186,6 +188,26 @@ fn maps_deleted_and_rate_limited_pages() {
     let limited = build(RATE_LIMITED_FIXTURE, ARTICLE_URL, "AbCdEf123456")
         .expect_err("rate-limited page should not resolve");
     assert!(matches!(limited, Error::RateLimited));
+}
+
+#[test]
+fn maps_upstream_notices_when_the_content_container_is_empty() {
+    // An empty `#js_content` next to a removal notice is a removed article,
+    // not an article without media.
+    let deleted = build(DELETED_EMPTY_CONTAINER_FIXTURE, ARTICLE_URL, "AbCdEf123456")
+        .expect_err("a deleted page with an empty container should not resolve");
+    assert!(matches!(deleted, Error::NotFound), "{deleted:?}");
+
+    // The notice below is a verbatim upstream string.
+    let rate_limited = r#"
+        <html><body>
+          <p class="weui-msg__desc">当前环境异常，完成验证后即可继续访问。</p>
+          <div id="js_content"></div>
+        </body></html>
+    "#;
+    let limited = build(rate_limited, ARTICLE_URL, "AbCdEf123456")
+        .expect_err("a rate-limited page with an empty container should not resolve");
+    assert!(matches!(limited, Error::RateLimited), "{limited:?}");
 }
 
 #[test]
