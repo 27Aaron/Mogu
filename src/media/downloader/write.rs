@@ -429,25 +429,13 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
     receiver: &mut mpsc::Receiver<T>,
     mut progress_reporter: Option<ProgressReporter>,
     disk_write_budget: Arc<StdMutex<DiskWriteBudget>>,
-    mut prefix_xor: Option<crate::platforms::wechat::PrefixXor>,
     initial_bytes: u64,
 ) -> Result<WrittenMedia> {
     let mut bytes = initial_bytes;
     let mut checked_disk_space = false;
 
     while let Some(chunk) = receiver.blocking_recv() {
-        if prefix_xor.as_ref().is_some_and(|xor| xor.remaining == 0) {
-            prefix_xor = None;
-        }
-        let chunk = chunk.as_ref();
-        let mut decrypted = Vec::new();
-        let buffer = if let Some(xor) = prefix_xor.as_mut() {
-            decrypted.extend_from_slice(chunk);
-            xor.transform(&mut decrypted);
-            decrypted.as_slice()
-        } else {
-            chunk
-        };
+        let buffer = chunk.as_ref();
         let next_bytes = bytes
             .checked_add(buffer.len() as u64)
             .ok_or_else(|| Error::Download("媒体大小计算溢出".into()))?;

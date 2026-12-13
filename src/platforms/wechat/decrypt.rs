@@ -1,4 +1,4 @@
-use std::{io::SeekFrom, path::Path};
+use std::{future::Future, io::SeekFrom, path::Path, pin::Pin};
 
 use tokio::{
     fs::OpenOptions,
@@ -43,6 +43,14 @@ pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     file.write_all(&prefix).await?;
     file.flush().await?;
     Ok(true)
+}
+
+/// Erased async entry point used by [`PlatformSpec`](crate::platforms::PlatformSpec).
+pub fn decrypt_prefix_owned<'a>(
+    path: &'a Path,
+    decode_key: u64,
+) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+    Box::pin(decrypt_file_prefix(path, decode_key))
 }
 
 /// Applies the WeChat XOR keystream to the encrypted prefix.

@@ -171,6 +171,7 @@ impl ParseKit {
             DEFAULT_REQUEST_TIMEOUT,
             spec.download_identity(),
         )?
+        .with_decryptor(spec.decrypt())
         .with_file_stem(post.download_file_stem()))
     }
 }

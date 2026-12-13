@@ -13,7 +13,9 @@ pub use size_probe::enrich_missing_size_hints;
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
@@ -71,6 +73,13 @@ pub struct DownloadProgress {
 }
 
 pub(super) type ProgressCallback = Arc<dyn Fn(DownloadProgress) + Send + Sync + 'static>;
+
+/// Post-download decryption hook supplied by the platform layer.
+///
+/// The generic downloader never knows the encryption scheme; it only invokes
+/// this when a [`MediaSource`] carries a `decode_key`.
+pub type DecryptFn =
+    for<'a> fn(&'a Path, u64) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
 
 struct ClaimedMediaPath {
     path: PathBuf,
@@ -188,6 +197,7 @@ pub struct MediaDownloader {
     disk_write_budget: Arc<StdMutex<DiskWriteBudget>>,
     file_stem: Option<Arc<str>>,
     skip_existing: bool,
+    decrypt: Option<DecryptFn>,
 }
 
 #[derive(Debug, Default)]
@@ -229,6 +239,7 @@ impl MediaDownloader {
             disk_write_budget: Arc::new(StdMutex::new(DiskWriteBudget::default())),
             file_stem: None,
             skip_existing: true,
+            decrypt: None,
         })
     }
 
@@ -239,6 +250,12 @@ impl MediaDownloader {
     pub fn with_file_stem(mut self, file_stem: impl Into<String>) -> Self {
         let stem = file_stem.into();
         self.file_stem = safe_file_stem(&stem).map(Arc::from);
+        self
+    }
+
+    /// Installs the platform-provided post-download decryption hook.
+    pub fn with_decryptor(mut self, decrypt: Option<DecryptFn>) -> Self {
+        self.decrypt = decrypt;
         self
     }
 
@@ -269,6 +286,7 @@ impl MediaDownloader {
             disk_write_budget: Arc::clone(&self.disk_write_budget),
             file_stem: self.file_stem.clone(),
             skip_existing: self.skip_existing,
+            decrypt: self.decrypt,
         })
     }
 
@@ -282,8 +300,10 @@ impl MediaDownloader {
         source: &MediaSource,
         sequence: u32,
     ) -> Result<DownloadedMedia> {
-        self.download_source_with_callback(source, None, sequence)
-            .await
+        let media = self
+            .download_source_with_callback(source, None, sequence)
+            .await?;
+        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
     }
 
     pub async fn download_url(&self, url: &Url) -> Result<DownloadedMedia> {
@@ -302,10 +322,16 @@ impl MediaDownloader {
             for (index, source) in sources.into_iter().enumerate() {
                 let sequence = u32::try_from(index)
                     .map_err(|_| Error::Config("媒体源数量超出支持范围".into()))?;
-                match self
+                let result = match self
                     .download_source_with_callback(source, None, sequence)
                     .await
                 {
+                    Ok(media) => {
+                        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
+                    }
+                    Err(error) => Err(error),
+                };
+                match result {
                     Ok(media) => saved.push(media),
                     Err(error) => {
                         for media in saved.drain(..) {
@@ -361,22 +387,10 @@ impl MediaDownloader {
                     .await
                 {
                     Ok(media) => {
-                        if source.decode_key.is_some() {
-                            match crate::media::file_prefix_looks_like_bmff(&media.path).await {
-                                Ok(true) => return Ok(media),
-                                Ok(false) => {
-                                    let _ = media.cleanup().await;
-                                    last_error = Some(Error::InvalidMedia(
-                                        "decodeKey 与媒体不匹配，解密后没有有效 BMFF 文件头".into(),
-                                    ));
-                                }
-                                Err(error) => {
-                                    let _ = media.cleanup().await;
-                                    last_error = Some(error);
-                                }
-                            }
-                        } else {
-                            return Ok(media);
+                        match decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
+                        {
+                            Ok(media) => return Ok(media),
+                            Err(error) => last_error = Some(error),
                         }
                     }
                     Err(error) => last_error = Some(error),
@@ -413,8 +427,10 @@ impl MediaDownloader {
     where
         F: Fn(DownloadProgress) + Send + Sync + 'static,
     {
-        self.download_source_with_callback(source, Some(Arc::new(on_progress)), sequence)
-            .await
+        let media = self
+            .download_source_with_callback(source, Some(Arc::new(on_progress)), sequence)
+            .await?;
+        decrypt_downloaded_media(media, source.decode_key, self.decrypt).await
     }
 
     async fn download_source_with_callback(
@@ -718,12 +734,6 @@ impl MediaDownloader {
         let disk_write_budget = Arc::clone(&self.disk_write_budget);
         let (progress_reporter, _progress_guard) =
             ProgressReporter::new(content_length, progress_callback, resume_from);
-        // Prefix decryption is not resumable.
-        let prefix_xor = if resume_from == 0 {
-            decode_key.map(crate::platforms::wechat::PrefixXor::new)
-        } else {
-            None
-        };
         let initial_bytes = resume_from;
 
         let writer = tokio::task::spawn_blocking(move || -> Result<WrittenMedia> {
@@ -732,7 +742,6 @@ impl MediaDownloader {
                 &mut receiver,
                 progress_reporter,
                 disk_write_budget,
-                prefix_xor,
                 initial_bytes,
             )
         });
@@ -835,6 +844,42 @@ impl MediaDownloader {
         }
 
         Ok(media)
+    }
+}
+
+/// Applies the platform decryptor to a keyed download and validates the result.
+async fn decrypt_downloaded_media(
+    media: DownloadedMedia,
+    decode_key: Option<u64>,
+    decrypt: Option<DecryptFn>,
+) -> Result<DownloadedMedia> {
+    let Some(key) = decode_key else {
+        return Ok(media);
+    };
+    let Some(decrypt) = decrypt else {
+        let _ = media.cleanup().await;
+        return Err(Error::Config(
+            "媒体需要解密，但下载器未配置解密器".to_owned(),
+        ));
+    };
+    match decrypt(&media.path, key).await {
+        Ok(_) => match crate::media::file_prefix_looks_like_bmff(&media.path).await {
+            Ok(true) => Ok(media),
+            Ok(false) => {
+                let _ = media.cleanup().await;
+                Err(Error::InvalidMedia(
+                    "decodeKey 与媒体不匹配，解密后没有有效 BMFF 文件头".into(),
+                ))
+            }
+            Err(error) => {
+                let _ = media.cleanup().await;
+                Err(error)
+            }
+        },
+        Err(error) => {
+            let _ = media.cleanup().await;
+            Err(error)
+        }
     }
 }
 
