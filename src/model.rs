@@ -27,14 +27,17 @@ pub enum PlatformId {
     Bilibili,
     #[serde(rename = "wechat_article")]
     WechatArticle,
+    #[serde(rename = "jandan")]
+    Jandan,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Wechat,
         Self::Douyin,
         Self::Bilibili,
         Self::WechatArticle,
+        Self::Jandan,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -43,6 +46,7 @@ impl PlatformId {
             Self::Douyin => "douyin",
             Self::Bilibili => "bilibili",
             Self::WechatArticle => "wechat_article",
+            Self::Jandan => "jandan",
         }
     }
 
@@ -53,6 +57,7 @@ impl PlatformId {
             Self::Douyin => "Douyin",
             Self::Bilibili => "Bilibili",
             Self::WechatArticle => "WechatArticle",
+            Self::Jandan => "Jandan",
         }
     }
 
@@ -62,6 +67,7 @@ impl PlatformId {
             Self::Douyin => "抖音",
             Self::Bilibili => "哔哩哔哩",
             Self::WechatArticle => "微信公众号",
+            Self::Jandan => "煎蛋",
         }
     }
 
@@ -71,6 +77,7 @@ impl PlatformId {
             Self::Douyin => "抖音视频",
             Self::Bilibili => "哔哩哔哩视频",
             Self::WechatArticle => "微信公众号文章",
+            Self::Jandan => "煎蛋文章",
         }
     }
 
@@ -80,6 +87,7 @@ impl PlatformId {
             "douyin" => Some(Self::Douyin),
             "bilibili" => Some(Self::Bilibili),
             "wechat_article" => Some(Self::WechatArticle),
+            "jandan" => Some(Self::Jandan),
             _ => None,
         }
     }

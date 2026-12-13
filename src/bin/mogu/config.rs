@@ -60,6 +60,7 @@ pub fn build_kit() -> Result<Mogu> {
         builder = builder.bilibili()?;
     }
     builder = builder.wechat_article()?;
+    builder = builder.jandan()?;
     builder.build()
 }
 

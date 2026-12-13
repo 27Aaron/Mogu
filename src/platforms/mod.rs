@@ -11,12 +11,14 @@ use crate::{
 
 pub mod bilibili;
 pub mod douyin;
+pub mod jandan;
 pub(crate) mod util;
 pub mod wechat;
 pub mod wechat_article;
 
 pub use bilibili::BilibiliResolver;
 pub use douyin::DouyinResolver;
+pub use jandan::JandanResolver;
 pub use wechat::WechatResolver;
 pub use wechat_article::WechatArticleResolver;
 
@@ -93,6 +95,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &douyin::SPEC,
     &bilibili::SPEC,
     &wechat_article::SPEC,
+    &jandan::SPEC,
 ];
 
 /// Returns the registered spec for a stable platform id.
@@ -102,6 +105,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Bilibili => &bilibili::SPEC,
         PlatformId::WechatArticle => &wechat_article::SPEC,
+        PlatformId::Jandan => &jandan::SPEC,
     }
 }
 
@@ -134,6 +138,7 @@ pub enum Platform {
     Douyin(DouyinResolver),
     Bilibili(BilibiliResolver),
     WechatArticle(WechatArticleResolver),
+    Jandan(JandanResolver),
 }
 
 impl Platform {
@@ -143,6 +148,7 @@ impl Platform {
             Self::Douyin(resolver) => resolver.spec(),
             Self::Bilibili(resolver) => resolver.spec(),
             Self::WechatArticle(resolver) => resolver.spec(),
+            Self::Jandan(resolver) => resolver.spec(),
         }
     }
 
@@ -170,6 +176,7 @@ impl Platform {
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WechatArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
 
@@ -179,6 +186,7 @@ impl Platform {
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WechatArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
 
@@ -206,6 +214,13 @@ impl Platform {
     pub fn as_wechat_article(&self) -> Option<&WechatArticleResolver> {
         match self {
             Self::WechatArticle(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_jandan(&self) -> Option<&JandanResolver> {
+        match self {
+            Self::Jandan(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -252,6 +267,13 @@ mod tests {
         let url = extract_share_url("https://mp.weixin.qq.com/s/AbCdEf123456?scene=1")
             .expect("wechat article url should match");
         assert_eq!(url.as_str(), "https://mp.weixin.qq.com/s/AbCdEf123456");
+    }
+
+    #[test]
+    fn extract_share_url_accepts_jandan() {
+        let url = extract_share_url("https://www.jandan.net/p/124561?utm_source=copy")
+            .expect("jandan url should match");
+        assert_eq!(url.as_str(), "https://jandan.net/p/124561");
     }
 
     #[test]
