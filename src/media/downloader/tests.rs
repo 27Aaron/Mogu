@@ -21,10 +21,10 @@ use super::write::{
     safe_file_stem, write_chunks,
 };
 use super::*;
-use crate::{MediaSourceKind, VideoCodec, platforms};
+use crate::{MediaSourceKind, VideoCodec};
 
 fn allowed_hosts() -> HashSet<String> {
-    normalize_allowed_hosts(platforms::wechat::REVIEWED_MEDIA_HOSTS.iter().copied()).unwrap()
+    normalize_allowed_hosts(["finder.video.qq.com"]).unwrap()
 }
 
 fn test_workspace() -> std::path::PathBuf {
@@ -86,21 +86,6 @@ fn with_options_rejects_invalid_identity_headers() {
 }
 
 #[test]
-fn for_wechat_uses_the_reviewed_host_set() {
-    let downloader = MediaDownloader::for_wechat(test_workspace()).unwrap();
-    for host in platforms::wechat::REVIEWED_MEDIA_HOSTS {
-        assert!(
-            downloader.allowed_hosts().contains(*host),
-            "missing reviewed host {host}"
-        );
-    }
-    assert_eq!(
-        downloader.allowed_hosts().len(),
-        platforms::wechat::REVIEWED_MEDIA_HOSTS.len()
-    );
-}
-
-#[test]
 fn host_allowlist_supports_suffix_rules() {
     let allowed = normalize_allowed_hosts([".douyinvod.com", "aweme.snssdk.com"]).unwrap();
     let ok = Url::parse("https://v3-web.douyinvod.com/path/video.mp4").unwrap();
@@ -121,28 +106,6 @@ fn host_allowlist_supports_suffix_rules() {
         let url = Url::parse(raw).unwrap();
         assert!(validate_media_url(&url, &allowed).is_err(), "{raw}");
     }
-}
-
-#[test]
-fn for_douyin_uses_reviewed_host_set() {
-    let downloader = MediaDownloader::for_douyin(test_workspace()).unwrap();
-    for host in platforms::douyin::REVIEWED_MEDIA_HOSTS {
-        assert!(
-            downloader.allowed_hosts().contains(*host),
-            "missing reviewed host {host}"
-        );
-    }
-}
-
-#[test]
-fn for_platform_maps_known_ids() {
-    let wechat =
-        MediaDownloader::for_platform(crate::PlatformId::Wechat, test_workspace()).unwrap();
-    assert!(wechat.allowed_hosts().contains("finder.video.qq.com"));
-    let douyin =
-        MediaDownloader::for_platform(crate::PlatformId::Douyin, test_workspace()).unwrap();
-    assert!(douyin.allowed_hosts().contains("aweme.snssdk.com"));
-    let _ = MediaDownloader::for_platform(crate::PlatformId::Bilibili, test_workspace()).unwrap();
 }
 
 #[tokio::test]
@@ -453,7 +416,7 @@ fn media_task_path_confines_untrusted_stems_to_the_workspace() {
 
 #[test]
 fn with_file_stem_is_exposed_on_downloader() {
-    let downloader = MediaDownloader::for_wechat(test_workspace())
+    let downloader = MediaDownloader::with_allowed_hosts(test_workspace(), ["finder.video.qq.com"])
         .unwrap()
         .with_file_stem("Wechat_AzJ7CGPYWD");
     assert_eq!(downloader.file_stem(), Some("Wechat_AzJ7CGPYWD"));
@@ -461,7 +424,7 @@ fn with_file_stem_is_exposed_on_downloader() {
 
 #[test]
 fn with_file_stem_sanitizes_path_components() {
-    let downloader = MediaDownloader::for_wechat(test_workspace())
+    let downloader = MediaDownloader::with_allowed_hosts(test_workspace(), ["finder.video.qq.com"])
         .unwrap()
         .with_file_stem("../Wechat Demo/clip");
     assert_eq!(downloader.file_stem(), Some("Wechat_Demo_clip"));

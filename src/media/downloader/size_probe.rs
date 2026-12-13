@@ -14,7 +14,7 @@ use reqwest::{
 use tokio::{sync::Semaphore, task::JoinSet, time::timeout_at};
 use url::Url;
 
-use crate::{ResolvedPost, Result, media::DownloadRequestIdentity, platforms};
+use crate::{ResolvedPost, Result, media::DownloadRequestIdentity};
 
 use super::CONNECT_TIMEOUT;
 use super::http::parse_content_range;
@@ -27,10 +27,12 @@ const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
      (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
 /// Best-effort population of missing [`crate::MediaSource::size_hint`] values.
-pub async fn enrich_missing_size_hints(post: &mut ResolvedPost) {
-    let identity = DownloadRequestIdentity::for_platform(post.platform);
-    let hosts = platforms::platform_spec(post.platform).reviewed_media_hosts();
-    let Ok(allowed) = normalize_allowed_hosts(hosts.iter().copied()) else {
+pub async fn enrich_missing_size_hints(
+    post: &mut ResolvedPost,
+    allowed_hosts: &[&str],
+    identity: DownloadRequestIdentity,
+) {
+    let Ok(allowed) = normalize_allowed_hosts(allowed_hosts.iter().copied()) else {
         return;
     };
 
