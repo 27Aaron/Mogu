@@ -57,9 +57,12 @@ prefix is handled by `platforms/wechat/decrypt.rs` and validated with
 - **Persist credentials only through `auth::upsert_dotenv_var` or the login
   commands**, which write `.env.local` with private permissions. Do not
   hand-write credential files.
+- **Keep platform order alphabetical.** `PlatformId` variants, `ALL`,
+  `PLATFORM_SPECS`, `platform_spec`, `Platform`, and the README platform table
+  all follow `PlatformId::as_str` order.
 - **Keep live upstream tests `#[ignore]`.** CI must never depend on Douyin,
-  WeChat, or Bilibili being reachable. `tests/fixtures/` are sanitized; parse
-  tests should use them.
+  WeChat, Jandan, or Bilibili being reachable. `tests/fixtures/` are sanitized;
+  parse tests should use them.
 - **Upstream formats change.** When Douyin signing or a private API breaks,
   return a typed `Error` and update `parse.rs` / fixtures; do not couple
   unrelated platforms or add retry loops that spin on a changed upstream.
@@ -67,11 +70,13 @@ prefix is handled by `platforms/wechat/decrypt.rs` and validated with
 
 ## Language
 
-`docs/*.md` is Traditional Chinese. Code comments, `README.md`, and this file
-are English. Runtime CLI messages remain Simplified Chinese.
+`docs/*.md` and `README.zh-TW.md` are Traditional Chinese. Code comments,
+`README.md`, and this file are English; `README.md` stays the default. Runtime
+CLI messages remain Simplified Chinese.
 
 ## Where to look
 
 - `README.md` — user-facing usage; update the platform table when adding one.
+- `README.zh-TW.md` — Traditional Chinese translation; keep it in sync with `README.md`.
 - `docs/adding-platform.md` — pipeline and registration steps.
 - `Justfile` — developer tasks; `Cargo.toml` — features and MSRV (enforced).
