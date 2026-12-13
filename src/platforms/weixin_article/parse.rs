@@ -1,4 +1,4 @@
-//! Map WeChat Official Account article HTML into normalized posts.
+//! Map Weixin Official Account article HTML into normalized posts.
 
 use std::sync::{Arc, Mutex};
 
@@ -232,7 +232,7 @@ fn reviewed_media_url(raw: &str) -> Option<Url> {
     }
     if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
         if let Some(host) = url.host_str() {
-            tracing::debug!(host, "skipping unreviewed WeChat article media host");
+            tracing::debug!(host, "skipping unreviewed Weixin article media host");
         }
         return None;
     }

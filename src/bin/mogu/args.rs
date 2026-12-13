@@ -73,10 +73,13 @@ pub enum Commands {
         #[command(subcommand)]
         command: BilibiliCmd,
     },
-    /// WeChat Channels account helpers.
-    Wechat {
+    /// Weixin Channels account helpers.
+    ///
+    /// `wechat` stays available as a hidden alias for older scripts.
+    #[command(alias = "wechat")]
+    Weixin {
         #[command(subcommand)]
-        command: WechatCmd,
+        command: WeixinCmd,
     },
 }
 
@@ -91,8 +94,8 @@ pub enum BilibiliCmd {
 }
 
 #[derive(Debug, Subcommand)]
-pub enum WechatCmd {
-    /// Scan with WeChat and save the Yuanbao cookie to `.env.local`.
+pub enum WeixinCmd {
+    /// Scan with Weixin and save the Yuanbao cookie to `.env.local`.
     Login,
     /// Remove `YUANBAO_COOKIE` from `.env.local`.
     Logout,
@@ -107,9 +110,16 @@ mod tests {
     use super::Cli;
 
     #[test]
-    fn wechat_login_rejects_manual_cookie_arguments() {
-        let error = Cli::try_parse_from(["mogu", "wechat", "login", "hy_user=manual"])
+    fn weixin_login_rejects_manual_cookie_arguments() {
+        let error = Cli::try_parse_from(["mogu", "weixin", "login", "hy_user=manual"])
             .expect_err("login must be QR-only");
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn wechat_stays_available_as_a_legacy_alias() {
+        let error = Cli::try_parse_from(["mogu", "wechat", "login", "hy_user=manual"])
+            .expect_err("legacy alias must reach the same subcommand");
         assert_eq!(error.kind(), ErrorKind::UnknownArgument);
     }
 }

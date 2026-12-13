@@ -9,7 +9,7 @@ use crate::{Error, Result, media::bmff::looks_like_bmff};
 
 pub(crate) const ENCRYPTED_PREFIX_BYTES: usize = 128 * 1024;
 
-/// Decrypts a WeChat prefix and reports whether the file changed.
+/// Decrypts a Weixin prefix and reports whether the file changed.
 pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     let mut file = OpenOptions::new().read(true).write(true).open(path).await?;
     let length = usize::try_from(
@@ -53,7 +53,7 @@ pub fn decrypt_prefix_owned<'a>(
     Box::pin(decrypt_file_prefix(path, decode_key))
 }
 
-/// Applies the WeChat XOR keystream to the encrypted prefix.
+/// Applies the Weixin XOR keystream to the encrypted prefix.
 pub(crate) struct PrefixXor {
     isaac: Isaac64,
     block: [u8; 8],

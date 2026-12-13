@@ -1,4 +1,4 @@
-//! Network orchestration for WeChat Channels links.
+//! Network orchestration for Weixin Channels links.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
