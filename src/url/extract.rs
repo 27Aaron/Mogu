@@ -5,8 +5,19 @@ pub const URL_TRAILING_PUNCT: &[char] = &[
     '。', '，', ',', '.', '！', '!', '？', '?', ')', '）', ']', '】', '、',
 ];
 
+/// Trims everything after the URL itself.
+///
+/// Share regexes stop at whitespace and quotes, so text glued directly to a
+/// link would otherwise be swallowed into it: `…/sph/AzJ7CGPYWD，超好笑`
+/// becomes a path that does not exist, and `…&sn=deadbeef，快看` silently
+/// corrupts the post id. Every supported share link is pure ASCII, so the
+/// candidate is cut at the first non-ASCII character, then common closing
+/// punctuation is trimmed.
 pub fn trim_url_candidate(matched: &str) -> &str {
-    matched.trim_end_matches(URL_TRAILING_PUNCT)
+    let url_end = matched
+        .find(|ch: char| !ch.is_ascii())
+        .unwrap_or(matched.len());
+    matched[..url_end].trim_end_matches(URL_TRAILING_PUNCT)
 }
 
 /// Returns the first HTTPS URL, matching the scheme case-insensitively.
@@ -46,6 +57,37 @@ mod tests {
         assert_eq!(
             trim_url_candidate("https://cdn.example.com/path.with.dots/file.mp4"),
             "https://cdn.example.com/path.with.dots/file.mp4"
+        );
+    }
+
+    #[test]
+    fn cuts_text_and_punctuation_glued_to_the_link() {
+        // CJK closing marks and text directly after a share link.
+        assert_eq!(
+            trim_url_candidate("https://weixin.qq.com/sph/AzJ7CGPYWD，超好笑"),
+            "https://weixin.qq.com/sph/AzJ7CGPYWD"
+        );
+        assert_eq!(
+            trim_url_candidate("https://mp.weixin.qq.com/s/AbCdEf123456」"),
+            "https://mp.weixin.qq.com/s/AbCdEf123456"
+        );
+        assert_eq!(
+            trim_url_candidate("https://v.douyin.com/q75E3VmAe6A/【標題】"),
+            "https://v.douyin.com/q75E3VmAe6A/"
+        );
+        assert_eq!(
+            trim_url_candidate("https://weibo.com/1234567890》"),
+            "https://weibo.com/1234567890"
+        );
+        // A glued query value must not leak into the post id.
+        assert_eq!(
+            trim_url_candidate("https://mp.weixin.qq.com/s?__biz=MzA5&mid=1&sn=deadbeef，快看"),
+            "https://mp.weixin.qq.com/s?__biz=MzA5&mid=1&sn=deadbeef"
+        );
+        // Percent-encoding is ASCII and survives untouched.
+        assert_eq!(
+            trim_url_candidate("https://www.bilibili.com/video/BV1GJ411x7h7?p=2%2F3"),
+            "https://www.bilibili.com/video/BV1GJ411x7h7?p=2%2F3"
         );
     }
 
