@@ -10,7 +10,7 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 
 ```bash
 nix develop
-just check          # fmt + clippy + tests + docs (matches CI)
+just check          # fmt + clippy + tests + docs (matches the CI check job)
 just resolve '<share text>'
 just download '<share text>'
 ```
