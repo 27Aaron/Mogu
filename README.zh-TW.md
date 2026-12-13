@@ -86,6 +86,10 @@ just test-live                 # 標記為 ignore 的真實網路測試；所需
 
 - [ParseHub](https://github.com/z-mio/ParseHub)
 
+## 變更紀錄
+
+[CHANGELOG.md](./CHANGELOG.md)
+
 ## 授權條款
 
 [MIT](./LICENSE)

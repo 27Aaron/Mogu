@@ -1,0 +1,30 @@
+# 變更紀錄
+
+## [未發布]
+
+### 新增
+
+- 五個平台適配器：Bilibili、Douyin、Jandan、微信公眾號文章、微信視頻號。每個
+  都提供分享文字擷取、具總逾時的解析器、上游解析模組，以及經審查的媒體主機
+  白名單。
+- `MediaDownloader`：僅允許 HTTPS 的下載，具備 DNS pinning、拒絕私有、
+  link-local 與 metadata 位址、續傳，以及失敗時的回滾。
+- CLI 命令面：`mogu resolve`、`mogu download`、`mogu platforms`、
+  `mogu doctor`，以及 Bilibili 與微信視頻號的 QR Code 登入輔助命令。
+- 文章類平台會在已下載的圖片旁額外產生 Markdown 檔，並把圖片連結改寫為本機
+  檔案。
+
+### 變更
+
+- `PlatformId::ALL`、`PLATFORM_SPECS` 與 README 平台表格一律依
+  `PlatformId::as_str` 的字母序排列。
+- 最低支援的 Rust 版本提升至 1.99.1。
+
+### 修正
+
+- 抖音改以簽章行動端 API（裝置註冊搭配 Gorgon/Ladon/Argus 簽署器）恢復解析，
+  讓公開分享連結重新可用。
+- 儲存錯誤保留底層的 `std::io::Error` source，呼叫端可以檢查原始失敗原因，
+  而不是只有一段被壓平後的訊息。
+
+[未發布]: https://github.com/27Aaron/Mogu/commits/main

@@ -79,4 +79,5 @@ CLI messages remain Simplified Chinese.
 - `README.md` — user-facing usage; update the platform table when adding one.
 - `README.zh-TW.md` — Traditional Chinese translation; keep it in sync with `README.md`.
 - `docs/adding-platform.md` — pipeline and registration steps.
+- `CHANGELOG.md` — user-visible changes; add a `未發布` entry as they land.
 - `Justfile` — developer tasks; `Cargo.toml` — features and MSRV (enforced).
