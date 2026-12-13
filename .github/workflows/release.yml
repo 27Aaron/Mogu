@@ -81,6 +81,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            BEGIN { prefix = "## [" ver "]" }
+            index($0, prefix) == 1 && (length($0) == length(prefix) || substr($0, length(prefix) + 1, 1) == " ") {
+              in_section = 1
+              next
+            }
+            in_section && (/^## / || /^\[[^]]+\]: /) {
+              exit
+            }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+
+          awk 'NF { p = 1 } p { buf = buf $0 "\n"; if (NF) { printf "%s", buf; buf = "" } }' release-notes.md > release-notes.trimmed.md
+          mv release-notes.trimmed.md release-notes.md
+
+          if [ ! -s release-notes.md ]; then
+            echo "::error::No CHANGELOG.md entry found for version ${VERSION}"
+            exit 1
+          fi
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -94,5 +120,5 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: release-notes.md
           files: dist/*
