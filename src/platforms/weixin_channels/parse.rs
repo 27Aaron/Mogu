@@ -40,35 +40,32 @@ pub(super) fn build_post(
         feed_info.get("h264VideoInfo"),
         MediaSourceKind::H264,
         VideoCodec::H264,
-    );
+    )?;
     push_candidate(
         &mut candidates,
         feed_info.get("h265VideoInfo"),
         MediaSourceKind::H265,
         VideoCodec::H265,
-    );
+    )?;
     push_source(
         &mut candidates,
         feed_info,
         "videoUrl",
         MediaSourceKind::Generic,
         VideoCodec::Unknown,
-    );
+    )?;
 
     let direct_source = parse_source(
         feed_info,
         "originVideoUrl",
         MediaSourceKind::Direct,
         VideoCodec::Unknown,
-    )
+    )?
     .map(|mut direct| {
         if let Some(candidate) = matching_candidate(&direct, &candidates) {
             let same_url = direct.url == candidate.url;
             let share_key = may_share_decode_key(&direct, candidate);
             merge_source_metadata(&mut direct, candidate, same_url, share_key);
-        }
-        if direct.label.is_none() {
-            direct.label = weixin_channels_quality_label(&direct);
         }
         direct
     });
@@ -140,9 +137,11 @@ pub(super) fn push_candidate(
     value: Option<&Value>,
     kind: MediaSourceKind,
     codec: VideoCodec,
-) {
-    let Some(value) = value else { return };
-    push_source(output, value, "videoUrl", kind, codec);
+) -> Result<()> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    push_source(output, value, "videoUrl", kind, codec)
 }
 
 pub(super) fn push_source(
@@ -151,9 +150,9 @@ pub(super) fn push_source(
     url_field: &str,
     kind: MediaSourceKind,
     codec: VideoCodec,
-) {
-    let Some(source) = parse_source(value, url_field, kind, codec) else {
-        return;
+) -> Result<()> {
+    let Some(source) = parse_source(value, url_field, kind, codec)? else {
+        return Ok(());
     };
     if let Some(existing) = output
         .iter_mut()
@@ -163,19 +162,24 @@ pub(super) fn push_source(
     } else {
         output.push(source);
     }
+    Ok(())
 }
 
+/// Parses one media source. Returns `None` when the source is unusable, and
+/// [`Error::UpstreamChanged`] when it carries a `decodeKey` that is not the
+/// decimal integer the XOR keystream is seeded with.
 pub(super) fn parse_source(
     value: &Value,
     url_field: &str,
     kind: MediaSourceKind,
     codec: VideoCodec,
-) -> Option<MediaSource> {
-    let raw_url = text_at(value, url_field)?;
-    let url = Url::parse(&raw_url).ok()?;
-    if !is_allowed_media_url(&url) {
-        return None;
-    }
+) -> Result<Option<MediaSource>> {
+    let Some(raw_url) = text_at(value, url_field) else {
+        return Ok(None);
+    };
+    let Some(url) = Url::parse(&raw_url).ok().filter(is_allowed_media_url) else {
+        return Ok(None);
+    };
 
     let width = number_at(value, "width").and_then(|value| u32::try_from(value).ok());
     let height = number_at(value, "height").and_then(|value| u32::try_from(value).ok());
@@ -186,16 +190,34 @@ pub(super) fn parse_source(
         width,
         height,
         size_hint: number_at(value, "fileSize"),
-        decode_key: text_at(value, "decodeKey")
-            .and_then(|value| value.parse::<u64>().ok())
-            .or_else(|| number_at(value, "decodeKey")),
+        decode_key: decode_key_at(value)?,
         label: None,
         bitrate_bps: None,
     };
     source.label = query_value(&source.url, "quality")
         .map(|q| q.to_ascii_uppercase())
         .or_else(|| weixin_channels_quality_label(&source));
-    Some(source)
+    Ok(Some(source))
+}
+
+/// Reads `decodeKey` as the decimal `u64` that seeds the XOR keystream.
+///
+/// A missing, `null`, or blank key means the media is not encrypted. Any
+/// other value that is not a decimal integer is upstream drift: returning
+/// `None` for it would make the downloader skip decryption and save the
+/// still-encrypted file as a successful download.
+fn decode_key_at(value: &Value) -> Result<Option<u64>> {
+    match value.get("decodeKey") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+        Some(Value::Number(number)) => number.as_u64().map(Some).ok_or(Error::UpstreamChanged),
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| Error::UpstreamChanged),
+        Some(_) => Err(Error::UpstreamChanged),
+    }
 }
 
 fn weixin_channels_quality_label(source: &MediaSource) -> Option<String> {

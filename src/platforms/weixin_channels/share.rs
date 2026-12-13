@@ -19,9 +19,16 @@ pub(super) struct NormalizedShareUrl {
 pub fn extract_share_url(input: &str) -> Result<Url> {
     static URL_PATTERN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let pattern = URL_PATTERN.get_or_init(|| {
-        Regex::new(
-            r#"https://weixin\.qq\.com/sph/[^\s<>\"']+|https://channels\.weixin\.qq\.com/finder-preview/pages/sph\?[^\s<>\"']+"#,
-        )
+        // Like the other adapters, the scheme is case-insensitive and the
+        // candidate stops at the first character that cannot belong to a URL,
+        // so text glued to the link never becomes part of the share id. The
+        // apostrophe is left out too: it never appears in these links, and a
+        // closing quote must not be glued onto the share id.
+        Regex::new(concat!(
+            r#"(?i)https?://(?:weixin\.qq\.com/sph/"#,
+            r#"|channels\.weixin\.qq\.com/finder-preview/pages/sph\?)"#,
+            r#"[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*"#,
+        ))
         .expect("constant URL regex must compile")
     });
 
@@ -38,10 +45,13 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
 }
 
 pub(super) fn normalize_share_url(url: &Url) -> Result<NormalizedShareUrl> {
-    if url.scheme() != "https"
+    // `http` is accepted and upgraded below; the canonical URL is always
+    // rebuilt on HTTPS, so nothing is ever downgraded.
+    if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
-        || url.port().is_some()
+        // Only the default HTTPS port is accepted, written explicitly or not.
+        || url.port().is_some_and(|port| port != 443)
         || url.fragment().is_some()
     {
         return Err(Error::UnsupportedUrl);
@@ -109,13 +119,6 @@ pub fn derive_direct_media_url(source: &Url) -> Option<Url> {
 
 pub(super) fn is_allowed_media_url(url: &Url) -> bool {
     is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS)
-}
-
-pub(super) fn endpoint_is_loopback_http(url: &Url) -> bool {
-    url.scheme() == "http"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1"))
 }
 
 pub(super) fn query_value(url: &Url, name: &str) -> Option<String> {

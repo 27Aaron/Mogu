@@ -22,15 +22,12 @@ use crate::{
 use super::{
     SPEC,
     api::{
-        FeedBaseRequest, FeedRequest, ParseData, ParseRequest, cookie_value,
-        feed_error_looks_like_not_found, integer_at, map_network_error, map_status, non_empty,
-        parse_data_from_response, read_json, response_looks_like_login,
+        FeedBaseRequest, FeedRequest, ParseData, ParseRequest, cookie_value, feed_error,
+        integer_at, map_network_error, map_status, non_empty, parse_data_from_response, read_json,
     },
+    hosts::{SEC_CH_UA_VALUE, USER_AGENT_VALUE},
     parse::build_post,
-    share::{
-        NormalizedShareUrl, endpoint_is_loopback_http, extract_share_url, normalize_share_url,
-        query_value,
-    },
+    share::{NormalizedShareUrl, extract_share_url, normalize_share_url, query_value},
 };
 
 const PARSE_ENDPOINT: &str = "https://yuanbao.tencent.com/api/weixin/get_parse_result";
@@ -40,10 +37,6 @@ const CHANNELS_ORIGIN: &str = "https://channels.weixin.qq.com";
 const YUANBAO_AGENT_ID: &str = "naQivTmsDa/cf4d0079-ed1b-4c55-a3f3-2ca1379727d1";
 const YUANBAO_REFERER: &str =
     "https://yuanbao.tencent.com/chat/naQivTmsDa/cf4d0079-ed1b-4c55-a3f3-2ca1379727d1";
-const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
-const SEC_CH_UA_VALUE: &str =
-    r#""Chromium";v="148", "Google Chrome";v="148", "Not/A)Brand";v="99""#;
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
 
 #[derive(Clone)]
@@ -70,32 +63,21 @@ pub type WeixinChannelsCredentialStatus = CredentialStatus;
 
 impl WeixinChannelsResolver {
     pub fn new(cookie: impl Into<String>) -> Result<Self> {
-        Self::with_endpoints(
-            cookie,
-            Url::parse(PARSE_ENDPOINT).expect("constant parse endpoint must be valid"),
-            Url::parse(FEED_ENDPOINT).expect("constant feed endpoint must be valid"),
-        )
-    }
-
-    /// Returns the locally inferred credential state.
-    pub fn credential_status(&self) -> CredentialStatus {
-        assess_yuanbao_cookie(self.cookie.as_str())
-    }
-
-    fn with_endpoints(
-        cookie: impl Into<String>,
-        parse_endpoint: Url,
-        feed_endpoint: Url,
-    ) -> Result<Self> {
-        let timeout = RESOLVE_TIMEOUT;
-        let cookie = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
+        let parse_endpoint =
+            Url::parse(PARSE_ENDPOINT).expect("constant parse endpoint must be valid");
+        let feed_endpoint =
+            Url::parse(FEED_ENDPOINT).expect("constant feed endpoint must be valid");
+        // The Yuanbao cookie only ever travels to these two endpoints, and
+        // only over TLS. There is no plaintext exception.
         for endpoint in [&parse_endpoint, &feed_endpoint] {
-            if endpoint.scheme() != "https" && !endpoint_is_loopback_http(endpoint) {
+            if endpoint.scheme() != "https" {
                 return Err(Error::Config("視頻號解析 endpoint 必須使用 HTTPS".into()));
             }
         }
 
+        let timeout = RESOLVE_TIMEOUT;
+        let cookie = CookieCredential::new(cookie)
+            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
         let client = resolver_http_client(timeout, "無法初始化視頻號 HTTP 用戶端")?;
 
         Ok(Self {
@@ -105,6 +87,11 @@ impl WeixinChannelsResolver {
             feed_endpoint,
             timeout,
         })
+    }
+
+    /// Returns the locally inferred credential state.
+    pub fn credential_status(&self) -> CredentialStatus {
+        assess_yuanbao_cookie(self.cookie.as_str())
     }
 
     /// Returns the outbound Cookie header value.
@@ -257,13 +244,7 @@ impl WeixinChannelsResolver {
             .or_else(|| integer_at(&value, "errcode"))
             .unwrap_or(0);
         if err_code != 0 {
-            return if response_looks_like_login(&value) {
-                Err(Error::LoginRequired)
-            } else if feed_error_looks_like_not_found(&value) {
-                Err(Error::NotFound)
-            } else {
-                Err(Error::UpstreamChanged)
-            };
+            return Err(feed_error(&value));
         }
         Ok(value)
     }

@@ -1,5 +1,5 @@
 use super::api::{ParseData, cookie_value};
-use super::parse::{build_post, has_matching_media_identity, merge_source_metadata};
+use super::parse::{build_post, has_matching_media_identity, merge_source_metadata, parse_source};
 use super::share::{
     NormalizedShareUrl, derive_direct_media_url, extract_share_url, normalize_share_url,
 };
@@ -11,10 +11,28 @@ use ::url::Url;
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
 
+fn sample_share() -> NormalizedShareUrl {
+    NormalizedShareUrl {
+        share_id: "AzJ7CGPYWD".to_owned(),
+        canonical_url: Url::parse("https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap(),
+    }
+}
+
+fn sample_parse_data() -> ParseData {
+    ParseData {
+        wx_export_id: String::new(),
+        cover_url: String::new(),
+        desc: String::new(),
+        playable_url: "https://example.invalid/?token=dummy".to_owned(),
+    }
+}
+
+const SHARE_URL: &str = "https://weixin.qq.com/sph/AzJ7CGPYWD";
+
 #[test]
 fn extracts_and_canonicalizes_share_url_from_text() {
     let url = extract_share_url("看看這個 https://weixin.qq.com/sph/AzJ7CGPYWD。").unwrap();
-    assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    assert_eq!(url.as_str(), SHARE_URL);
 }
 
 #[test]
@@ -23,20 +41,85 @@ fn extracts_preview_links_and_rejects_other_forms() {
         "看看 https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&scene=1。",
     )
     .unwrap();
-    assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    assert_eq!(url.as_str(), SHARE_URL);
 
     for input in [
-        "http://weixin.qq.com/sph/AzJ7CGPYWD",
-        "https://WEIXIN.QQ.COM/sph/AzJ7CGPYWD",
         "https://weixin.qq.com/other/AzJ7CGPYWD",
-        "http://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD",
         "https://channels.weixin.qq.com/finder-preview/pages/sph",
         "https://channels.weixin.qq.com/finder-preview/pages/sph?scene=1",
         "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&id=Other12345",
+        "https://weixin.qq.com/sph/Short",
+        "https://weixin.qq.com/sph/has%20space",
     ] {
         assert!(
             matches!(extract_share_url(input), Err(Error::UnsupportedUrl)),
             "{input}"
+        );
+    }
+}
+
+#[test]
+fn extracts_links_regardless_of_scheme_case_or_glued_text() {
+    // Aligned with the other adapters: the scheme is case-insensitive, `http`
+    // is upgraded, and the candidate ends at the first non-URL character.
+    for input in [
+        "HTTPS://weixin.qq.com/sph/AzJ7CGPYWD",
+        "Https://Weixin.QQ.Com/sph/AzJ7CGPYWD",
+        "http://weixin.qq.com/sph/AzJ7CGPYWD",
+        "http://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&scene=1",
+        "https://weixin.qq.com/sph/AzJ7CGPYWD快來看",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快來看",
+    ] {
+        assert_eq!(
+            extract_share_url(input).ok().as_ref().map(Url::as_str),
+            Some(SHARE_URL),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn extracts_links_wrapped_in_quotes_or_brackets() {
+    // A quote closing the link must not become part of the share id.
+    for input in [
+        "'https://weixin.qq.com/sph/AzJ7CGPYWD'",
+        "\"https://weixin.qq.com/sph/AzJ7CGPYWD\"",
+        "(https://weixin.qq.com/sph/AzJ7CGPYWD)",
+        "【https://weixin.qq.com/sph/AzJ7CGPYWD】",
+        "『https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD』",
+    ] {
+        assert_eq!(
+            extract_share_url(input).ok().as_ref().map(Url::as_str),
+            Some(SHARE_URL),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn upgrades_http_and_accepts_only_the_default_port_written_explicitly() {
+    // `http://host:80` parses without a port (the scheme default is dropped)
+    // and is upgraded like any other `http` link; the canonical URL never
+    // keeps a port.
+    for raw in [
+        "http://weixin.qq.com/sph/AzJ7CGPYWD",
+        "http://weixin.qq.com:80/sph/AzJ7CGPYWD",
+        "https://weixin.qq.com:443/sph/AzJ7CGPYWD",
+    ] {
+        let normalized = normalize_share_url(&Url::parse(raw).unwrap())
+            .unwrap_or_else(|error| panic!("{raw} should be accepted: {error:?}"));
+        assert_eq!(normalized.canonical_url.as_str(), SHARE_URL, "{raw}");
+        assert_eq!(normalized.canonical_url.port(), None, "{raw}");
+    }
+    for raw in [
+        "http://user@weixin.qq.com/sph/AzJ7CGPYWD",
+        "https://weixin.qq.com:80/sph/AzJ7CGPYWD",
+        "https://weixin.qq.com:444/sph/AzJ7CGPYWD",
+        "http://channels.weixin.qq.com:8080/finder-preview/pages/sph?id=AzJ7CGPYWD",
+    ] {
+        assert!(
+            normalize_share_url(&Url::parse(raw).unwrap()).is_err(),
+            "{raw}"
         );
     }
 }
@@ -58,7 +141,6 @@ fn normalizes_preview_link_to_canonical_share_url() {
 #[test]
 fn rejects_spoofed_or_insecure_urls() {
     for raw in [
-        "http://weixin.qq.com/sph/AzJ7CGPYWD",
         "https://weixin.qq.com.evil.test/sph/AzJ7CGPYWD",
         "https://weixin.qq.com./sph/AzJ7CGPYWD",
         "https://user@weixin.qq.com/sph/AzJ7CGPYWD",
@@ -354,6 +436,76 @@ fn direct_source_inherits_safe_matching_candidate_metadata() {
     );
     assert_eq!(post.primary_video().unwrap().decode_key, Some(987_654_321));
     assert_eq!(post.primary_video().unwrap().size_hint, None);
+}
+
+#[test]
+fn rejects_a_feed_whose_decode_key_is_not_a_decimal_u64() {
+    // Upstream sends `decodeKey` as a decimal integer. Anything else means the
+    // signing scheme changed, and treating it as "no key" would skip
+    // decryption and save the ciphertext as a successful download.
+    for decode_key in [
+        serde_json::json!("0x7f5a1c3b9d"),
+        serde_json::json!("deadBEEF"),
+        serde_json::json!("-5"),
+        serde_json::json!(-5),
+        serde_json::json!("1.5"),
+        serde_json::json!(1.5),
+        serde_json::json!(true),
+    ] {
+        let feed = serde_json::json!({
+            "feedInfo": {
+                "h264VideoInfo": {
+                    "videoUrl": "https://finder.video.qq.com/h264.mp4?encfilekey=k&token=t",
+                    "decodeKey": decode_key
+                },
+                "originVideoUrl": "https://finder.video.qq.com/h264.mp4?token=t"
+            }
+        });
+        let error = build_post(
+            sample_share(),
+            sample_parse_data(),
+            feed,
+            "export-id".to_owned(),
+        )
+        .expect_err("a malformed decode key must not be treated as absent");
+        assert!(matches!(error, Error::UpstreamChanged), "{decode_key}");
+    }
+}
+
+#[test]
+fn accepts_absent_blank_and_decimal_decode_keys() {
+    let url = "https://finder.video.qq.com/h264.mp4?encfilekey=k&token=t";
+    for (field, expected) in [
+        (None, None),
+        (Some(serde_json::json!(null)), None),
+        (Some(serde_json::json!("")), None),
+        (Some(serde_json::json!("  ")), None),
+        (Some(serde_json::json!("2136343393")), Some(2_136_343_393)),
+        (Some(serde_json::json!(2136343393)), Some(2_136_343_393)),
+        (Some(serde_json::json!(" 2136343393 ")), Some(2_136_343_393)),
+    ] {
+        let mut info = serde_json::json!({"videoUrl": url});
+        if let Some(field) = field {
+            info["decodeKey"] = field;
+        }
+        let source = parse_source(&info, "videoUrl", MediaSourceKind::H264, VideoCodec::H264)
+            .expect("valid decode keys are accepted")
+            .expect("reviewed media source");
+        assert_eq!(source.decode_key, expected, "{info}");
+    }
+}
+
+#[test]
+fn ignores_a_decode_key_on_a_source_that_is_not_used() {
+    // An unreviewed host is dropped before its key is read, so a malformed
+    // key there does not fail the post.
+    let info = serde_json::json!({
+        "videoUrl": "https://unreviewed.example.com/h264.mp4?token=t",
+        "decodeKey": "not-a-number"
+    });
+    let source = parse_source(&info, "videoUrl", MediaSourceKind::H264, VideoCodec::H264)
+        .expect("a dropped source has no key to validate");
+    assert!(source.is_none());
 }
 
 #[test]

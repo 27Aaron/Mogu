@@ -22,6 +22,33 @@ fn extracts_weixin_channels_share_text_without_network_access() {
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);
 }
 
+#[test]
+fn extracts_weixin_channels_links_regardless_of_scheme_or_glued_text() {
+    // Like the other adapters: the scheme is case-insensitive, `http` is
+    // upgraded, and text glued to the link is left out.
+    for input in [
+        "HTTPS://weixin.qq.com/sph/AzJ7CGPYWD",
+        "http://weixin.qq.com/sph/AzJ7CGPYWD",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快來看",
+    ] {
+        let url = extract_share_url(input).unwrap_or_else(|error| panic!("{input}: {error:?}"));
+        assert_eq!(url.as_str(), SAMPLE_SHARE_URL, "{input}");
+        assert_eq!(url.scheme(), "https", "{input}");
+    }
+
+    for input in [
+        "http://weixin.qq.com.evil.test/sph/AzJ7CGPYWD",
+        "http://user@weixin.qq.com/sph/AzJ7CGPYWD",
+        "https://weixin.qq.com:8443/sph/AzJ7CGPYWD",
+        "ftp://weixin.qq.com/sph/AzJ7CGPYWD",
+    ] {
+        assert!(
+            matches!(extract_share_url(input), Err(mogu::Error::UnsupportedUrl)),
+            "{input}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires YUANBAO_COOKIE and live Tencent endpoints"]
 async fn resolves_weixin_channels_sample() {

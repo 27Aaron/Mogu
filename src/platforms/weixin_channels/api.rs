@@ -1,8 +1,9 @@
 //! Yuanbao and Weixin API payload, cookie, and response helpers.
 
 use reqwest::{Response, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use url::Url;
 
 use crate::{
     Error, Result,
@@ -83,25 +84,42 @@ pub(super) fn response_looks_like_login(value: &Value) -> bool {
     })
 }
 
-pub(super) fn feed_error_looks_like_not_found(value: &Value) -> bool {
-    let mut text = value_to_text(value.get("errMsg"));
-    if let Some(data) = value.get("data") {
-        text.push(' ');
-        text.push_str(&value_to_text(data.get("errMsg")));
-        if let Some(feed_error) = data.get("errMsg") {
-            for key in ["title", "content"] {
-                if let Some(part) = text_at(feed_error, key) {
-                    text.push(' ');
-                    text.push_str(&part.to_ascii_lowercase());
-                }
+/// Lowercases an `errMsg`, whether it is a string or a `{title, content}` object.
+fn err_msg_text(value: Option<&Value>) -> String {
+    let mut text = value_to_text(value);
+    if let Some(feed_error) = value {
+        for key in ["title", "content"] {
+            if let Some(part) = text_at(feed_error, key) {
+                text.push(' ');
+                text.push_str(&part.to_ascii_lowercase());
             }
         }
+    }
+    text
+}
+
+pub(super) fn feed_error_looks_like_not_found(value: &Value) -> bool {
+    let mut text = err_msg_text(value.get("errMsg"));
+    if let Some(data) = value.get("data") {
+        text.push(' ');
+        text.push_str(&err_msg_text(data.get("errMsg")));
     }
     // "不存在" and "删除" are verbatim upstream messages; do not translate
     // them or the check stops matching live payloads.
     ["不存在", "删除", "not exist", "not found"]
         .iter()
         .any(|word| text.contains(word))
+}
+
+/// Classifies a feed response whose error code is non-zero.
+pub(super) fn feed_error(value: &Value) -> Error {
+    if response_looks_like_login(value) {
+        Error::LoginRequired
+    } else if feed_error_looks_like_not_found(value) {
+        Error::NotFound
+    } else {
+        Error::UpstreamChanged
+    }
 }
 
 /// Classifies a Yuanbao parse response before decoding its `data` payload.
@@ -123,7 +141,12 @@ pub(super) fn parse_data_from_response(value: &Value) -> Result<ParseData> {
             if response_looks_like_login(value) {
                 Error::LoginRequired
             } else {
-                Error::NotFound
+                // Without a code or data, an accompanying message means
+                // upstream refused the request rather than that the post is
+                // missing.
+                upstream_error_message(value)
+                    .map(Error::PlatformUnavailable)
+                    .unwrap_or(Error::NotFound)
             }
         })?;
     let parsed = ParseData::deserialize(data).map_err(|_| Error::UpstreamChanged)?;
@@ -188,7 +211,7 @@ pub(super) fn map_status(status: StatusCode, yuanbao: bool) -> Result<()> {
 }
 
 pub(super) fn map_network_error(error: &reqwest::Error) -> Error {
-    map_network_error_msg(error, "上游請求逾時", "無法連接上游服務")
+    map_network_error_msg(error, "上游請求逾時", "無法連線上游服務")
 }
 
 pub(super) async fn read_json(response: Response) -> Result<Value> {
@@ -204,16 +227,49 @@ pub(super) struct ParseRequest<'a> {
     pub(super) scene: u8,
 }
 
-#[derive(Debug, Deserialize)]
+/// Decoded Yuanbao parse payload. The manual `Debug` keeps the signed URLs it
+/// holds out of logs.
+#[derive(Deserialize)]
 pub(super) struct ParseData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub(super) wx_export_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub(super) cover_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub(super) desc: String,
     #[serde(default)]
     pub(super) playable_url: String,
+}
+
+/// Deserializes an optional text field, treating an explicit `null` as absent.
+fn null_default<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+impl std::fmt::Debug for ParseData {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ParseData")
+            .field("wx_export_id", &self.wx_export_id)
+            .field("cover_url", &redacted_url(&self.cover_url))
+            .field("desc_len", &self.desc.len())
+            .field("playable_url", &redacted_url(&self.playable_url))
+            .finish()
+    }
+}
+
+/// Formats a URL as its host only, the way `MediaSource` does.
+fn redacted_url(raw: &str) -> String {
+    match Url::parse(raw)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+    {
+        Some(host) => format!("{host} <redacted>"),
+        None => "<redacted>".to_owned(),
+    }
 }
 
 #[derive(Serialize)]
@@ -314,5 +370,100 @@ mod tests {
             "data": {"errMsg": {"title": "系统繁忙"}}
         });
         assert!(!feed_error_looks_like_not_found(&value));
+    }
+
+    #[test]
+    fn feed_error_reads_title_and_content_from_a_root_level_message() {
+        // "视频不存在", "已删除" and "请先登录" are verbatim upstream messages.
+        let missing = json!({"errCode": 1, "errMsg": {"title": "视频不存在", "content": "已删除"}});
+        assert!(feed_error_looks_like_not_found(&missing));
+        assert!(matches!(feed_error(&missing), Error::NotFound));
+
+        let busy = json!({"errCode": 1, "errMsg": {"title": "系统繁忙"}});
+        assert!(!feed_error_looks_like_not_found(&busy));
+        assert!(matches!(feed_error(&busy), Error::UpstreamChanged));
+
+        let login = json!({"errCode": 1, "errMsg": "请先登录"});
+        assert!(matches!(feed_error(&login), Error::LoginRequired));
+    }
+
+    #[test]
+    fn error_payloads_without_a_numeric_code_are_upstream_errors() {
+        let value = json!({"error": {"message": "系統繁忙"}});
+        assert!(
+            matches!(
+                parse_data_from_response(&value),
+                Err(Error::PlatformUnavailable(message)) if message == "系統繁忙"
+            ),
+            "an error object without a code is not a missing post"
+        );
+
+        let value = json!({"code": null, "message": "上游忙碌"});
+        assert!(
+            matches!(
+                parse_data_from_response(&value),
+                Err(Error::PlatformUnavailable(message)) if message == "上游忙碌"
+            ),
+            "a null code with a message is not a missing post"
+        );
+    }
+
+    #[test]
+    fn a_payload_without_data_or_message_is_still_not_found() {
+        for value in [
+            json!({}),
+            json!({"code": 0}),
+            json!({"code": null}),
+            json!({"error": null}),
+        ] {
+            assert!(
+                matches!(parse_data_from_response(&value), Err(Error::NotFound)),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_null_optional_fields_do_not_fail_the_decode() {
+        let value = json!({
+            "code": 0,
+            "data": {
+                "playable_url": "https://example.invalid/?token=t",
+                "wx_export_id": null,
+                "cover_url": null,
+                "desc": null
+            }
+        });
+        let data = parse_data_from_response(&value).expect("null optional fields are tolerated");
+        assert_eq!(data.playable_url, "https://example.invalid/?token=t");
+        assert_eq!(data.wx_export_id, "");
+        assert_eq!(data.cover_url, "");
+        assert_eq!(data.desc, "");
+    }
+
+    #[test]
+    fn parse_data_debug_redacts_signed_urls() {
+        let value = json!({
+            "code": 0,
+            "data": {
+                "playable_url": "https://finder.video.qq.com/video.mp4?token=SIGNED-TOKEN&eid=SIGNED-EID",
+                "cover_url": "https://finder.video.qq.com/cover/COVER-PATH.jpg?token=COVER-TOKEN"
+            }
+        });
+        let data = parse_data_from_response(&value).expect("parse data");
+        let debug = format!("{data:?}");
+        assert!(debug.contains("finder.video.qq.com"), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        for secret in [
+            "SIGNED-TOKEN",
+            "SIGNED-EID",
+            "COVER-PATH",
+            "COVER-TOKEN",
+            "video.mp4",
+            "token=",
+            "eid=",
+        ] {
+            assert!(!debug.contains(secret), "{secret} leaked into {debug:?}");
+        }
     }
 }

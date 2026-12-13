@@ -1,6 +1,7 @@
 //! Weixin Open Platform QR login for Yuanbao credentials.
 
 use std::{
+    future::Future,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU16, Ordering},
@@ -26,7 +27,11 @@ use crate::{
     platforms::util::{map_network_error, read_body_limited},
 };
 
-use super::resolver::assess_yuanbao_cookie;
+use super::{
+    api::integer_at,
+    hosts::{SEC_CH_UA_VALUE, USER_AGENT_VALUE},
+    resolver::assess_yuanbao_cookie,
+};
 
 const WEIXIN_APP_ID: &str = "wx12b75947931a04ec";
 const WEIXIN_QRCONNECT_URL: &str = "https://open.weixin.qq.com/connect/qrconnect";
@@ -36,15 +41,18 @@ const YUANBAO_LOGIN_URL: &str = "https://yuanbao.tencent.com/api/joint/login";
 const YUANBAO_SCAN_URL: &str = "https://yuanbao.tencent.com/scan";
 const YUANBAO_ORIGIN: &str = "https://yuanbao.tencent.com";
 const YUANBAO_REFERER: &str = "https://yuanbao.tencent.com/chat/naQivTmsDa";
-const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
-const SEC_CH_UA_VALUE: &str =
-    r#""Chromium";v="148", "Google Chrome";v="148", "Not/A)Brand";v="99""#;
 const MAX_QR_PAGE_BYTES: usize = 512 * 1024;
 const MAX_QR_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_POLL_BYTES: usize = 16 * 1024;
 const MAX_LOGIN_BYTES: usize = 256 * 1024;
 const NO_LAST_STATUS: u16 = 0;
+/// Weixin confirms quickly once the QR code has been scanned.
+const CONFIRM_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Consecutive unreadable polls tolerated before the wait gives up.
+///
+/// A small bound rides out one timeout, 5xx, or garbled body without turning
+/// a persistent upstream failure into a blind retry loop.
+const MAX_CONSECUTIVE_POLL_FAILURES: u32 = 3;
 
 /// Short-lived QR session whose active login URL is redacted from [`Debug`].
 pub struct QrLoginSession {
@@ -158,6 +166,23 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
 
 /// Polls a QR session once.
 pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus> {
+    match poll_state(session).await? {
+        PollState::Qr(status) => Ok(status),
+        PollState::Confirmed(code) => exchange_code_for_cookie(session, &code)
+            .await
+            .map(QrPollStatus::Success),
+    }
+}
+
+/// QR state reported by one poll, before the authorization code is exchanged.
+enum PollState {
+    /// A state that needs no further request.
+    Qr(QrPollStatus),
+    /// The scan was confirmed; the value is the one-time authorization code.
+    Confirmed(String),
+}
+
+async fn poll_state(session: &QrLoginSession) -> Result<PollState> {
     let mut endpoint = Url::parse(WEIXIN_QR_POLL_URL)
         .map_err(|_| Error::Config("微信 QR Code 掃描輪詢位址無效".into()))?;
     {
@@ -183,78 +208,189 @@ pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus>
     let body = read_body_limited(response, MAX_POLL_BYTES, poll_network_error).await?;
     let body = std::str::from_utf8(&body).map_err(|_| Error::UpstreamChanged)?;
     let (status, code) = parse_poll_response(body)?;
+    if let Some(last) = remembered_status(status) {
+        session.last_status.store(last, Ordering::Relaxed);
+    }
+    poll_state_from(status, code)
+}
 
+/// The `last` value the next poll should send after this Weixin status.
+fn remembered_status(status: u16) -> Option<u16> {
     match status {
-        408 => {
-            session.last_status.store(NO_LAST_STATUS, Ordering::Relaxed);
-            Ok(QrPollStatus::WaitingScan)
-        }
-        404 => {
-            session.last_status.store(404, Ordering::Relaxed);
-            Ok(QrPollStatus::WaitingConfirm)
-        }
-        403 => {
-            session.last_status.store(403, Ordering::Relaxed);
-            Ok(QrPollStatus::Cancelled)
-        }
-        402 => Ok(QrPollStatus::Expired),
-        405 => {
-            let code = code
-                .filter(|value| !value.is_empty())
-                .ok_or(Error::UpstreamChanged)?;
-            let cookie = exchange_code_for_cookie(session, &code).await?;
-            Ok(QrPollStatus::Success(cookie))
-        }
-        500 => Err(Error::Network("QR Code 狀態異常，請重新執行登入".into())),
+        408 => Some(NO_LAST_STATUS),
+        404 | 403 => Some(status),
+        _ => None,
+    }
+}
+
+/// Maps a Weixin poll status to the QR state it reports.
+fn poll_state_from(status: u16, code: Option<String>) -> Result<PollState> {
+    match status {
+        408 => Ok(PollState::Qr(QrPollStatus::WaitingScan)),
+        404 => Ok(PollState::Qr(QrPollStatus::WaitingConfirm)),
+        403 => Ok(PollState::Qr(QrPollStatus::Cancelled)),
+        402 => Ok(PollState::Qr(QrPollStatus::Expired)),
+        405 => Ok(PollState::Confirmed(
+            code.filter(|value| !value.is_empty())
+                .ok_or(Error::UpstreamChanged)?,
+        )),
+        // Not a transport failure: Weixin answered, but with a state that
+        // leaves the QR session unusable.
+        500 => Err(login_unavailable("QR Code 狀態異常，請重新執行登入")),
         _ => Err(Error::UpstreamChanged),
     }
 }
 
+/// One poll attempt, classified by whether the QR session survives it.
+enum PollOutcome {
+    /// Weixin reported a QR state, or the exchange produced a cookie.
+    Status(QrPollStatus),
+    /// The state could not be read; the QR code is still valid.
+    Unreadable(Error),
+    /// The scan was confirmed but the code could not be exchanged. The
+    /// one-time code is spent, so polling again cannot recover.
+    ExchangeFailed(Error),
+}
+
+async fn poll_outcome(session: &QrLoginSession) -> PollOutcome {
+    match poll_state(session).await {
+        Err(error) => PollOutcome::Unreadable(error),
+        Ok(PollState::Qr(status)) => PollOutcome::Status(status),
+        Ok(PollState::Confirmed(code)) => match exchange_code_for_cookie(session, &code).await {
+            Ok(cookie) => PollOutcome::Status(QrPollStatus::Success(cookie)),
+            Err(error) => PollOutcome::ExchangeFailed(error),
+        },
+    }
+}
+
 /// Waits for QR success, expiry, or timeout.
+///
+/// A poll that cannot read a state (timeout, 5xx, garbled body) does not end
+/// the wait on its own, because the QR code may still be valid: the loop keeps
+/// polling within the same deadline and gives up only after a few such polls
+/// in a row. Success, expiry, and a failed code exchange end it immediately.
 pub async fn wait_web_qr_login(
     session: &QrLoginSession,
     poll_interval: Duration,
     overall_timeout: Duration,
 ) -> Result<CookieCredential> {
+    wait_for_login(|| poll_outcome(session), poll_interval, overall_timeout).await
+}
+
+/// Polls until [`PollTracker`] stops or the deadline passes.
+async fn wait_for_login<F, Fut>(
+    mut poll: F,
+    poll_interval: Duration,
+    overall_timeout: Duration,
+) -> Result<CookieCredential>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = PollOutcome>,
+{
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
         .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
-    let mut scanned = false;
-    let mut cancelled = false;
+    let mut tracker = PollTracker::default();
 
     loop {
         if tokio::time::Instant::now() >= deadline {
-            return Err(Error::Network("QR Code 掃描逾時".into()));
+            return Err(tracker.deadline_error());
         }
 
-        let status = tokio::time::timeout_at(deadline, poll_web_qr_login(session))
-            .await
-            .map_err(|_| Error::Network("QR Code 掃描逾時".into()))??;
-        let delay = match status {
-            QrPollStatus::WaitingScan => poll_interval,
-            QrPollStatus::WaitingConfirm => {
-                if !scanned {
-                    tracing::info!("yuanbao qr: scanned, waiting for confirm");
-                    scanned = true;
-                }
-                Duration::from_millis(100)
-            }
-            QrPollStatus::Cancelled => {
-                if !cancelled {
-                    tracing::info!("yuanbao qr: confirmation cancelled, waiting for another scan");
-                    cancelled = true;
-                }
-                poll_interval
-            }
-            QrPollStatus::Expired => {
-                return Err(Error::Network("QR Code 已過期，請重新執行登入".into()));
-            }
-            QrPollStatus::Success(cookie) => return Ok(cookie),
+        // A poll still in flight at the deadline is abandoned.
+        let outcome = match tokio::time::timeout_at(deadline, poll()).await {
+            Ok(outcome) => outcome,
+            Err(_) => return Err(tracker.deadline_error()),
         };
+        let (delay, event) = match tracker.decide(outcome, poll_interval) {
+            PollDecision::Continue { delay, event } => (delay, event),
+            PollDecision::Stop(result) => return result,
+        };
+        if let Some(event) = event {
+            tracing::info!("{event}");
+        }
 
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         tokio::time::sleep(delay.min(remaining)).await;
     }
+}
+
+/// Wait-loop bookkeeping, kept free of I/O so the retry policy is testable.
+#[derive(Default)]
+struct PollTracker {
+    consecutive_failures: u32,
+    /// The most recent unreadable poll, reported if the deadline passes next.
+    last_error: Option<Error>,
+    scanned: bool,
+    cancelled: bool,
+}
+
+/// What the wait loop does after one poll attempt.
+enum PollDecision {
+    /// Sleep for `delay` before polling again, optionally logging `event`.
+    Continue {
+        delay: Duration,
+        event: Option<&'static str>,
+    },
+    /// Stop polling and return this result.
+    Stop(Result<CookieCredential>),
+}
+
+impl PollTracker {
+    /// Decides how the wait loop reacts to one poll attempt.
+    fn decide(&mut self, outcome: PollOutcome, poll_interval: Duration) -> PollDecision {
+        match outcome {
+            PollOutcome::Status(QrPollStatus::Success(cookie)) => PollDecision::Stop(Ok(cookie)),
+            PollOutcome::Status(QrPollStatus::Expired) => {
+                PollDecision::Stop(Err(login_unavailable("QR Code 已過期，請重新執行登入")))
+            }
+            PollOutcome::ExchangeFailed(error) => PollDecision::Stop(Err(error)),
+            PollOutcome::Status(QrPollStatus::WaitingScan) => self.saw_state(poll_interval, None),
+            PollOutcome::Status(QrPollStatus::WaitingConfirm) => {
+                let event = (!self.scanned).then_some("yuanbao qr: scanned, waiting for confirm");
+                self.scanned = true;
+                self.saw_state(CONFIRM_POLL_INTERVAL, event)
+            }
+            PollOutcome::Status(QrPollStatus::Cancelled) => {
+                let event = (!self.cancelled)
+                    .then_some("yuanbao qr: confirmation cancelled, waiting for another scan");
+                self.cancelled = true;
+                self.saw_state(poll_interval, event)
+            }
+            PollOutcome::Unreadable(error) => {
+                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                if self.consecutive_failures >= MAX_CONSECUTIVE_POLL_FAILURES {
+                    return PollDecision::Stop(Err(error));
+                }
+                self.last_error = Some(error);
+                PollDecision::Continue {
+                    delay: poll_interval,
+                    event: Some("yuanbao qr: poll unreadable, retrying"),
+                }
+            }
+        }
+    }
+
+    /// Records a readable QR state, which proves the session is still alive.
+    fn saw_state(&mut self, delay: Duration, event: Option<&'static str>) -> PollDecision {
+        self.consecutive_failures = 0;
+        self.last_error = None;
+        PollDecision::Continue { delay, event }
+    }
+
+    /// The error to return once the deadline passes: the most recent
+    /// unreadable poll when there was one, otherwise the scan timeout.
+    fn deadline_error(&mut self) -> Error {
+        self.last_error
+            .take()
+            .unwrap_or_else(|| login_unavailable("QR Code 掃描逾時"))
+    }
+}
+
+/// A login failure that Yuanbao or Weixin reported, or a QR session that ran
+/// out. None of these are network failures.
+fn login_unavailable(message: impl Into<String>) -> Error {
+    Error::PlatformUnavailable(message.into())
 }
 
 #[derive(Serialize)]
@@ -309,34 +445,35 @@ async fn exchange_code_for_cookie(
     let body = read_body_limited(response, MAX_LOGIN_BYTES, login_network_error).await?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| Error::UpstreamChanged)?;
 
-    if let Some(message) = login_response_error(&value) {
-        return Err(Error::Network(message));
+    if let Some(error) = login_response_error(&value) {
+        return Err(error);
     }
 
     if let Some(cookie) = credential_from_jar(&session.cookies)? {
         return Ok(cookie);
     }
 
+    Err(missing_cookie_error(&value))
+}
+
+/// Explains a confirmed scan that produced no login cookie.
+fn missing_cookie_error(value: &Value) -> Error {
     let data = value.get("data").unwrap_or(&Value::Null);
+    // "registrered" is the upstream field name, misspelling included.
     if data.get("registrered").and_then(Value::as_bool) == Some(false) {
-        return Err(Error::Config(
-            "QR Code 掃描成功，但該微信尚未完成元寶帳號註冊或綁定；請先在元寶網頁完成一次登入"
-                .into(),
-        ));
+        return login_unavailable(
+            "QR Code 掃描成功，但該微信尚未完成元寶帳號註冊或綁定；請先在元寶網頁完成一次登入",
+        );
     }
     if data
         .get("subToken")
         .and_then(Value::as_str)
         .is_some_and(|value| !value.is_empty())
     {
-        return Err(Error::Config(
-            "QR Code 掃描成功，但該帳號需要在元寶網頁選擇登入身分".into(),
-        ));
+        return login_unavailable("QR Code 掃描成功，但該帳號需要在元寶網頁選擇登入身分");
     }
 
-    Err(Error::Network(
-        "QR Code 掃描成功但未拿到元寶登入 Cookie，請重試".into(),
-    ))
+    login_unavailable("QR Code 掃描成功但未拿到元寶登入 Cookie，請重試")
 }
 
 fn login_client(cookies: Arc<Jar>) -> Result<Client> {
@@ -430,9 +567,12 @@ fn parse_poll_response(body: &str) -> Result<(u16, Option<String>)> {
 }
 
 fn credential_from_jar(jar: &Jar) -> Result<Option<CookieCredential>> {
-    let origin =
-        Url::parse(YUANBAO_ORIGIN).map_err(|_| Error::Config("元寶網站位址無效".into()))?;
-    let Some(header) = jar.cookies(&origin) else {
+    // Cookies set by the login endpoint without a `Path` attribute are scoped
+    // to `/api/joint` (the RFC 6265 default) and invisible to the bare origin.
+    // The login URL matches everything the origin would, plus those.
+    let login_url =
+        Url::parse(YUANBAO_LOGIN_URL).map_err(|_| Error::Config("元寶登入位址無效".into()))?;
+    let Some(header) = jar.cookies(&login_url) else {
         return Ok(None);
     };
     let header = header.to_str().map_err(|_| Error::UpstreamChanged)?;
@@ -442,19 +582,18 @@ fn credential_from_jar(jar: &Jar) -> Result<Option<CookieCredential>> {
     Ok(CookieCredential::new(header.to_owned()))
 }
 
-fn login_response_error(value: &Value) -> Option<String> {
-    let root_code = value.get("code").and_then(value_as_i64);
+/// The failure Yuanbao reported for a code exchange, if it reported one.
+fn login_response_error(value: &Value) -> Option<Error> {
+    let root_code = integer_at(value, "code");
     if root_code.is_some_and(|code| code != 0) {
-        return Some(
-            response_message(value).unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()),
-        );
+        return Some(upstream_login_failure(response_message(value)));
     }
 
     let error = value.get("error")?;
     if error.is_null() {
         return None;
     }
-    let error_code = error.get("code").and_then(value_as_i64);
+    let error_code = integer_at(error, "code");
     if error_code.is_some_and(|code| code == 0) {
         return None;
     }
@@ -462,7 +601,12 @@ fn login_response_error(value: &Value) -> Option<String> {
     if error_code.is_none() && message.is_none() {
         return None;
     }
-    Some(message.unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()))
+    Some(upstream_login_failure(message))
+}
+
+/// Wraps the sanitized upstream message, or a generic one when none was sent.
+fn upstream_login_failure(message: Option<String>) -> Error {
+    login_unavailable(message.unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()))
 }
 
 fn response_message(value: &Value) -> Option<String> {
@@ -477,12 +621,6 @@ fn response_message(value: &Value) -> Option<String> {
         .take(256)
         .collect();
     (!sanitized.is_empty()).then_some(sanitized)
-}
-
-fn value_as_i64(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.parse::<i64>().ok())
 }
 
 fn ensure_success(status: reqwest::StatusCode, action: &str) -> Result<()> {
@@ -509,7 +647,7 @@ fn qr_network_error(error: &reqwest::Error) -> Error {
     map_network_error(
         error,
         "QR Code 請求逾時",
-        "無法連接微信 QR Code 掃描登入服務",
+        "無法連線微信 QR Code 掃描登入服務",
     )
 }
 
@@ -517,7 +655,7 @@ fn poll_network_error(error: &reqwest::Error) -> Error {
     map_network_error(
         error,
         "QR Code 掃描狀態輪詢逾時",
-        "無法連接微信 QR Code 掃描登入服務",
+        "無法連線微信 QR Code 掃描登入服務",
     )
 }
 
@@ -527,6 +665,8 @@ fn login_network_error(error: &reqwest::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     #[test]
@@ -585,13 +725,377 @@ mod tests {
     }
 
     #[test]
+    fn reads_login_cookies_scoped_to_the_login_path() {
+        let jar = Jar::default();
+        // No `Path` attribute: RFC 6265 scopes these cookies to `/api/joint`,
+        // which hides them from a lookup with the bare origin.
+        let login_url = Url::parse(YUANBAO_LOGIN_URL).unwrap();
+        jar.add_cookie_str("hy_user=user-id; Secure", &login_url);
+        jar.add_cookie_str("token=session-id; Secure; HttpOnly", &login_url);
+
+        let cookie = credential_from_jar(&jar)
+            .unwrap()
+            .expect("cookies scoped to the login path must be found");
+        assert!(cookie.as_str().contains("hy_user=user-id"));
+        assert!(cookie.as_str().contains("token=session-id"));
+    }
+
+    #[test]
+    fn ignores_a_jar_without_a_complete_login_cookie() {
+        let jar = Jar::default();
+        assert!(credential_from_jar(&jar).unwrap().is_none());
+
+        let login_url = Url::parse(YUANBAO_LOGIN_URL).unwrap();
+        jar.add_cookie_str("hy_user=user-id; Path=/; Secure", &login_url);
+        assert!(credential_from_jar(&jar).unwrap().is_none());
+    }
+
+    #[test]
     fn maps_wrapped_login_errors_without_dumping_payloads() {
-        let value = serde_json::json!({
+        use serde_json::json;
+
+        let value = json!({
             "error": {"code": "400", "message": "登入碼無效"}
         });
-        assert_eq!(login_response_error(&value).as_deref(), Some("登入碼無效"));
-        assert!(login_response_error(&serde_json::json!({"code": 0, "data": {}})).is_none());
-        assert!(login_response_error(&serde_json::json!({"error": null})).is_none());
+        assert!(matches!(
+            login_response_error(&value),
+            Some(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+        ));
+        assert!(login_response_error(&json!({"code": 0, "data": {}})).is_none());
+        assert!(login_response_error(&json!({"error": null})).is_none());
+        assert!(login_response_error(&json!({"error": {"code": 0}})).is_none());
+    }
+
+    #[test]
+    fn an_upstream_login_failure_is_not_reported_as_a_network_error() {
+        use serde_json::json;
+
+        assert!(matches!(
+            login_response_error(&json!({"code": 500, "message": "系統繁忙"})),
+            Some(Error::PlatformUnavailable(message)) if message == "系統繁忙"
+        ));
+        assert!(matches!(
+            login_response_error(&json!({"code": 500})),
+            Some(Error::PlatformUnavailable(message))
+                if message == "元寶登入失敗，請稍後重試"
+        ));
+        assert!(matches!(
+            login_response_error(&json!({"error": {"message": "登入碼無效"}})),
+            Some(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+        ));
+    }
+
+    #[test]
+    fn explains_a_confirmed_scan_without_a_login_cookie() {
+        use serde_json::json;
+
+        let unregistered = json!({"data": {"registrered": false}});
+        assert!(matches!(
+            missing_cookie_error(&unregistered),
+            Error::PlatformUnavailable(message) if message.contains("尚未完成元寶帳號註冊")
+        ));
+
+        let needs_identity = json!({"data": {"subToken": "sub-token"}});
+        assert!(matches!(
+            missing_cookie_error(&needs_identity),
+            Error::PlatformUnavailable(message) if message.contains("選擇登入身分")
+        ));
+
+        assert!(matches!(
+            missing_cookie_error(&json!({"code": 0})),
+            Error::PlatformUnavailable(message) if message.contains("未拿到元寶登入 Cookie")
+        ));
+    }
+
+    #[test]
+    fn classifies_poll_statuses() {
+        assert_eq!(remembered_status(408), Some(NO_LAST_STATUS));
+        assert_eq!(remembered_status(404), Some(404));
+        assert_eq!(remembered_status(403), Some(403));
+        for status in [402, 405, 500, 503] {
+            assert_eq!(remembered_status(status), None, "{status}");
+        }
+
+        let state = |status| poll_state_from(status, None);
+        assert!(matches!(
+            state(408),
+            Ok(PollState::Qr(QrPollStatus::WaitingScan))
+        ));
+        assert!(matches!(
+            state(404),
+            Ok(PollState::Qr(QrPollStatus::WaitingConfirm))
+        ));
+        assert!(matches!(
+            state(403),
+            Ok(PollState::Qr(QrPollStatus::Cancelled))
+        ));
+        assert!(matches!(
+            state(402),
+            Ok(PollState::Qr(QrPollStatus::Expired))
+        ));
+        assert!(matches!(
+            poll_state_from(405, Some("code_123".to_owned())),
+            Ok(PollState::Confirmed(code)) if code == "code_123"
+        ));
+        assert!(matches!(
+            poll_state_from(405, Some(String::new())),
+            Err(Error::UpstreamChanged)
+        ));
+        // An abnormal state is upstream's answer, not a transport failure.
+        assert!(matches!(
+            state(500),
+            Err(Error::PlatformUnavailable(message))
+                if message == "QR Code 狀態異常，請重新執行登入"
+        ));
+        assert!(matches!(state(503), Err(Error::UpstreamChanged)));
+    }
+
+    fn unreadable() -> PollOutcome {
+        PollOutcome::Unreadable(Error::UpstreamChanged)
+    }
+
+    fn is_retry(decision: PollDecision) -> bool {
+        matches!(decision, PollDecision::Continue { .. })
+    }
+
+    #[test]
+    fn tracker_stops_immediately_at_terminal_outcomes() {
+        let interval = Duration::from_secs(1);
+        let mut tracker = PollTracker::default();
+
+        let cookie = CookieCredential::new("hy_user=u; token=t").unwrap();
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::Success(cookie)), interval),
+            PollDecision::Stop(Ok(_))
+        ));
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::Expired), interval),
+            PollDecision::Stop(Err(Error::PlatformUnavailable(message)))
+                if message == "QR Code 已過期，請重新執行登入"
+        ));
+        assert!(matches!(
+            tracker.decide(
+                PollOutcome::ExchangeFailed(Error::PlatformUnavailable("登入碼無效".into())),
+                interval
+            ),
+            PollDecision::Stop(Err(Error::PlatformUnavailable(message)))
+                if message == "登入碼無效"
+        ));
+    }
+
+    #[test]
+    fn tracker_retries_unreadable_polls_only_up_to_the_consecutive_cap() {
+        let interval = Duration::from_millis(5);
+
+        // In a row: every poll before the cap is retried, the one at the cap
+        // is returned as the final error.
+        let mut tracker = PollTracker::default();
+        for failure in 1..MAX_CONSECUTIVE_POLL_FAILURES {
+            assert!(
+                is_retry(tracker.decide(unreadable(), interval)),
+                "failure {failure} should be retried"
+            );
+        }
+        assert!(matches!(
+            tracker.decide(PollOutcome::Unreadable(Error::Network("last".into())), interval),
+            PollDecision::Stop(Err(Error::Network(message))) if message == "last"
+        ));
+
+        // Interleaved with readable states, unreadable polls never add up.
+        let mut tracker = PollTracker::default();
+        for _ in 0..MAX_CONSECUTIVE_POLL_FAILURES {
+            assert!(matches!(
+                tracker.decide(unreadable(), interval),
+                PollDecision::Continue {
+                    delay,
+                    event: Some(_)
+                } if delay == interval
+            ));
+            assert!(is_retry(tracker.decide(
+                PollOutcome::Status(QrPollStatus::WaitingScan),
+                interval
+            )));
+        }
+    }
+
+    #[test]
+    fn tracker_polls_quickly_while_waiting_for_a_confirmation() {
+        let interval = Duration::from_secs(1);
+        let mut tracker = PollTracker::default();
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::WaitingScan), interval),
+            PollDecision::Continue {
+                delay,
+                event: None
+            } if delay == interval
+        ));
+        // The scan is logged once.
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::WaitingConfirm), interval),
+            PollDecision::Continue {
+                delay,
+                event: Some(_)
+            } if delay == CONFIRM_POLL_INTERVAL
+        ));
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::WaitingConfirm), interval),
+            PollDecision::Continue {
+                delay,
+                event: None
+            } if delay == CONFIRM_POLL_INTERVAL
+        ));
+        assert!(matches!(
+            tracker.decide(PollOutcome::Status(QrPollStatus::Cancelled), interval),
+            PollDecision::Continue {
+                delay,
+                event: Some(_)
+            } if delay == interval
+        ));
+    }
+
+    #[test]
+    fn tracker_reports_the_last_unreadable_poll_at_the_deadline() {
+        let interval = Duration::from_secs(1);
+        // The prefix comes from the variant, so this also pins the variant.
+        const SCAN_TIMEOUT: &str = "平台暫不可用：QR Code 掃描逾時";
+
+        let mut tracker = PollTracker::default();
+        assert_eq!(tracker.deadline_error().to_string(), SCAN_TIMEOUT);
+
+        // A deadline reached right after an unreadable poll is explained by it.
+        let mut tracker = PollTracker::default();
+        tracker.decide(unreadable(), interval);
+        assert_eq!(
+            tracker.deadline_error().to_string(),
+            "上游介面結構可能已經變化"
+        );
+        // Reporting it consumes it.
+        assert_eq!(tracker.deadline_error().to_string(), SCAN_TIMEOUT);
+
+        // A later readable state clears the earlier failure.
+        let mut tracker = PollTracker::default();
+        tracker.decide(unreadable(), interval);
+        tracker.decide(PollOutcome::Status(QrPollStatus::WaitingScan), interval);
+        assert_eq!(tracker.deadline_error().to_string(), SCAN_TIMEOUT);
+    }
+
+    const INTERVAL: Duration = Duration::from_millis(1);
+    const SPARE_TIME: Duration = Duration::from_secs(30);
+
+    /// Drives `wait_for_login` with one outcome per attempt.
+    async fn run_scripted(
+        script: impl Fn(usize) -> PollOutcome,
+        overall_timeout: Duration,
+    ) -> (Result<CookieCredential>, usize) {
+        let attempts = AtomicUsize::new(0);
+        let attempts = &attempts;
+        let script = &script;
+        let result = wait_for_login(
+            || async move { script(attempts.fetch_add(1, Ordering::Relaxed)) },
+            INTERVAL,
+            overall_timeout,
+        )
+        .await;
+        (result, attempts.load(Ordering::Relaxed))
+    }
+
+    #[tokio::test]
+    async fn wait_rides_out_an_unreadable_poll() {
+        let cookie = CookieCredential::new("hy_user=u; token=t").unwrap();
+        let expected = cookie.as_str().to_owned();
+        let (result, attempts) = run_scripted(
+            |attempt| match attempt {
+                0 => unreadable(),
+                1 => PollOutcome::Status(QrPollStatus::WaitingScan),
+                _ => PollOutcome::Status(QrPollStatus::Success(cookie.clone())),
+            },
+            SPARE_TIME,
+        )
+        .await;
+        assert_eq!(result.unwrap().as_str(), expected);
+        assert_eq!(attempts, 3);
+    }
+
+    #[tokio::test]
+    async fn wait_gives_up_after_consecutive_unreadable_polls() {
+        let (result, attempts) = run_scripted(|_| unreadable(), SPARE_TIME).await;
+        assert!(matches!(result, Err(Error::UpstreamChanged)));
+        assert_eq!(
+            attempts,
+            usize::try_from(MAX_CONSECUTIVE_POLL_FAILURES).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_keeps_going_while_failures_are_not_consecutive() {
+        // Far more unreadable polls than the cap, but never two in a row.
+        let (result, attempts) = run_scripted(
+            |attempt| match attempt {
+                29 => PollOutcome::Status(QrPollStatus::Expired),
+                attempt if attempt % 2 == 0 => unreadable(),
+                _ => PollOutcome::Status(QrPollStatus::WaitingScan),
+            },
+            SPARE_TIME,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::PlatformUnavailable(message))
+                if message == "QR Code 已過期，請重新執行登入"
+        ));
+        assert_eq!(attempts, 30);
+    }
+
+    #[tokio::test]
+    async fn wait_returns_the_last_error_when_the_deadline_passes() {
+        let attempts = AtomicUsize::new(0);
+        let attempts = &attempts;
+        let result = wait_for_login(
+            || async move {
+                if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+                    unreadable()
+                } else {
+                    // Hangs like a request that never gets a response.
+                    std::future::pending::<PollOutcome>().await
+                }
+            },
+            INTERVAL,
+            Duration::from_millis(40),
+        )
+        .await;
+        assert!(matches!(result, Err(Error::UpstreamChanged)), "{result:?}");
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn wait_times_out_when_nobody_scans() {
+        let (result, _) = run_scripted(
+            |_| PollOutcome::Status(QrPollStatus::WaitingScan),
+            Duration::from_millis(40),
+        )
+        .await;
+        assert!(
+            matches!(
+                result,
+                Err(Error::PlatformUnavailable(ref message))
+                    if message == "QR Code 掃描逾時"
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_does_not_retry_a_failed_code_exchange() {
+        let (result, attempts) = run_scripted(
+            |_| PollOutcome::ExchangeFailed(Error::PlatformUnavailable("登入碼無效".into())),
+            SPARE_TIME,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+        ));
+        assert_eq!(attempts, 1);
     }
 
     #[test]
