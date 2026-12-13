@@ -1,0 +1,17 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "媒體欄位為空值",
+      "content": null,
+      "media": null
+    },
+    "video_info": {
+      "video_url": "http://tb-video.bdstatic.com/tieba-video/null-media.mp4?auth=1",
+      "thumbnail_url": "https://tiebapic.baidu.com/forum/thumb/null-media.jpg",
+      "video_width": 1280,
+      "video_height": 720,
+      "video_duration": 4
+    }
+  }
+}

@@ -74,7 +74,6 @@ pub(super) fn normalize_share_url(url: &Url) -> Result<NormalizedShareUrl> {
     })
 }
 
-/// Rejects a match that is actually the tail of another host or identifier.
 /// Validates the authority and upgrades `http` to HTTPS.
 fn normalize_https_url(url: &Url) -> Result<Url> {
     if !matches!(url.scheme(), "http" | "https") {

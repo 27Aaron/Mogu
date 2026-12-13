@@ -22,6 +22,10 @@ const MISSING_STRUCTURE_FIXTURE: &[u8] =
     include_bytes!("../../../tests/fixtures/tieba/missing_structure.json");
 const BAD_VIDEO_FALLBACK_FIXTURE: &[u8] =
     include_bytes!("../../../tests/fixtures/tieba/bad_video_fallback.json");
+const NULL_MEDIA_VIDEO_FIXTURE: &[u8] =
+    include_bytes!("../../../tests/fixtures/tieba/null_media_video.json");
+const NULL_MEDIA_TEXT_ONLY_FIXTURE: &[u8] =
+    include_bytes!("../../../tests/fixtures/tieba/null_media_text_only.json");
 
 const THREAD_URL: &str = "https://tieba.baidu.com/p/9939510114";
 
@@ -158,6 +162,23 @@ fn falls_back_to_images_when_the_video_url_is_unreviewed() {
 
 #[test]
 fn returns_media_unavailable_for_text_only_threads() {
+    let error = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
+        .expect_err("text-only thread has no media");
+    assert!(matches!(error, Error::MediaUnavailable));
+}
+
+#[test]
+fn explicit_null_arrays_behave_like_empty_ones() {
+    let post = build(NULL_MEDIA_VIDEO_FIXTURE, THREAD_URL, "9939510114").expect("null media");
+    assert_eq!(post.kind, ContentKind::Video);
+    assert_eq!(post.title.as_deref(), Some("媒體欄位為空值"));
+    assert!(post.content.is_none(), "null content has no text");
+    assert_eq!(post.media_sources().count(), 1);
+
+    // A null `media` list is simply "no images", not a malformed payload.
+    let error = build(NULL_MEDIA_TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
+        .expect_err("text-only thread has no media");
+    assert!(matches!(error, Error::MediaUnavailable));
     let error = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
         .expect_err("text-only thread has no media");
     assert!(matches!(error, Error::MediaUnavailable));

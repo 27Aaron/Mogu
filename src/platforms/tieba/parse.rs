@@ -1,6 +1,6 @@
 //! Map the Tieba thread API response into normalized posts.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::{
@@ -13,6 +13,18 @@ use crate::{
 use super::hosts::REVIEWED_MEDIA_HOSTS;
 
 const MAX_MEDIA_URL_LEN: usize = 4096;
+
+/// Deserializes a sequence, treating an absent key or an explicit `null` as
+/// empty. `#[serde(default)]` alone only covers the absent case, so a `null`
+/// array would otherwise fail the whole payload.
+fn empty_when_null<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let value = Option::<Vec<T>>::deserialize(deserializer)?;
+    Ok(value.unwrap_or_default())
+}
 
 /// Upstream error codes observed for a deleted or unavailable thread.
 const NOT_FOUND_CODES: &[i64] = &[4, 273, 350_008];
@@ -39,9 +51,9 @@ struct Thread {
 struct OriginThreadInfo {
     #[serde(default)]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_when_null")]
     content: Vec<ContentEntry>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_when_null")]
     media: Vec<MediaEntry>,
 }
 

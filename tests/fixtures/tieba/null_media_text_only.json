@@ -1,0 +1,10 @@
+{
+  "error_code": 0,
+  "thread": {
+    "origin_thread_info": {
+      "title": "只有文字且媒體欄位為空值",
+      "content": [{ "type": 0, "text": "這裡只有文字。" }],
+      "media": null
+    }
+  }
+}
