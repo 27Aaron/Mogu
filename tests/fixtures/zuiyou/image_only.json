@@ -1,0 +1,50 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "圖文貼文",
+      "imgs": [
+        {
+          "id": 1,
+          "w": 400,
+          "h": 300,
+          "urls": {
+            "360": {
+              "urls": ["https://web-f01.izuiyou.com/img/1-360.jpg"]
+            },
+            "origin": {
+              "urls": ["https://web-f01.izuiyou.com/img/1-origin.jpg"]
+            }
+          }
+        },
+        {
+          "id": 1,
+          "w": 400,
+          "h": 300,
+          "urls": {
+            "origin": {
+              "urls": ["https://web-f01.izuiyou.com/img/1-origin.jpg"]
+            }
+          }
+        },
+        {
+          "id": 2,
+          "urls": {
+            "540": {
+              "urls": ["https://web-f01.izuiyou.com/img/2-540.jpg"]
+            }
+          }
+        },
+        {
+          "id": 3,
+          "urls": {
+            "origin": {
+              "urls": ["https://tbfile.izuiyou.com/img/frame/id/3?w=540"]
+            }
+          }
+        }
+      ],
+      "videos": {}
+    }
+  }
+}

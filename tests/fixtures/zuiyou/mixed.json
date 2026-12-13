@@ -1,0 +1,67 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "混合貼文",
+      "imgs": [
+        {
+          "id": 2001,
+          "video": 1,
+          "w": 720,
+          "h": 1280,
+          "urls": {
+            "360": {
+              "urls": ["//web-f01.izuiyou.com/img/frame/id/2001?auth_key=1"]
+            }
+          }
+        },
+        {
+          "id": 2002,
+          "w": 1080,
+          "h": 1440,
+          "urls": {
+            "origin": {
+              "urls": ["http://web-f01.izuiyou.com/img/view/id/2002/sz/src?auth_key=2"]
+            }
+          }
+        },
+        {
+          "id": 2002,
+          "w": 1080,
+          "h": 1440,
+          "urls": {
+            "origin": {
+              "urls": ["http://web-f01.izuiyou.com/img/view/id/2002/sz/src?auth_key=2"]
+            }
+          }
+        },
+        {
+          "id": 2004,
+          "w": 100,
+          "h": 100,
+          "urls": {
+            "origin": {
+              "urls": ["https://unreviewed.example.com/2004.jpg"]
+            }
+          }
+        },
+        {
+          "id": 2003,
+          "w": 640,
+          "h": 480,
+          "urls": {
+            "540": {
+              "urls": ["https://tx2.a.yximgs.com/img/2003.jpg"]
+            }
+          }
+        }
+      ],
+      "videos": {
+        "2001": {
+          "url": "http://web-v01.izuiyou.com/zyvd/2001.mp4?auth_key=3",
+          "dur": 84
+        }
+      }
+    }
+  }
+}

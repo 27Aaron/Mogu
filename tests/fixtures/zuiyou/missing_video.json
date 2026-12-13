@@ -1,0 +1,20 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "缺少影片",
+      "imgs": [
+        {
+          "id": 9,
+          "video": 1,
+          "urls": {
+            "360": {
+              "urls": ["https://web-f01.izuiyou.com/frame.jpg"]
+            }
+          }
+        }
+      ],
+      "videos": {}
+    }
+  }
+}

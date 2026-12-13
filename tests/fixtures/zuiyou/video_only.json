@@ -1,0 +1,19 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "影片貼文",
+      "imgs": [],
+      "videos": {
+        "3002": {
+          "url": "http://web-v01.izuiyou.com/zyvd/a.mp4?auth_key=1",
+          "dur": 12
+        },
+        "3001": {
+          "url": "https://jsmov2.a.yximgs.com/b.mp4",
+          "dur": 15
+        }
+      }
+    }
+  }
+}

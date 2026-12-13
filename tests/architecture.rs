@@ -9,7 +9,7 @@ use mogu::{
     PLATFORM_SPECS, PlatformId, REVIEWED_BILIBILI_MEDIA_HOSTS, REVIEWED_COOLAPK_MEDIA_HOSTS,
     REVIEWED_DOUYIN_MEDIA_HOSTS, REVIEWED_JANDAN_MEDIA_HOSTS, REVIEWED_PIPIX_MEDIA_HOSTS,
     REVIEWED_TIEBA_MEDIA_HOSTS, REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS,
-    REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
+    REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS, REVIEWED_ZUIYOU_MEDIA_HOSTS,
 };
 
 const REQUIRED_MODULES: &[&str] = &[
@@ -77,6 +77,7 @@ fn reviewed_media_hosts_are_sorted() {
             PlatformId::WeixinChannels,
             REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS,
         ),
+        (PlatformId::Zuiyou, REVIEWED_ZUIYOU_MEDIA_HOSTS),
     ] {
         let mut sorted = hosts.to_vec();
         sorted.sort_unstable();

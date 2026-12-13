@@ -24,6 +24,7 @@
 | 貼吧 | `tieba` | 影片 / 圖片集 + Markdown 正文 | 公開帖子頁，無需登入 |
 | 微信公眾號文章 | `weixin_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
 | 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE` |
+| 最右 | `zuiyou` | 影片 / 圖片集 / 混合媒體 | 公開分享 API，無需登入 |
 
 對於 `coolapk`、`jandan`、`tieba` 與 `weixin_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
 
