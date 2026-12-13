@@ -45,7 +45,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   msrv:
-    name: MSRV (1.97.0)
+    name: MSRV (1.99.1)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -54,7 +54,7 @@ jobs:
       # The MSRV pin is an action input so Dependabot does not bump it.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.97.0
+          toolchain: 1.99.1
 
       - uses: Swatinem/rust-cache@v2
 
