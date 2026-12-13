@@ -47,13 +47,17 @@ test-wechat:
 test-wechat-article:
     cargo test --locked --test wechat_article -- --ignored --nocapture
 
+# Ignored live test; set JANDAN_URL to a public post link with images.
+test-jandan:
+    cargo test --locked --test jandan -- --ignored --nocapture
+
 test-douyin:
     cargo test --locked --test douyin -- --ignored --nocapture
 
 test-bilibili:
     cargo test --locked --test bilibili -- --ignored --nocapture
 
-test-live: test-wechat test-wechat-article test-douyin test-bilibili
+test-live: test-wechat test-wechat-article test-jandan test-douyin test-bilibili
 
 # Builds
 

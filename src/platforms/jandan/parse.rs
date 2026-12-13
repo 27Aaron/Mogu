@@ -1,0 +1,199 @@
+//! Map Jandan post HTML into normalized posts.
+
+use std::sync::{Arc, Mutex};
+
+use htmd::{
+    HtmlToMarkdown,
+    element_handler::{Element, HandlerResult, Handlers},
+};
+use scraper::{ElementRef, Html, Selector};
+use url::Url;
+
+use crate::{
+    Error, PlatformId, Result,
+    media::host::is_reviewed_https_url,
+    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+};
+
+use super::hosts::REVIEWED_MEDIA_HOSTS;
+
+const MAX_TITLE_FALLBACK_CHARS: usize = 80;
+
+pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Result<ResolvedPost> {
+    let document = Html::parse_document(html);
+    let container = find_content_container(&document).ok_or(Error::UpstreamChanged)?;
+
+    let title = article_title(&document, container);
+    let (content, image_urls) = article_body(container, &canonical_url);
+    if image_urls.is_empty() {
+        return Err(Error::MediaUnavailable);
+    }
+
+    let cover_url = image_urls.first().cloned();
+    let images = image_urls.into_iter().map(image_source).collect::<Vec<_>>();
+    let post = ResolvedPost::new_image_set(
+        PlatformId::Jandan,
+        post_id,
+        canonical_url,
+        title,
+        cover_url,
+        images,
+    )?;
+    Ok(post.with_content(content))
+}
+
+fn find_content_container(document: &Html) -> Option<ElementRef<'_>> {
+    let selector =
+        Selector::parse(".post-content").expect("constant content selector must compile");
+    document.select(&selector).next()
+}
+
+fn article_title(document: &Html, container: ElementRef<'_>) -> Option<String> {
+    let heading_selector = Selector::parse("h1").expect("constant heading selector must compile");
+    let heading = document
+        .select(&heading_selector)
+        .next()
+        .and_then(|element| {
+            let text = element.text().collect::<String>();
+            normalize_whitespace(&text)
+        });
+
+    match heading {
+        Some(heading) if !is_post_number(&heading) => Some(heading),
+        Some(heading) => first_content_line(container).or(Some(heading)),
+        None => first_content_line(container),
+    }
+}
+
+/// Topic posts use `No.<id>` as the visible heading, which is not a title.
+fn is_post_number(title: &str) -> bool {
+    let Some(rest) = title.strip_prefix("No.") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn first_content_line(container: ElementRef<'_>) -> Option<String> {
+    let text = container.text().collect::<Vec<_>>().join("\n");
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| {
+            let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            collapsed.chars().take(MAX_TITLE_FALLBACK_CHARS).collect()
+        })
+}
+
+/// Converts the post body to Markdown and collects reviewed images in document
+/// order. Inline image links let the downloader rewrite them to local files.
+fn article_body(container: ElementRef<'_>, base_url: &Url) -> (Option<String>, Vec<Url>) {
+    let images = Arc::new(Mutex::new(Vec::<Url>::new()));
+    let handler_images = Arc::clone(&images);
+    let base_url = base_url.clone();
+    let converter = HtmlToMarkdown::builder()
+        .skip_tags(vec!["script", "style"])
+        .add_handler(
+            vec!["img"],
+            move |_handlers: &dyn Handlers, element: &Element<'_>| -> Option<HandlerResult> {
+                let url =
+                    ["data-src", "data-original", "src"]
+                        .into_iter()
+                        .find_map(|attribute| {
+                            element
+                                .node
+                                .attr(attribute)
+                                .as_deref()
+                                .and_then(|raw| reviewed_media_url(raw, &base_url))
+                        })?;
+                let mut images = handler_images.lock().ok()?;
+                if !images.iter().any(|existing| existing == &url) {
+                    images.push(url.clone());
+                }
+                Some(format!("![图片]({url})").into())
+            },
+        )
+        .build();
+
+    let markdown = converter.convert(container.inner_html());
+    let image_urls = images
+        .lock()
+        .map(|images| images.clone())
+        .unwrap_or_default();
+    let content = markdown
+        .ok()
+        .map(|markdown| normalize_markdown(&markdown))
+        .filter(|content| !content.is_empty());
+    (content, image_urls)
+}
+
+/// Collapses excess blank lines while preserving Markdown block structure.
+fn normalize_markdown(raw: &str) -> String {
+    let mut normalized = String::with_capacity(raw.len());
+    let mut blank_lines = 0;
+    for line in raw.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            blank_lines += 1;
+            if blank_lines > 1 {
+                continue;
+            }
+        } else {
+            blank_lines = 0;
+        }
+        if !normalized.is_empty() {
+            normalized.push('\n');
+        }
+        normalized.push_str(line);
+    }
+    normalized.trim().to_owned()
+}
+
+/// Resolves relative and protocol-relative media URLs against the post page,
+/// upgrades plain HTTP, and checks the reviewed allowlist. Only the host is
+/// logged; full media URLs stay private.
+fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 4096 {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("data:") || lower.starts_with("javascript:") {
+        return None;
+    }
+
+    let mut url = base.join(raw).ok()?;
+    if url.scheme() == "http" {
+        url.set_scheme("https").ok()?;
+    }
+    url.set_fragment(None);
+    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
+        return None;
+    }
+    if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
+        if let Some(host) = url.host_str() {
+            tracing::debug!(host, "skipping unreviewed Jandan media host");
+        }
+        return None;
+    }
+    Some(url)
+}
+
+fn image_source(url: Url) -> MediaSource {
+    MediaSource {
+        url,
+        codec: VideoCodec::Unknown,
+        provenance: MediaSourceKind::Direct,
+        width: None,
+        height: None,
+        size_hint: None,
+        decode_key: None,
+        label: None,
+        bitrate_bps: None,
+    }
+}
+
+fn normalize_whitespace(raw: &str) -> Option<String> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!normalized.is_empty()).then_some(normalized)
+}
