@@ -39,9 +39,13 @@ doc-all:
 # Matches the core GitHub Actions check job.
 check: fmt-check clippy clippy-lib test test-lib doc doc-all
 
-# Ignored live tests; WeChat requires YUANBAO_COOKIE.
+# Ignored live tests; WeChat Channels requires YUANBAO_COOKIE.
 test-wechat:
     cargo test --locked --test wechat -- --ignored --nocapture
+
+# Ignored live test; set WECHAT_ARTICLE_URL to a public article link.
+test-wechat-article:
+    cargo test --locked --test wechat_article -- --ignored --nocapture
 
 test-douyin:
     cargo test --locked --test douyin -- --ignored --nocapture
@@ -49,7 +53,7 @@ test-douyin:
 test-bilibili:
     cargo test --locked --test bilibili -- --ignored --nocapture
 
-test-live: test-wechat test-douyin test-bilibili
+test-live: test-wechat test-wechat-article test-douyin test-bilibili
 
 # Builds
 
