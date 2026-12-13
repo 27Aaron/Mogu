@@ -65,7 +65,7 @@ mogu platforms --check
 mogu doctor
 ```
 
-`download` writes files as `{Platform}_{slug}.{ext}` and reuses complete local files by default; pass `--force` to download again. For article platforms it also writes a Markdown sidecar with local image links.
+`download` writes files as `{Platform}_{slug}.{ext}` and reuses complete local files by default; pass `--force` to download again. Image sets and mixed posts save one file per media item, and a video keeps trying its fallback sources until one succeeds. A transfer in progress lives in a `.{hash}.part` file and only takes its final name once it is complete, so an interrupted run never leaves a truncated file under a finished name. In non-interactive mode `download` prints one `saved:` or `exists:` line per file; the full source list with media URLs is what `resolve` reports. For article platforms it also writes a Markdown sidecar with local image links.
 
 ## Credentials
 

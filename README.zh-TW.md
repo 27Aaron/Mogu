@@ -65,7 +65,7 @@ mogu platforms --check
 mogu doctor
 ```
 
-`download` 預設依 `{Platform}_{slug}.{ext}` 命名，並會重複使用已完整下載的本機檔案；使用 `--force` 可強制重新下載。文章類平台還會額外產生帶本機圖片連結的 Markdown 檔案。
+`download` 預設依 `{Platform}_{slug}.{ext}` 命名，並會重複使用已完整下載的本機檔案；使用 `--force` 可強制重新下載。圖片集與混合媒體會依媒體項目各存一個檔案，影片會依序嘗試備用來源直到成功為止。下載中的檔案先寫入 `.{hash}.part`，完成後才改為最終檔名，因此中斷的下載不會留下掛著完整檔名的殘缺檔案。非互動模式下 `download` 每個檔案只輸出一行 `saved:` 或 `exists:`；含媒體網址的完整來源列表請使用 `resolve`。文章類平台還會額外產生帶本機圖片連結的 Markdown 檔案。
 
 ## 憑證
 
