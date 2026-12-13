@@ -14,7 +14,6 @@ mod tests;
 use super::PlatformSpec;
 use crate::PlatformId;
 
-pub(crate) use decrypt::PrefixXor;
 pub use decrypt::decrypt_file_prefix;
 pub use hosts::{REVIEWED_MEDIA_HOSTS, REVIEWED_WECHAT_MEDIA_HOSTS, download_identity};
 pub use login::{
@@ -30,4 +29,5 @@ pub const SPEC: PlatformSpec = PlatformSpec::new(
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,
+    Some(decrypt::decrypt_prefix_owned),
 );

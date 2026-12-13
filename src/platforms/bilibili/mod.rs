@@ -26,4 +26,5 @@ pub const SPEC: PlatformSpec = PlatformSpec::new(
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,
+    None,
 );
