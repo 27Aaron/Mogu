@@ -27,16 +27,18 @@ mod.rs -> PlatformSpec -> 路由比對 + 能力說明 + 下載主機白名單/�
 ## 註冊清單
 
 1. 在 `PlatformId` 增加列舉值，並同步 `ALL`。`as_str`、`display_name`、
-   `default_title` 等 `match` 由編譯器強制補齊。
+   `default_title` 等 `match` 由編譯器強制補齊；列舉值、`ALL`、`Platform`
+   與相關 `match` 一律依 `as_str` 字母序排列。
 2. 在 `platforms/mod.rs` 匯出模組與 Resolver，把 `SPEC` 加入
    `PLATFORM_SPECS` 與 `platform_spec`。`PLATFORM_SPECS` 的順序由
-   `registry_covers_every_platform_in_match_order` 檢查。
+   `registry_covers_every_platform_in_match_order` 檢查，並同樣依
+   `as_str` 字母序排列。
 3. 在 `MoguBuilder` 增加建構方法；決定是否加入 `Mogu::new` 與 CLI
-   預設設定。
+   預設設定，並維持相同的字母序。
 4. 在 `lib.rs` 匯出需要公開的 Resolver 與相容常數。
 5. 為 `share.rs` 寫接受/拒絕用例，為 `parse.rs` 提交去識別化的 fixture；真實
    網路測試維持 `#[ignore]`。
-6. 更新 README 平台列表並執行 `just check`。
+6. 更新 `README.md` 與 `README.zh-TW.md` 的平台列表並執行 `just check`。
 
 下載器無需增加平台 `match`：只要 `SPEC` 中的主機白名單與請求身分正確，
 `Mogu::media_downloader_for` 會自動使用它們。

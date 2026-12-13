@@ -19,75 +19,75 @@ pub(crate) fn format_title(title: Option<&str>, fallback: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlatformId {
-    #[serde(rename = "wechat")]
-    Wechat,
-    #[serde(rename = "douyin")]
-    Douyin,
     #[serde(rename = "bilibili")]
     Bilibili,
-    #[serde(rename = "wechat_article")]
-    WechatArticle,
+    #[serde(rename = "douyin")]
+    Douyin,
     #[serde(rename = "jandan")]
     Jandan,
+    #[serde(rename = "wechat")]
+    Wechat,
+    #[serde(rename = "wechat_article")]
+    WechatArticle,
 }
 
 impl PlatformId {
     pub const ALL: [Self; 5] = [
-        Self::Wechat,
-        Self::Douyin,
         Self::Bilibili,
-        Self::WechatArticle,
+        Self::Douyin,
         Self::Jandan,
+        Self::Wechat,
+        Self::WechatArticle,
     ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Wechat => "wechat",
-            Self::Douyin => "douyin",
             Self::Bilibili => "bilibili",
-            Self::WechatArticle => "wechat_article",
+            Self::Douyin => "douyin",
             Self::Jandan => "jandan",
+            Self::Wechat => "wechat",
+            Self::WechatArticle => "wechat_article",
         }
     }
 
     /// Filename prefix such as `Wechat` or `Douyin`.
     pub const fn file_prefix(self) -> &'static str {
         match self {
-            Self::Wechat => "Wechat",
-            Self::Douyin => "Douyin",
             Self::Bilibili => "Bilibili",
-            Self::WechatArticle => "WechatArticle",
+            Self::Douyin => "Douyin",
             Self::Jandan => "Jandan",
+            Self::Wechat => "Wechat",
+            Self::WechatArticle => "WechatArticle",
         }
     }
 
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Wechat => "微信视频号",
-            Self::Douyin => "抖音",
             Self::Bilibili => "哔哩哔哩",
-            Self::WechatArticle => "微信公众号",
+            Self::Douyin => "抖音",
             Self::Jandan => "煎蛋",
+            Self::Wechat => "微信视频号",
+            Self::WechatArticle => "微信公众号",
         }
     }
 
     pub const fn default_title(self) -> &'static str {
         match self {
-            Self::Wechat => "微信视频号视频",
-            Self::Douyin => "抖音视频",
             Self::Bilibili => "哔哩哔哩视频",
-            Self::WechatArticle => "微信公众号文章",
+            Self::Douyin => "抖音视频",
             Self::Jandan => "煎蛋文章",
+            Self::Wechat => "微信视频号视频",
+            Self::WechatArticle => "微信公众号文章",
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "wechat" => Some(Self::Wechat),
-            "douyin" => Some(Self::Douyin),
             "bilibili" => Some(Self::Bilibili),
-            "wechat_article" => Some(Self::WechatArticle),
+            "douyin" => Some(Self::Douyin),
             "jandan" => Some(Self::Jandan),
+            "wechat" => Some(Self::Wechat),
+            "wechat_article" => Some(Self::WechatArticle),
             _ => None,
         }
     }

@@ -1,0 +1,91 @@
+# Mogu
+
+[English](./README.md) | **繁體中文**
+
+用於解析社群媒體分享連結並下載對應媒體的 Rust 函式庫與命令列工具（`mogu`）。
+
+## 功能
+
+- 解析各平台分享文字或標準連結。
+- 透過統一的安全下載器下載影片、圖片集與文章圖片。
+- 將文章正文儲存為 Markdown，並把圖片連結改寫為本機檔案。
+- 輸出結構化 JSON，便於腳本與管線處理。
+- 登入憑證僅儲存在權限受限的 `.env.local`。
+
+## 支援的平台
+
+| 平台 | ID | 內容 | 說明 |
+| --- | --- | --- | --- |
+| 嗶哩嗶哩 | `bilibili` | 影片 | 登入 Cookie 可解鎖更高畫質 |
+| 抖音 | `douyin` | 影片 / 圖片集 | 簽名行動端 API，上游變更時可能失效 |
+| 煎蛋 | `jandan` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
+| 微信視頻號 | `wechat` | 影片 | 需要 `YUANBAO_COOKIE` |
+| 微信公眾號文章 | `wechat_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
+
+對於 `jandan` 與 `wechat_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
+
+## 環境需求
+
+- Nix（推薦）或 Rust 1.99.1+
+- 媒體探測需要 `ffprobe`，`nix develop` 已提供
+
+## 快速開始
+
+```bash
+nix develop
+just check          # fmt + clippy + 測試 + 文件（與 CI check job 一致）
+just resolve '<分享文字>'
+just download '<分享文字>'
+```
+
+## 使用方式
+
+```bash
+# 解析分享連結或貼上的分享文字
+mogu resolve 'https://www.bilibili.com/video/BV1GJ411x7h7'
+mogu resolve --json '<分享文字>'
+
+# 下載到 ./downloads，或指定輸出目錄
+mogu download '<分享文字>'
+mogu download --output ./media '<分享文字>'
+
+# 依 resolve 的序號選擇媒體來源，或只下載第一張圖片
+mogu download --source 0 '<分享文字>'
+mogu download --first-only '<分享文字>'
+
+# 查看已註冊平台與本機憑證狀態
+mogu platforms
+mogu platforms --check
+mogu doctor
+```
+
+`download` 預設依 `{Platform}_{slug}.{ext}` 命名，並會重複使用已完整下載的本機檔案；使用 `--force` 可強制重新下載。文章類平台還會額外產生帶本機圖片連結的 Markdown 檔案。
+
+## 憑證
+
+掃描 QR Code 登入會把憑證儲存到權限受限的 `.env.local`。也可以直接設定 `YUANBAO_COOKIE` / `BILIBILI_COOKIE`：
+
+```bash
+mogu bilibili login            # 掃描 -> BILIBILI_COOKIE
+mogu wechat login              # 掃描 -> YUANBAO_COOKIE
+mogu bilibili status && mogu wechat status
+```
+
+## 開發
+
+```bash
+nix develop
+just check
+cargo test --locked <name>
+just test-live                 # 標記為 ignore 的真實網路測試；所需環境變數請見 Justfile
+```
+
+新增平台時請參閱[平台適配器指南](./docs/adding-platform.md)。
+
+## 致謝
+
+- [ParseHub](https://github.com/z-mio/ParseHub)
+
+## 授權條款
+
+[MIT](./LICENSE)

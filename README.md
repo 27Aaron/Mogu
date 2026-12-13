@@ -1,16 +1,35 @@
 # Mogu
 
+**English** | [繁體中文](./README.zh-TW.md)
+
 Rust library and CLI (`mogu`) for resolving social-media share links and downloading the linked media.
 
-| Platform | Content | Notes |
-| --- | --- | --- |
-| WeChat Channels (`wechat`) | Video | Requires `YUANBAO_COOKIE` |
-| WeChat Official Account articles (`wechat_article`) | Image sets + Markdown text | Public article page; no login |
-| Jandan (`jandan`) | Image sets + Markdown text | Public article page; no login |
-| Douyin (`douyin`) | Video / image sets | Signed mobile API; may break when upstream changes |
-| Bilibili (`bilibili`) | Video | A login cookie unlocks higher quality |
+## Features
 
-For `wechat_article` and `jandan`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
+- Resolve share text or canonical URLs for every supported platform.
+- Download videos, image sets, and article images through one secure downloader.
+- Save article bodies as Markdown with local image links.
+- Emit structured JSON for scripts and pipelines.
+- Keep login credentials in a private `.env.local`.
+
+## Supported platforms
+
+| Platform | ID | Content | Notes |
+| --- | --- | --- | --- |
+| Bilibili | `bilibili` | Video | A login cookie unlocks higher quality |
+| Douyin | `douyin` | Video / image sets | Signed mobile API; may break when upstream changes |
+| Jandan | `jandan` | Image sets + Markdown text | Public article page; no login |
+| WeChat Channels | `wechat` | Video | Requires `YUANBAO_COOKIE` |
+| WeChat Official Account articles | `wechat_article` | Image sets + Markdown text | Public article page; no login |
+
+For `jandan` and `wechat_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
+
+## Requirements
+
+- Nix (recommended) or Rust 1.99.1+
+- `ffprobe` for media probing, provided by `nix develop`
+
+## Quick start
 
 ```bash
 nix develop
@@ -19,15 +38,49 @@ just resolve '<share text>'
 just download '<share text>'
 ```
 
-QR login stores credentials in `.env.local`. You can also set `YUANBAO_COOKIE` / `BILIBILI_COOKIE` directly:
+## Usage
 
 ```bash
-mogu wechat login              # QR scan -> YUANBAO_COOKIE
-mogu bilibili login            # QR scan -> BILIBILI_COOKIE
-mogu wechat status && mogu bilibili status
+# Resolve a share link or pasted share text.
+mogu resolve 'https://www.bilibili.com/video/BV1GJ411x7h7'
+mogu resolve --json '<share text>'
+
+# Download to ./downloads, or choose an output directory.
+mogu download '<share text>'
+mogu download --output ./media '<share text>'
+
+# Pick a source by its resolve index, or download only the first image.
+mogu download --source 0 '<share text>'
+mogu download --first-only '<share text>'
+
+# Inspect registered platforms and local credential state.
+mogu platforms
+mogu platforms --check
+mogu doctor
 ```
 
-See [the platform adapter guide](./docs/adding-platform.md).
+`download` writes files as `{Platform}_{slug}.{ext}` and reuses complete local files by default; pass `--force` to download again. For article platforms it also writes a Markdown sidecar with local image links.
+
+## Credentials
+
+QR login stores credentials in `.env.local` with private permissions. You can also set `YUANBAO_COOKIE` / `BILIBILI_COOKIE` directly:
+
+```bash
+mogu bilibili login            # QR scan -> BILIBILI_COOKIE
+mogu wechat login              # QR scan -> YUANBAO_COOKIE
+mogu bilibili status && mogu wechat status
+```
+
+## Development
+
+```bash
+nix develop
+just check
+cargo test --locked <name>
+just test-live                 # ignored live tests; see the Justfile for required env vars
+```
+
+See [the platform adapter guide](./docs/adding-platform.md) when adding a platform.
 
 ## Acknowledgements
 
