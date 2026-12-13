@@ -1,0 +1,288 @@
+//! Map Coolapk post HTML into normalized posts.
+
+use std::sync::{Arc, Mutex};
+
+use htmd::{
+    HtmlToMarkdown,
+    element_handler::{Element, HandlerResult, Handlers},
+};
+use scraper::{ElementRef, Html, Selector};
+use url::Url;
+
+use crate::{
+    Error, PlatformId, Result,
+    media::host::is_reviewed_https_url,
+    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+};
+
+use super::hosts::REVIEWED_MEDIA_HOSTS;
+
+const MAX_TITLE_FALLBACK_CHARS: usize = 80;
+const MAX_IMAGE_URL_LEN: usize = 4096;
+const MESSAGE_IMAGE_CLASS: &str = "message-image";
+
+pub(super) fn build_post(
+    html: &str,
+    canonical_url: Url,
+    post_id: String,
+    has_access_params: bool,
+) -> Result<ResolvedPost> {
+    let document = Html::parse_document(html);
+
+    // Article-style posts carry a title and a dedicated article body.
+    if let Some(title) = element_text(&document, ".message-title") {
+        let Some(container) = select_first(&document, ".feed-article-message") else {
+            return Err(missing_content_error(has_access_params));
+        };
+        let (content, images) = markdown_body(container, &canonical_url, true);
+        return finish_post(canonical_url, post_id, Some(title), content, images);
+    }
+
+    // Short posts have a feed message and a separate image group.
+    let feed = select_first(&document, ".feed-message");
+    let image_group = select_first(&document, ".message-image-group");
+    if feed.is_none() && image_group.is_none() {
+        return Err(missing_content_error(has_access_params));
+    }
+
+    let mut content = None;
+    let mut images = Vec::new();
+    let mut title = None;
+    if let Some(feed) = feed {
+        title = first_content_line(feed);
+        let (feed_content, feed_images) = markdown_body(feed, &canonical_url, false);
+        content = feed_content;
+        images = feed_images;
+    }
+    if let Some(group) = image_group {
+        let group_images = collect_images(group, &canonical_url);
+        append_images(&mut content, &mut images, group_images);
+    }
+
+    finish_post(canonical_url, post_id, title, content, images)
+}
+
+fn missing_content_error(has_access_params: bool) -> Error {
+    if has_access_params {
+        Error::UpstreamChanged
+    } else {
+        Error::NotFound
+    }
+}
+
+fn finish_post(
+    canonical_url: Url,
+    post_id: String,
+    title: Option<String>,
+    content: Option<String>,
+    images: Vec<Url>,
+) -> Result<ResolvedPost> {
+    if images.is_empty() {
+        return Err(Error::MediaUnavailable);
+    }
+    let cover_url = images.first().cloned();
+    let images = images.into_iter().map(image_source).collect::<Vec<_>>();
+    let post = ResolvedPost::new_image_set(
+        PlatformId::Coolapk,
+        post_id,
+        canonical_url,
+        title,
+        cover_url,
+        images,
+    )?;
+    Ok(post.with_content(content))
+}
+
+fn select_first<'a>(document: &'a Html, selector: &str) -> Option<ElementRef<'a>> {
+    let selector = Selector::parse(selector).expect("constant Coolapk selector must compile");
+    document.select(&selector).next()
+}
+
+fn element_text(document: &Html, selector: &str) -> Option<String> {
+    select_first(document, selector).and_then(|element| {
+        let text = element.text().collect::<String>();
+        normalize_whitespace(&text)
+    })
+}
+
+fn first_content_line(container: ElementRef<'_>) -> Option<String> {
+    let text = container.text().collect::<Vec<_>>().join("\n");
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| {
+            let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            collapsed.chars().take(MAX_TITLE_FALLBACK_CHARS).collect()
+        })
+}
+
+/// Converts a message body to Markdown and collects reviewed images in
+/// document order. Images are emitted inline so the downloader can rewrite the
+/// links to saved local files.
+fn markdown_body(
+    container: ElementRef<'_>,
+    base_url: &Url,
+    only_message_images: bool,
+) -> (Option<String>, Vec<Url>) {
+    let images = Arc::new(Mutex::new(Vec::<Url>::new()));
+    let handler_images = Arc::clone(&images);
+    let base_url = base_url.clone();
+    let converter = HtmlToMarkdown::builder()
+        .skip_tags(vec!["script", "style"])
+        .add_handler(
+            vec!["img"],
+            move |_handlers: &dyn Handlers, element: &Element<'_>| -> Option<HandlerResult> {
+                if only_message_images && !has_message_image_class(element) {
+                    return None;
+                }
+                let url = ["data-src", "src"].into_iter().find_map(|attribute| {
+                    element
+                        .node
+                        .attr(attribute)
+                        .as_deref()
+                        .and_then(|raw| reviewed_media_url(raw, &base_url))
+                })?;
+                let mut images = handler_images.lock().ok()?;
+                if images.iter().any(|existing| existing == &url) {
+                    return None;
+                }
+                images.push(url.clone());
+                Some(format!("![图片]({url})").into())
+            },
+        )
+        .build();
+
+    let markdown = converter.convert(container.inner_html());
+    let image_urls = images
+        .lock()
+        .map(|images| images.clone())
+        .unwrap_or_default();
+    let content = markdown
+        .ok()
+        .map(|markdown| normalize_markdown(&markdown))
+        .filter(|content| !content.is_empty());
+    (content, image_urls)
+}
+
+fn has_message_image_class(element: &Element<'_>) -> bool {
+    element.node.attr("class").is_some_and(|classes| {
+        classes
+            .split_whitespace()
+            .any(|class| class == MESSAGE_IMAGE_CLASS)
+    })
+}
+
+/// Collects images from the short-post image group in document order.
+fn collect_images(container: ElementRef<'_>, base_url: &Url) -> Vec<Url> {
+    let selector = Selector::parse("img").expect("constant Coolapk image selector must compile");
+    let mut images = Vec::<Url>::new();
+    for element in container.select(&selector) {
+        let url = ["data-src", "src"].into_iter().find_map(|attribute| {
+            element
+                .value()
+                .attr(attribute)
+                .and_then(|raw| reviewed_media_url(raw, base_url))
+        });
+        let Some(url) = url else {
+            continue;
+        };
+        if !images.iter().any(|existing| existing == &url) {
+            images.push(url);
+        }
+    }
+    images
+}
+
+/// Appends image links that are not already present in the body so the saved
+/// Markdown references every downloaded image.
+fn append_images(content: &mut Option<String>, images: &mut Vec<Url>, extra: Vec<Url>) {
+    let mut suffix = String::new();
+    for url in extra {
+        if images.iter().any(|existing| existing == &url) {
+            continue;
+        }
+        images.push(url.clone());
+        if !suffix.is_empty() {
+            suffix.push_str("\n\n");
+        }
+        suffix.push_str(&format!("![图片]({url})"));
+    }
+    if suffix.is_empty() {
+        return;
+    }
+    *content = Some(match content.take() {
+        Some(content) if !content.is_empty() => format!("{content}\n\n{suffix}"),
+        _ => suffix,
+    });
+}
+
+/// Collapses excess blank lines while preserving Markdown block structure.
+fn normalize_markdown(raw: &str) -> String {
+    let mut normalized = String::with_capacity(raw.len());
+    let mut blank_lines = 0;
+    for line in raw.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            blank_lines += 1;
+            if blank_lines > 1 {
+                continue;
+            }
+        } else {
+            blank_lines = 0;
+        }
+        if !normalized.is_empty() {
+            normalized.push('\n');
+        }
+        normalized.push_str(line);
+    }
+    normalized.trim().to_owned()
+}
+
+/// Resolves relative and protocol-relative media URLs against the post page,
+/// upgrades plain HTTP, and checks the reviewed allowlist. Only the host is
+/// logged; full media URLs stay private.
+fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_IMAGE_URL_LEN {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("data:") || lower.starts_with("javascript:") {
+        return None;
+    }
+
+    let mut url = base.join(raw).ok()?;
+    if url.scheme() == "http" {
+        url.set_scheme("https").ok()?;
+    }
+    url.set_fragment(None);
+    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
+        return None;
+    }
+    if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
+        if let Some(host) = url.host_str() {
+            tracing::debug!(host, "skipping unreviewed Coolapk media host");
+        }
+        return None;
+    }
+    Some(url)
+}
+
+fn image_source(url: Url) -> MediaSource {
+    MediaSource {
+        url,
+        codec: VideoCodec::Unknown,
+        provenance: MediaSourceKind::Direct,
+        width: None,
+        height: None,
+        size_hint: None,
+        decode_key: None,
+        label: None,
+        bitrate_bps: None,
+    }
+}
+
+fn normalize_whitespace(raw: &str) -> Option<String> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!normalized.is_empty()).then_some(normalized)
+}

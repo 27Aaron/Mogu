@@ -55,6 +55,7 @@ pub fn build_kit() -> Result<Mogu> {
     } else {
         builder = builder.bilibili()?;
     }
+    builder = builder.coolapk()?;
     builder = builder.douyin()?;
     builder = builder.jandan()?;
     builder = builder.weixin_article()?;
