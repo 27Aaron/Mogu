@@ -18,6 +18,7 @@ pub mod tieba;
 pub(crate) mod util;
 pub mod weixin_article;
 pub mod weixin_channels;
+pub mod zuiyou;
 
 pub use bilibili::BilibiliResolver;
 pub use coolapk::CoolapkResolver;
@@ -27,6 +28,7 @@ pub use pipix::PipixResolver;
 pub use tieba::TiebaResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
+pub use zuiyou::ZuiyouResolver;
 
 /// Static routing and download policy for one platform.
 #[derive(Clone, Copy)]
@@ -105,6 +107,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &tieba::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
+    &zuiyou::SPEC,
 ];
 
 /// Returns the registered spec for a stable platform id.
@@ -118,6 +121,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Tieba => &tieba::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
+        PlatformId::Zuiyou => &zuiyou::SPEC,
     }
 }
 
@@ -154,6 +158,7 @@ pub enum Platform {
     Tieba(TiebaResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
+    Zuiyou(ZuiyouResolver),
 }
 
 impl Platform {
@@ -167,6 +172,7 @@ impl Platform {
             Self::Tieba(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
+            Self::Zuiyou(resolver) => resolver.spec(),
         }
     }
 
@@ -198,6 +204,7 @@ impl Platform {
             Self::Tieba(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Zuiyou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
 
@@ -211,6 +218,7 @@ impl Platform {
             Self::Tieba(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Zuiyou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
 
@@ -266,6 +274,13 @@ impl Platform {
     pub fn as_weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         match self {
             Self::WeixinChannels(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_zuiyou(&self) -> Option<&ZuiyouResolver> {
+        match self {
+            Self::Zuiyou(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -344,6 +359,18 @@ mod tests {
         let url = extract_share_url("看看這個 https://weixin.qq.com/sph/AzJ7CGPYWD 不錯")
             .expect("weixin channels share url should match");
         assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    }
+
+    #[test]
+    fn extract_share_url_accepts_zuiyou() {
+        let url = extract_share_url(
+            "https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942&vid=1",
+        )
+        .expect("zuiyou url should match");
+        assert_eq!(
+            url.as_str(),
+            "https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942"
+        );
     }
 
     #[test]

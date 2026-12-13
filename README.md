@@ -24,6 +24,7 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Tieba | `tieba` | Video / image sets + Markdown text | Public thread page; no login |
 | Weixin Official Account articles | `weixin_article` | Image sets + Markdown text | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` |
+| Zuiyou | `zuiyou` | Video / image sets / mixed media | Public share API; no login |
 
 For `coolapk`, `jandan`, `tieba`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
 
