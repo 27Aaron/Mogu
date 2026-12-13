@@ -11,7 +11,10 @@ use crate::{
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
 };
 
-use super::{BilibiliResolver, REVIEWED_MEDIA_HOSTS, share::VideoId};
+use super::{
+    BilibiliResolver, REVIEWED_MEDIA_HOSTS,
+    share::{VideoId, is_valid_bvid},
+};
 
 pub(super) async fn build_post_from_view(
     id: &VideoId,
@@ -19,16 +22,7 @@ pub(super) async fn build_post_from_view(
     page: Option<usize>,
     resolver: &BilibiliResolver,
 ) -> Result<ResolvedPost> {
-    let bvid = view
-        .get("bvid")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .or_else(|| match id {
-            VideoId::Bvid(bvid) => Some(bvid.clone()),
-            VideoId::Aid(_) => None,
-        })
-        .ok_or(Error::UpstreamChanged)?;
+    let bvid = canonical_bvid(id, view)?;
     let aid = view.get("aid").and_then(Value::as_u64);
     let title = title_from_view(view);
     let cover_url = cover_from_view(view);
@@ -36,6 +30,26 @@ pub(super) async fn build_post_from_view(
 
     let sources = resolver.request_play_sources(&bvid, cid).await?;
     build_post_from_data(&bvid, aid, title, cover_url, page, sources)
+}
+
+/// Returns the Bvid that names the post and requests its media.
+///
+/// The requested id wins when the response carries a different one, so an
+/// upstream answer cannot rename the post. The upstream value is still checked
+/// against the user-supplied rule: an `av` request needs it for the canonical
+/// URL, and a malformed id must never be interpolated into one.
+pub(super) fn canonical_bvid(id: &VideoId, view: &Value) -> Result<String> {
+    let upstream = view
+        .get("bvid")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    if upstream.is_some_and(|bvid| !is_valid_bvid(bvid)) {
+        return Err(Error::UpstreamChanged);
+    }
+    match id {
+        VideoId::Bvid(requested) => Ok(requested.clone()),
+        VideoId::Aid(_) => upstream.map(str::to_owned).ok_or(Error::UpstreamChanged),
+    }
 }
 
 pub(super) fn cid_from_view(view: &Value, page: Option<usize>) -> Result<u64> {
@@ -117,13 +131,26 @@ pub(super) fn build_post_from_payloads_for_page(
     play: &Value,
     page: Option<usize>,
 ) -> Result<ResolvedPost> {
-    let bvid = view
-        .get("bvid")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or(Error::UpstreamChanged)?;
+    let requested = VideoId::Bvid(
+        view.get("bvid")
+            .and_then(Value::as_str)
+            .ok_or(Error::UpstreamChanged)?
+            .to_owned(),
+    );
+    build_post_from_view_payload(&requested, view, play, page)
+}
+
+/// Applies the production id rule to a view payload, minus the playurl request.
+#[cfg(test)]
+pub(super) fn build_post_from_view_payload(
+    id: &VideoId,
+    view: &Value,
+    play: &Value,
+    page: Option<usize>,
+) -> Result<ResolvedPost> {
+    let bvid = canonical_bvid(id, view)?;
     build_post_from_data(
-        bvid,
+        &bvid,
         view.get("aid").and_then(Value::as_u64),
         title_from_view(view),
         cover_from_view(view),

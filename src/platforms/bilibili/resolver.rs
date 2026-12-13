@@ -30,7 +30,7 @@ use super::{
     SPEC, extract_share_url,
     hosts::USER_AGENT_VALUE,
     parse::{build_post_from_view, collect_play_sources},
-    share::{VideoId, is_b23_host, page_from_url, parse_video_id},
+    share::{VideoId, is_b23_host, page_from_url, parse_video_id, short_link_hop},
 };
 
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
@@ -186,11 +186,8 @@ impl BilibiliResolver {
 
     async fn expand_short_link(&self, mut current: Url) -> Result<Url> {
         for _ in 0..MAX_SHORTLINK_REDIRECTS {
-            if !is_b23_host(&current) {
+            if !short_link_hop(&mut current)? {
                 return Ok(current);
-            }
-            if current.scheme() != "https" {
-                return Err(Error::UpstreamChanged);
             }
             let response = self
                 .client
@@ -260,7 +257,14 @@ impl BilibiliResolver {
                         return Ok(sources);
                     }
                 }
-                Err(error) => last_error = Some(error),
+                Err(error) => {
+                    // A definitive answer applies to every remaining combination;
+                    // requesting them anyway only deepens risk control.
+                    if !should_try_next_quality(&error) {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
+                }
             }
         }
         Err(last_error.unwrap_or(Error::MediaUnavailable))
@@ -312,10 +316,10 @@ impl BilibiliResolver {
         let response = request
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "上游請求逾時", "無法連接上游服務"))?;
+            .map_err(|error| map_network_error(&error, "上游請求逾時", "無法連線上游服務"))?;
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "上游請求逾時", "無法連接上游服務")
+            map_network_error(error, "上游請求逾時", "無法連線上游服務")
         })
         .await?;
         serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)
@@ -340,6 +344,15 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::LoginRequired),
         _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
     }
+}
+
+/// Returns whether the quality ladder should try the next combination.
+///
+/// Only a missing stream or a connection problem is worth another request. A
+/// definitive answer (gone, throttled, login required) or a changed payload
+/// holds for every remaining combination.
+fn should_try_next_quality(error: &Error) -> bool {
+    matches!(error, Error::MediaUnavailable | Error::Network(_))
 }
 
 fn map_view_code(code: i64) -> Error {
@@ -474,5 +487,31 @@ mod tests {
         assert!(matches!(map_view_code(-101), Error::LoginRequired));
         assert!(matches!(map_view_code(1), Error::UpstreamChanged));
         assert!(matches!(map_playurl_code(1), Error::MediaUnavailable));
+    }
+
+    #[test]
+    fn quality_ladder_stops_on_definitive_errors() {
+        // -412/-352 risk control answers are throttling, not a quality miss.
+        for code in [-412, -352, -101, -404, 62002] {
+            assert!(
+                !should_try_next_quality(&map_playurl_code(code)),
+                "playurl code {code}"
+            );
+        }
+        for error in [
+            Error::UpstreamChanged,
+            Error::Config(String::new()),
+            Error::UnsupportedUrl,
+        ] {
+            assert!(!should_try_next_quality(&error), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn quality_ladder_continues_only_for_missing_streams_and_network_errors() {
+        assert!(should_try_next_quality(&Error::MediaUnavailable));
+        assert!(should_try_next_quality(&Error::Network(
+            "上游回傳 HTTP 500".into()
+        )));
     }
 }

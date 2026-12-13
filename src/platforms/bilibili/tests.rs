@@ -1,12 +1,13 @@
 use super::{
     BilibiliResolver, extract_share_url,
     parse::{
-        build_post_from_payloads, build_post_from_payloads_for_page, cid_from_view,
-        collect_play_sources,
+        build_post_from_payloads, build_post_from_payloads_for_page, build_post_from_view_payload,
+        canonical_bvid, cid_from_view, collect_play_sources,
     },
-    share::page_from_url,
+    share::{VideoId, page_from_url, parse_video_id, short_link_hop},
 };
 use crate::{CredentialStatus, Error, PlatformId};
+use url::Url;
 
 #[test]
 fn extracts_bv_and_av_urls() {
@@ -191,4 +192,135 @@ fn multi_part_durl_is_not_treated_as_fallback_sources() {
         ]
     });
     assert!(collect_play_sources(&play).is_empty());
+}
+
+#[test]
+fn short_link_hops_require_a_safe_https_authority() {
+    // Redirect targets are upstream-controlled; none of these may be requested.
+    for raw in [
+        "https://b23.tv:8443/abc",
+        "https://user:pw@b23.tv/abc",
+        "https://user@b23.tv/abc",
+        "ftp://b23.tv/abc",
+    ] {
+        let mut url = Url::parse(raw).unwrap();
+        assert!(
+            matches!(short_link_hop(&mut url), Err(Error::UpstreamChanged)),
+            "{raw}"
+        );
+    }
+
+    // Plain HTTP is upgraded like a user-supplied short link, never requested.
+    let mut upgraded = Url::parse("http://b23.tv/abc").unwrap();
+    assert!(short_link_hop(&mut upgraded).unwrap());
+    assert_eq!(upgraded.as_str(), "https://b23.tv/abc");
+
+    let mut safe = Url::parse("https://b23.tv/abc?t=1").unwrap();
+    assert!(short_link_hop(&mut safe).unwrap());
+    assert_eq!(safe.as_str(), "https://b23.tv/abc?t=1");
+}
+
+#[test]
+fn plain_http_page_hops_are_upgraded_like_user_supplied_links() {
+    // The parity claim: a user-supplied plain-HTTP page link is upgraded too.
+    let supplied = extract_share_url("http://www.bilibili.com/video/BV1GJ411x7h7?p=2").unwrap();
+    assert_eq!(
+        supplied.as_str(),
+        "https://www.bilibili.com/video/BV1GJ411x7h7?p=2"
+    );
+    let supplied_short = extract_share_url("http://b23.tv/abc").unwrap();
+    assert_eq!(supplied_short.as_str(), "https://b23.tv/abc");
+
+    let mut page = Url::parse("http://www.bilibili.com/video/BV1GJ411x7h7?p=2").unwrap();
+    assert!(!short_link_hop(&mut page).unwrap());
+    assert_eq!(page.scheme(), "https");
+    assert!(matches!(page_from_url(&page), Ok(Some(2))));
+    assert!(matches!(
+        parse_video_id(&page),
+        Ok(VideoId::Bvid(bvid)) if bvid == "BV1GJ411x7h7"
+    ));
+
+    // The final hop is handed to the page rules, which still refuse unsafe
+    // authorities instead of upgrading them into a supported link.
+    for raw in [
+        "http://www.bilibili.com:8443/video/BV1GJ411x7h7",
+        "http://user@www.bilibili.com/video/BV1GJ411x7h7",
+        "http://evil.test/video/BV1GJ411x7h7",
+        "http://b23.tv./abc",
+    ] {
+        let mut url = Url::parse(raw).unwrap();
+        assert!(!short_link_hop(&mut url).unwrap(), "{raw}");
+        assert!(
+            matches!(parse_video_id(&url), Err(Error::UnsupportedUrl)),
+            "{raw}"
+        );
+    }
+}
+
+fn committed_view() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../tests/fixtures/bilibili/view.json"))
+        .expect("committed Bilibili view fixture")
+}
+
+fn committed_play() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/bilibili/playurl.json"
+    ))
+    .expect("committed Bilibili playurl fixture")
+}
+
+#[test]
+fn malformed_upstream_bvids_are_upstream_drift() {
+    // Left unchecked, `BV1/../clip?x=1#f` normalizes to `/video/clip?x=1#f`.
+    let mut view = committed_view();
+    view["bvid"] = serde_json::json!("BV1/../clip?x=1#f");
+    let play = committed_play();
+
+    for id in [
+        VideoId::Bvid("BV1GJ411x7h7".to_owned()),
+        VideoId::Aid(170001),
+    ] {
+        assert!(matches!(
+            canonical_bvid(&id, &view),
+            Err(Error::UpstreamChanged)
+        ));
+        assert!(matches!(
+            build_post_from_view_payload(&id, &view, &play, None),
+            Err(Error::UpstreamChanged)
+        ));
+    }
+    assert!(matches!(
+        build_post_from_payloads(&view, &play),
+        Err(Error::UpstreamChanged)
+    ));
+
+    // An `av` request has no Bvid of its own and needs a usable one.
+    let missing = serde_json::json!({"aid": 170001});
+    assert!(matches!(
+        canonical_bvid(&VideoId::Aid(170001), &missing),
+        Err(Error::UpstreamChanged)
+    ));
+}
+
+#[test]
+fn requested_bvid_wins_when_the_response_carries_another() {
+    let mut view = committed_view();
+    view["bvid"] = serde_json::json!("BV1Eb411u7Fw");
+    let play = committed_play();
+
+    let requested = VideoId::Bvid("BV1GJ411x7h7".to_owned());
+    assert_eq!(canonical_bvid(&requested, &view).unwrap(), "BV1GJ411x7h7");
+    let post = build_post_from_view_payload(&requested, &view, &play, None).unwrap();
+    assert_eq!(
+        post.canonical_url.as_str(),
+        "https://www.bilibili.com/video/BV1GJ411x7h7"
+    );
+    assert_eq!(post.download_file_stem(), "Bilibili_BV1GJ411x7h7");
+
+    let by_aid = build_post_from_view_payload(&VideoId::Aid(170001), &view, &play, None).unwrap();
+    assert_eq!(
+        by_aid.canonical_url.as_str(),
+        "https://www.bilibili.com/video/BV1Eb411u7Fw"
+    );
+    assert_eq!(by_aid.post_id, "170001");
 }

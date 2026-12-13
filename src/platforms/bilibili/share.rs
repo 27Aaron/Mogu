@@ -97,10 +97,7 @@ pub(super) fn parse_video_id(url: &Url) -> Result<VideoId> {
     else {
         return Err(Error::UnsupportedUrl);
     };
-    if id.starts_with("BV")
-        && (6..=64).contains(&id.len())
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    {
+    if is_valid_bvid(id) {
         return Ok(VideoId::Bvid(id.to_owned()));
     }
     if let Some(aid) = id
@@ -111,6 +108,14 @@ pub(super) fn parse_video_id(url: &Url) -> Result<VideoId> {
         return Ok(VideoId::Aid(aid));
     }
     Err(Error::UnsupportedUrl)
+}
+
+/// Shape rule for a Bvid. Upstream payloads must pass it too before their id is
+/// interpolated into a canonical URL.
+pub(super) fn is_valid_bvid(id: &str) -> bool {
+    id.starts_with("BV")
+        && (6..=64).contains(&id.len())
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 pub(super) fn page_from_url(url: &Url) -> Result<Option<usize>> {
@@ -136,4 +141,28 @@ pub(super) fn page_from_url(url: &Url) -> Result<Option<usize>> {
 pub(super) fn is_b23_host(url: &Url) -> bool {
     url.host_str()
         .is_some_and(|host| host.eq_ignore_ascii_case("b23.tv"))
+}
+
+/// Classifies one hop of a b23.tv redirect chain.
+///
+/// Upstream-controlled locations get the rules for user-supplied links: plain
+/// HTTP is upgraded rather than requested. Returns `Ok(true)` for a short-link
+/// hop that may be requested, `Ok(false)` for the final hop (the page rules
+/// validate it), and an error when a short-link hop is not HTTPS on the default
+/// port without userinfo.
+pub(super) fn short_link_hop(url: &mut Url) -> Result<bool> {
+    if url.scheme() == "http" {
+        let _ = url.set_scheme("https");
+    }
+    if !is_b23_host(url) {
+        return Ok(false);
+    }
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() != Some(443)
+    {
+        return Err(Error::UpstreamChanged);
+    }
+    Ok(true)
 }
