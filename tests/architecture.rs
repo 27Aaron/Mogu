@@ -71,6 +71,36 @@ fn reviewed_media_hosts_are_sorted() {
 }
 
 #[test]
+fn reviewed_media_hosts_are_unique_and_accepted_by_the_downloader() {
+    use std::collections::HashSet;
+
+    use mogu::media::MediaDownloader;
+
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("architecture-test-workspace");
+    for spec in PLATFORM_SPECS {
+        let hosts = spec.reviewed_media_hosts();
+        let unique: HashSet<&str> = hosts.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            hosts.len(),
+            "{} has duplicate hosts",
+            spec.id()
+        );
+        assert!(
+            hosts.iter().all(|host| *host == host.to_ascii_lowercase()),
+            "{} hosts must be lowercase",
+            spec.id()
+        );
+        // A list the downloader refuses would disable the whole platform.
+        MediaDownloader::with_allowed_hosts(&workspace, hosts.iter().copied()).unwrap_or_else(
+            |error| panic!("{} hosts rejected by the downloader: {error}", spec.id()),
+        );
+    }
+}
+
+#[test]
 fn readme_platform_tables_match_registered_platforms_in_order() {
     let expected: Vec<&str> = PlatformId::ALL.iter().map(|id| id.as_str()).collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -87,11 +117,17 @@ fn readme_platform_tables_match_registered_platforms_in_order() {
 
 #[test]
 fn live_integration_tests_are_ignored() {
+    // Every integration test file is scanned, not only the per-platform ones,
+    // so a live test added to a shared module cannot reach the network in CI.
     let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
 
-    for id in PlatformId::ALL {
-        let path = tests_dir.join(format!("{}.rs", id.as_str()));
-        let source = std::fs::read_to_string(&path).unwrap();
+    for entry in std::fs::read_dir(&tests_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+    {
+        let source = std::fs::read_to_string(&entry).unwrap();
         let lines: Vec<&str> = source.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
             if line.trim().starts_with("#[tokio::test") {
@@ -106,7 +142,7 @@ fn live_integration_tests_are_ignored() {
                 assert!(
                     ignored,
                     "{}:{} async live test must be marked #[ignore]",
-                    path.display(),
+                    entry.display(),
                     idx + 1
                 );
             }
