@@ -18,10 +18,10 @@ use uuid::Uuid;
 use super::http::{check_response_status, parse_content_range};
 use super::ssrf::{is_forbidden_ip, normalize_allowed_hosts, validate_media_url};
 use super::write::{
-    MIN_FREE_DISK_BYTES, PendingFile, acquire_path_claim, disk_space_is_sufficient,
-    effective_resume_offset, existing_complete_download, extension_from_content_type,
-    extension_from_url, looks_like_media_header, media_task_path, path_with_better_extension,
-    safe_file_stem, write_chunks,
+    MIN_FREE_DISK_BYTES, PendingFile, acquire_path_claim, claim_file_is_current,
+    disk_space_is_sufficient, effective_resume_offset, existing_complete_download,
+    extension_from_content_type, extension_from_url, looks_like_media_header, media_task_path,
+    path_with_better_extension, safe_file_stem, write_chunks,
 };
 use super::*;
 use crate::{MediaSourceKind, VideoCodec};
@@ -277,7 +277,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     );
 
     drop(first);
-    assert!(dir.join(".Wechat_demo_3.mogu.lock").is_file());
+    assert!(!dir.join(".Wechat_demo_3.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
@@ -288,6 +288,24 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
         .unwrap()
         .is_some()
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn stale_lock_files_are_removed_on_release() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock_path = dir.join(".Wechat_demo.mogu.lock");
+    std::fs::write(&lock_path, b"").unwrap();
+
+    let claim = acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0)
+        .await
+        .unwrap()
+        .expect("deterministic paths must acquire a claim");
+    assert!(lock_path.is_file());
+    drop(claim);
+    assert!(!lock_path.exists());
+
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -325,6 +343,28 @@ async fn path_claim_rejects_hard_linked_lock_files() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn lock_file_identity_rejects_a_replaced_inode() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock_path = dir.join(".Wechat_demo.mogu.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    assert!(claim_file_is_current(&file, &lock_path));
+
+    std::fs::remove_file(&lock_path).unwrap();
+    std::fs::write(&lock_path, b"").unwrap();
+    assert!(!claim_file_is_current(&file, &lock_path));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn downloaded_media_holds_its_path_claim_until_keep() {
     let dir = test_workspace();
@@ -346,6 +386,7 @@ async fn downloaded_media_holds_its_path_claim_until_keep() {
         .is_err()
     );
     assert_eq!(media.keep(), path);
+    assert!(!dir.join(".Wechat_demo.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),

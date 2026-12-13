@@ -6,7 +6,9 @@ use url::Url;
 use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
-    platforms::{self, BilibiliResolver, DouyinResolver, Platform, WechatResolver},
+    platforms::{
+        self, BilibiliResolver, DouyinResolver, Platform, WechatArticleResolver, WechatResolver,
+    },
 };
 
 /// Routes links through registered platform resolvers.
@@ -29,6 +31,13 @@ impl MoguBuilder {
     pub fn wechat(mut self, yuanbao_cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Wechat(WechatResolver::new(yuanbao_cookie)?));
+        Ok(self)
+    }
+
+    /// Registers anonymous WeChat Official Account article resolution.
+    pub fn wechat_article(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::WechatArticle(WechatArticleResolver::new()?));
         Ok(self)
     }
 
@@ -68,12 +77,14 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers WeChat, Douyin, and Bilibili in default order.
+    /// Registers WeChat, Douyin, Bilibili, and WeChat article resolution in
+    /// default order.
     pub fn new(wechat_yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .wechat(wechat_yuanbao_cookie)?
             .douyin()?
             .bilibili()?
+            .wechat_article()?
             .build()
     }
 
@@ -154,6 +165,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_bilibili)
     }
 
+    pub fn wechat_article(&self) -> Option<&WechatArticleResolver> {
+        self.platforms.iter().find_map(Platform::as_wechat_article)
+    }
+
     pub fn platforms(&self) -> &[Platform] {
         &self.platforms
     }
@@ -195,10 +210,11 @@ mod tests {
     }
 
     #[test]
-    fn new_registers_wechat_douyin_bilibili() {
+    fn new_registers_wechat_douyin_bilibili_and_wechat_article() {
         let hub = Mogu::new("hy_user=test; token=test").unwrap();
         assert!(hub.wechat().is_some());
         assert!(hub.douyin().is_some());
+        assert!(hub.wechat_article().is_some());
         assert_eq!(
             hub.platforms()
                 .iter()
@@ -208,6 +224,7 @@ mod tests {
                 crate::PlatformId::Wechat,
                 crate::PlatformId::Douyin,
                 crate::PlatformId::Bilibili,
+                crate::PlatformId::WechatArticle,
             ]
         );
     }

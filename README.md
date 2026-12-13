@@ -5,8 +5,11 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Platform | Content | Notes |
 | --- | --- | --- |
 | WeChat Channels (`wechat`) | Video | Requires `YUANBAO_COOKIE` |
+| WeChat Official Account articles (`wechat_article`) | Image sets + Markdown text | Public article page; no login |
 | Douyin (`douyin`) | Video / image sets | Signed mobile API; may break when upstream changes |
 | Bilibili (`bilibili`) | Video | A login cookie unlocks higher quality |
+
+For `wechat_article`, `mogu download` also writes the article body as Markdown (`WechatArticle_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
 
 ```bash
 nix develop

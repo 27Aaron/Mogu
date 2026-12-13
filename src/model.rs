@@ -25,16 +25,24 @@ pub enum PlatformId {
     Douyin,
     #[serde(rename = "bilibili")]
     Bilibili,
+    #[serde(rename = "wechat_article")]
+    WechatArticle,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 3] = [Self::Wechat, Self::Douyin, Self::Bilibili];
+    pub const ALL: [Self; 4] = [
+        Self::Wechat,
+        Self::Douyin,
+        Self::Bilibili,
+        Self::WechatArticle,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Wechat => "wechat",
             Self::Douyin => "douyin",
             Self::Bilibili => "bilibili",
+            Self::WechatArticle => "wechat_article",
         }
     }
 
@@ -44,6 +52,7 @@ impl PlatformId {
             Self::Wechat => "Wechat",
             Self::Douyin => "Douyin",
             Self::Bilibili => "Bilibili",
+            Self::WechatArticle => "WechatArticle",
         }
     }
 
@@ -52,6 +61,7 @@ impl PlatformId {
             Self::Wechat => "微信视频号",
             Self::Douyin => "抖音",
             Self::Bilibili => "哔哩哔哩",
+            Self::WechatArticle => "微信公众号",
         }
     }
 
@@ -60,6 +70,7 @@ impl PlatformId {
             Self::Wechat => "微信视频号视频",
             Self::Douyin => "抖音视频",
             Self::Bilibili => "哔哩哔哩视频",
+            Self::WechatArticle => "微信公众号文章",
         }
     }
 
@@ -68,6 +79,7 @@ impl PlatformId {
             "wechat" => Some(Self::Wechat),
             "douyin" => Some(Self::Douyin),
             "bilibili" => Some(Self::Bilibili),
+            "wechat_article" => Some(Self::WechatArticle),
             _ => None,
         }
     }
@@ -343,6 +355,8 @@ pub struct ResolvedPost {
     pub post_id: String,
     pub canonical_url: Url,
     pub title: Option<String>,
+    /// Article body in Markdown, when the platform provides text content.
+    pub content: Option<String>,
     pub cover_url: Option<Url>,
     pub kind: ContentKind,
     pub media: Vec<MediaItem>,
@@ -356,6 +370,7 @@ impl fmt::Debug for ResolvedPost {
             .field("post_id", &self.post_id)
             .field("canonical_url", &"<redacted>")
             .field("title", &self.title)
+            .field("content_len", &self.content.as_ref().map(String::len))
             .field("kind", &self.kind)
             .field("media_count", &self.media.len())
             .field("has_cover", &self.cover_url.is_some())
@@ -379,6 +394,7 @@ impl ResolvedPost {
             post_id: post_id.into(),
             canonical_url,
             title,
+            content: None,
             cover_url,
             kind: ContentKind::Video,
             media: vec![MediaItem::Video {
@@ -404,6 +420,7 @@ impl ResolvedPost {
             post_id: post_id.into(),
             canonical_url,
             title,
+            content: None,
             cover_url,
             kind: ContentKind::ImageSet,
             media: images
@@ -411,6 +428,14 @@ impl ResolvedPost {
                 .map(|source| MediaItem::Image { source })
                 .collect(),
         })
+    }
+
+    /// Attaches platform-provided article text (Markdown), dropping blanks.
+    pub fn with_content(mut self, content: Option<String>) -> Self {
+        self.content = content
+            .map(|content| content.trim().to_owned())
+            .filter(|content| !content.is_empty());
+        self
     }
 
     /// Iterates primary, fallback, then remaining media sources.
@@ -451,6 +476,14 @@ impl ResolvedPost {
 }
 
 pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
+    // The query-form article URL ends in `/s`, which is not an article
+    // identifier; use the derived post id for a stable, collision-free stem.
+    if platform == PlatformId::WechatArticle {
+        let slug = sanitize_filename_component(post_id);
+        if !slug.is_empty() {
+            return format!("{}_{slug}", platform.file_prefix());
+        }
+    }
     let from_canonical = canonical_url
         .path_segments()
         .into_iter()
@@ -583,6 +616,25 @@ mod tests {
             ),
             "Bilibili_BV1GJ411x7h7_p2"
         );
+        assert_eq!(
+            download_file_stem(
+                PlatformId::WechatArticle,
+                &Url::parse("https://mp.weixin.qq.com/s/AbCdEf123456").unwrap(),
+                "AbCdEf123456",
+            ),
+            "WechatArticle_AbCdEf123456"
+        );
+        // The query-form path segment is `/s`, so the stem must come from the
+        // derived post id instead.
+        assert_eq!(
+            download_file_stem(
+                PlatformId::WechatArticle,
+                &Url::parse("https://mp.weixin.qq.com/s?__biz=abc&mid=42&idx=1&sn=deadbeef")
+                    .unwrap(),
+                "deadbeef",
+            ),
+            "WechatArticle_deadbeef"
+        );
     }
 
     #[test]
@@ -620,6 +672,26 @@ mod tests {
             post.require_primary_video().unwrap().url.as_str(),
             primary.url.as_str()
         );
+    }
+
+    #[test]
+    fn with_content_trims_and_drops_blank_content() {
+        let post = ResolvedPost::new_video(
+            PlatformId::Douyin,
+            "7661946724177829115",
+            Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
+            None,
+            None,
+            sample_source("a.mp4"),
+            Vec::new(),
+        );
+        assert!(post.content.is_none());
+
+        let post = post.with_content(Some("  \n ".into()));
+        assert!(post.content.is_none());
+
+        let post = post.with_content(Some("  # 标题\n\n正文  ".into()));
+        assert_eq!(post.content.as_deref(), Some("# 标题\n\n正文"));
     }
 
     #[test]
