@@ -1,6 +1,9 @@
 use std::{
     collections::HashSet,
     fs::OpenOptions,
+    future::Future,
+    path::Path,
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -575,15 +578,8 @@ fn reports_each_crossed_threshold_once_after_writes() {
     drop(sender);
 
     let disk_write_budget = Arc::new(StdMutex::new(DiskWriteBudget::default()));
-    let mut outcome = write_chunks(
-        pending_file,
-        &mut receiver,
-        reporter,
-        disk_write_budget,
-        None,
-        0,
-    )
-    .unwrap();
+    let mut outcome =
+        write_chunks(pending_file, &mut receiver, reporter, disk_write_budget, 0).unwrap();
     assert_eq!(
         std::fs::read(&outcome.media.path).unwrap(),
         (1_u8..=8).collect::<Vec<_>>()
@@ -880,4 +876,84 @@ fn with_timeout_tightens_request_timeout() {
     let tighter = downloader.with_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(tighter.request_timeout, Duration::from_secs(30));
     assert!(downloader.with_timeout(Duration::ZERO).is_err());
+}
+
+fn write_valid_bmff<'a>(
+    path: &'a Path,
+    _key: u64,
+) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+    Box::pin(async move {
+        let mut bytes = vec![0_u8; 24];
+        bytes[0..4].copy_from_slice(&24_u32.to_be_bytes());
+        bytes[4..8].copy_from_slice(b"ftyp");
+        bytes[8..12].copy_from_slice(b"isom");
+        tokio::fs::write(path, bytes).await?;
+        Ok(true)
+    })
+}
+
+fn reject_decrypt<'a>(
+    _path: &'a Path,
+    _key: u64,
+) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+    Box::pin(async { Err(Error::InvalidMedia("wrong key".to_owned())) })
+}
+
+fn temp_media_file(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("pk-decrypt-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, b"encrypted").unwrap();
+    (dir, path)
+}
+
+#[tokio::test]
+async fn decrypt_hook_accepts_valid_bmff_and_keeps_the_file() {
+    let (dir, path) = temp_media_file("video.mp4");
+    let media = DownloadedMedia::new(path.clone(), 9);
+
+    let media = decrypt_downloaded_media(media, Some(7), Some(write_valid_bmff))
+        .await
+        .unwrap();
+    let kept = media.into_path();
+    let bytes = std::fs::read(&kept).unwrap();
+    assert_eq!(&bytes[4..8], b"ftyp");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn failed_decryption_removes_the_partial_file() {
+    let (dir, path) = temp_media_file("video.mp4");
+    let media = DownloadedMedia::new(path.clone(), 9);
+
+    let error = decrypt_downloaded_media(media, Some(1), Some(reject_decrypt))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidMedia(_)));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn keyed_media_without_a_decryptor_is_rejected() {
+    let (dir, path) = temp_media_file("video.mp4");
+    let media = DownloadedMedia::new(path.clone(), 9);
+
+    let error = decrypt_downloaded_media(media, Some(1), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::Config(_)));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn plain_media_passes_through_without_a_decryptor() {
+    let (dir, path) = temp_media_file("image.jpg");
+    let media = DownloadedMedia::new(path.clone(), 9);
+
+    let media = decrypt_downloaded_media(media, None, None).await.unwrap();
+    let kept = media.into_path();
+    assert!(kept.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

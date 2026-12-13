@@ -4,7 +4,10 @@ use std::future::Future;
 
 use url::Url;
 
-use crate::{Error, PlatformId, ResolvedPost, Result, media::DownloadRequestIdentity};
+use crate::{
+    Error, PlatformId, ResolvedPost, Result,
+    media::{DecryptFn, DownloadRequestIdentity},
+};
 
 pub mod bilibili;
 pub mod douyin;
@@ -23,6 +26,7 @@ pub struct PlatformSpec {
     extract_share_url: fn(&str) -> Result<Url>,
     reviewed_media_hosts: &'static [&'static str],
     download_identity: fn() -> DownloadRequestIdentity,
+    decrypt: Option<DecryptFn>,
 }
 
 impl PlatformSpec {
@@ -32,6 +36,7 @@ impl PlatformSpec {
         extract_share_url: fn(&str) -> Result<Url>,
         reviewed_media_hosts: &'static [&'static str],
         download_identity: fn() -> DownloadRequestIdentity,
+        decrypt: Option<DecryptFn>,
     ) -> Self {
         Self {
             id,
@@ -39,6 +44,7 @@ impl PlatformSpec {
             extract_share_url,
             reviewed_media_hosts,
             download_identity,
+            decrypt,
         }
     }
 
@@ -60,6 +66,11 @@ impl PlatformSpec {
 
     pub fn download_identity(self) -> DownloadRequestIdentity {
         (self.download_identity)()
+    }
+
+    /// Returns the platform's post-download decryption hook, if any.
+    pub const fn decrypt(self) -> Option<DecryptFn> {
+        self.decrypt
     }
 }
 
