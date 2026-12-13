@@ -24,7 +24,7 @@ use super::{
     SPEC,
     hosts::USER_AGENT_VALUE,
     parse::build_post,
-    share::{ShareTarget, extract_share_url, is_page_host, normalize_share_url},
+    share::{ShareTarget, extract_share_url, is_page_host, landing_item_url, normalize_share_url},
 };
 
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
@@ -78,7 +78,10 @@ impl PipixResolver {
     }
 
     /// Follows short links on the reviewed host and requires the final response
-    /// to be an explicit `/ppx/item/<id>` page.
+    /// to be an explicit `/ppx/item/<id>` page. Short links land on the
+    /// client-rendered `/item/<id>` page, which carries no `RENDER_DATA`, so
+    /// that page is replaced by its `/ppx/item/<id>` counterpart instead of
+    /// being read.
     async fn fetch_page(&self, start: Url) -> Result<(String, Url, String)> {
         let mut current = start;
         for redirects in 0..=MAX_REDIRECTS {
@@ -110,6 +113,16 @@ impl PipixResolver {
             }
 
             map_status(response.status())?;
+            // The landing page is swapped like a redirect hop, under the same
+            // request budget. Its URL is rebuilt from the validated item id, so
+            // the request stays on the reviewed page host.
+            if let Some(canonical_url) = landing_item_url(&current) {
+                if redirects == MAX_REDIRECTS {
+                    return Err(Error::UpstreamChanged);
+                }
+                current = canonical_url;
+                continue;
+            }
             let Some((post_id, canonical_url)) = item_identity(&current) else {
                 return Err(Error::UpstreamChanged);
             };

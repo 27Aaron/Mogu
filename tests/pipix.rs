@@ -17,6 +17,11 @@ fn extracts_pipix_share_text_without_network_access() {
     let short =
         extract_share_url("https://h5.pipix.com/s/JjDhKfn/").expect("Pipix short URL extraction");
     assert_eq!(short.as_str(), "https://h5.pipix.com/s/JjDhKfn");
+
+    // `/item/<id>` is the landing page of a short link and names the same item.
+    let landing = extract_share_url("https://h5.pipix.com/item/7023007472809941285?app_id=1319")
+        .expect("Pipix landing URL extraction");
+    assert_eq!(landing.as_str(), SAMPLE_SHARE_URL);
 }
 
 #[tokio::test]

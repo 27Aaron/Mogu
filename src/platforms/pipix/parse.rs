@@ -18,10 +18,7 @@ const MAX_MEDIA_URL_LEN: usize = 4096;
 
 pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Result<ResolvedPost> {
     let payload = extract_render_data(html)?;
-    let decoded = percent_decode_str(&payload)
-        .decode_utf8()
-        .map_err(|_| Error::UpstreamChanged)?;
-    let data: Value = serde_json::from_str(&decoded).map_err(|_| Error::UpstreamChanged)?;
+    let data = parse_render_payload(&payload)?;
     let item = data
         .get("ppxItemDetail")
         .and_then(|detail| detail.get("item"))
@@ -86,14 +83,15 @@ fn build_video_post(
     if url_list.is_empty() {
         return Err(Error::UpstreamChanged);
     }
-    let video_url = url_list
-        .iter()
-        .filter_map(|entry| entry.get("url").and_then(Value::as_str))
-        .find_map(|raw| reviewed_media_url(raw, &canonical_url))
-        .ok_or(Error::MediaUnavailable)?;
+    // The list holds CDN mirrors of one file: the first reviewed mirror is
+    // the primary source and the remaining ones are its fallbacks.
+    let video_urls = reviewed_video_urls(url_list, &canonical_url);
+    let Some((primary, mirrors)) = video_urls.split_first() else {
+        return Err(Error::MediaUnavailable);
+    };
     let cover_url = video_cover(video_download, item, &canonical_url);
-    let source = MediaSource {
-        url: video_url,
+    let source = |url: &Url| MediaSource {
+        url: url.clone(),
         codec: VideoCodec::Unknown,
         provenance: MediaSourceKind::Direct,
         width: media_dimension(video_download, "width"),
@@ -109,9 +107,27 @@ fn build_video_post(
         canonical_url,
         title,
         cover_url,
-        source,
-        Vec::new(),
+        source(primary),
+        mirrors.iter().map(source).collect(),
     ))
+}
+
+fn reviewed_video_urls(url_list: &[Value], base: &Url) -> Vec<Url> {
+    let mut urls = Vec::<Url>::new();
+    for entry in url_list {
+        let Some(url) = entry
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(|raw| reviewed_media_url(raw, base))
+        else {
+            continue;
+        };
+        if urls.iter().any(|existing| existing == &url) {
+            continue;
+        }
+        urls.push(url);
+    }
+    urls
 }
 
 fn video_cover(video_download: &Value, item: &Value, base: &Url) -> Option<Url> {
@@ -166,6 +182,19 @@ fn extract_render_data(html: &str) -> Result<String> {
         return Err(Error::UpstreamChanged);
     }
     Ok(payload)
+}
+
+/// Live pages percent-encode the payload. The text is tried as plain JSON
+/// first so a page that embeds raw JSON is not corrupted wherever it carries a
+/// literal `%xx` sequence.
+fn parse_render_payload(payload: &str) -> Result<Value> {
+    if let Ok(data) = serde_json::from_str(payload) {
+        return Ok(data);
+    }
+    let decoded = percent_decode_str(payload)
+        .decode_utf8()
+        .map_err(|_| Error::UpstreamChanged)?;
+    serde_json::from_str(&decoded).map_err(|_| Error::UpstreamChanged)
 }
 
 fn media_dimension(value: &Value, key: &str) -> Option<u32> {

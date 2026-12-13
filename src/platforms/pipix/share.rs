@@ -16,6 +16,8 @@ const MAX_ITEM_ID_LEN: usize = 20;
 const MAX_SHORT_CODE_LEN: usize = 64;
 
 pub(super) enum ShareTarget {
+    // `canonical_url` is always the `/ppx/item/<id>` page, also when the input
+    // was the `/item/<id>` landing page of a short link (same item).
     Item { post_id: String, canonical_url: Url },
     Short { url: Url },
 }
@@ -24,7 +26,7 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
     static URL_PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = URL_PATTERN.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:https?://)?h5\.pipix\.com/(?:s/[A-Za-z0-9_-]+/?|ppx/item/\d+/?)(?:\?[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?"#,
+            r#"(?i)(?:https?://)?h5\.pipix\.com/(?:s/[A-Za-z0-9_-]+/?|(?:ppx/)?item/\d+/?)(?:\?[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?"#,
         )
         .expect("constant Pipix URL regex must compile")
     });
@@ -51,15 +53,37 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
 
 pub(super) fn normalize_share_url(url: &Url) -> Result<ShareTarget> {
     let url = normalize_https_url(url)?;
-    let segments = url
-        .path()
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>();
-    match segments.as_slice() {
-        ["ppx", "item", id] => item_target(id),
+    match path_segments(&url).as_slice() {
+        // `/item/<id>` is the page short links land on. It renders the same
+        // item client-side, so it is accepted as that item's canonical page.
+        ["ppx", "item", id] | ["item", id] => item_target(id),
         ["s", code] => short_target(code),
         _ => Err(Error::UnsupportedUrl),
+    }
+}
+
+/// Returns the non-empty segments of the URL path.
+fn path_segments(url: &Url) -> Vec<&str> {
+    url.path()
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// Returns the server-rendered page of a short-link landing page. The landing
+/// page (`/item/<id>`) carries no `RENDER_DATA`, so the resolver loads the
+/// `/ppx/item/<id>` page instead of reading its body.
+pub(super) fn landing_item_url(url: &Url) -> Option<Url> {
+    if !is_page_host(url) {
+        return None;
+    }
+    match path_segments(url).as_slice() {
+        // Only the landing shape is swapped; `/ppx/item/<id>` is read as is.
+        ["item", id] => match item_target(id).ok()? {
+            ShareTarget::Item { canonical_url, .. } => Some(canonical_url),
+            ShareTarget::Short { .. } => None,
+        },
+        _ => None,
     }
 }
 
