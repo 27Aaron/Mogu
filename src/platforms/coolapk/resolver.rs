@@ -49,7 +49,7 @@ impl std::fmt::Debug for CoolapkResolver {
 impl CoolapkResolver {
     pub fn new() -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "无法初始化酷安 HTTP 客户端")?;
+        let client = resolver_http_client(timeout, "無法初始化酷安 HTTP 用戶端")?;
         Ok(Self { client, timeout })
     }
 
@@ -63,7 +63,7 @@ impl CoolapkResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "酷安解析总超时",
+            "酷安解析總逾時",
         )
         .await
     }
@@ -92,7 +92,7 @@ impl CoolapkResolver {
                 .header(USER_AGENT, USER_AGENT_VALUE)
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "酷安请求超时", "无法连接酷安"))?;
+                .map_err(|error| map_network_error(&error, "酷安請求逾時", "無法連接酷安"))?;
 
             if response.status().is_redirection() {
                 if redirects == MAX_REDIRECTS {
@@ -110,7 +110,7 @@ impl CoolapkResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "酷安请求超时", "无法连接酷安")
+                map_network_error(error, "酷安請求逾時", "無法連接酷安")
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
@@ -148,6 +148,6 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
         status if status.is_success() => Ok(()),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        status => Err(Error::Network(format!("上游返回 HTTP {}", status.as_u16()))),
+        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
     }
 }

@@ -90,14 +90,14 @@ impl WeixinChannelsResolver {
     ) -> Result<Self> {
         let timeout = RESOLVE_TIMEOUT;
         let cookie = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能为空".into()))?;
+            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
         for endpoint in [&parse_endpoint, &feed_endpoint] {
             if endpoint.scheme() != "https" && !endpoint_is_loopback_http(endpoint) {
-                return Err(Error::Config("视频号解析 endpoint 必须使用 HTTPS".into()));
+                return Err(Error::Config("視頻號解析 endpoint 必須使用 HTTPS".into()));
             }
         }
 
-        let client = resolver_http_client(timeout, "无法初始化视频号 HTTP 客户端")?;
+        let client = resolver_http_client(timeout, "無法初始化視頻號 HTTP 用戶端")?;
 
         Ok(Self {
             client,
@@ -127,7 +127,7 @@ impl WeixinChannelsResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "视频号解析总超时",
+            "視頻號解析總逾時",
         )
         .await
     }
@@ -219,7 +219,7 @@ impl WeixinChannelsResolver {
     async fn request_feed(&self, export_id: &str, general_token: &str) -> Result<Value> {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::Config("系统时间早于 Unix epoch".into()))?
+            .map_err(|_| Error::Config("系統時間早於 Unix epoch".into()))?
             .as_secs();
         let rid = format!(
             "{:x}-{}",
@@ -278,6 +278,7 @@ impl WeixinChannelsResolver {
             return if response_looks_like_login(&value) {
                 Err(Error::LoginRequired)
             } else if value_to_text(value.get("errMsg")).contains("不存在") {
+                // "不存在" is a verbatim upstream message; do not translate it.
                 Err(Error::NotFound)
             } else {
                 Err(Error::UpstreamChanged)

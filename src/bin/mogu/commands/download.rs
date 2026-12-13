@@ -102,7 +102,7 @@ pub async fn download(
                 match indices {
                     Some(idxs) => idxs,
                     None => {
-                        ui::err("Cancelled", "未选择任何源");
+                        ui::err("Cancelled", "未選擇任何源");
                         return Ok(());
                     }
                 }
@@ -114,7 +114,7 @@ pub async fn download(
                 match select::pick_one(&table.rows, default, header)? {
                     Some(idx) => vec![idx],
                     None => {
-                        ui::err("Cancelled", "未选择任何源");
+                        ui::err("Cancelled", "未選擇任何源");
                         return Ok(());
                     }
                 }
@@ -122,7 +122,7 @@ pub async fn download(
             ui::ok(
                 "Selected",
                 format!(
-                    "{} 路  ·  {}",
+                    "{} 個來源  ·  {}",
                     picked.len(),
                     picked
                         .iter()
@@ -263,7 +263,7 @@ fn download_strategy(
         return Ok(DownloadStrategy::IndependentSet);
     }
     let sequence = u32::try_from(source_index)
-        .map_err(|_| mogu::Error::Config("媒体源序号超出支持范围".to_owned()))?;
+        .map_err(|_| mogu::Error::Config("媒體源序號超出支援範圍".to_owned()))?;
     Ok(DownloadStrategy::IndexedSingle(sequence))
 }
 
@@ -287,7 +287,7 @@ async fn download_many(
     for (download_index, &(source_index, media_source)) in sources.iter().enumerate() {
         let file_no = download_index + 1;
         let sequence = u32::try_from(source_index)
-            .map_err(|_| mogu::Error::Config("媒体源数量超出支持范围".into()))?;
+            .map_err(|_| mogu::Error::Config("媒體源數量超出支援範圍".into()))?;
         let media_result = if let Some(spinner) = download_spin.as_ref() {
             let label = spinner.label();
             label.set(format!("Downloading  {file_no}/{total_files}…"));
@@ -525,12 +525,12 @@ mod tests {
             PlatformId::WeixinArticle,
             "post-id",
             Url::parse("https://mp.weixin.qq.com/s/Example123").unwrap(),
-            Some("文章标题".into()),
+            Some("文章標題".into()),
             None,
             vec![source],
         )
         .unwrap()
-        .with_content(Some(format!("正文内容\n\n![图片]({image_url})\n\n结尾")));
+        .with_content(Some(format!("正文內容\n\n![圖片]({image_url})\n\n結尾")));
 
         let local_images = [(&image_url, "WeixinArticle_post-id.jpg".to_owned())];
         let path = write_article_markdown(&post, &directory, &local_images)
@@ -538,7 +538,7 @@ mod tests {
             .expect("expected a Markdown sidecar");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# 文章标题\n\n正文内容\n\n![图片](WeixinArticle_post-id.jpg)\n\n结尾\n"
+            "# 文章標題\n\n正文內容\n\n![圖片](WeixinArticle_post-id.jpg)\n\n結尾\n"
         );
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(

@@ -10,7 +10,7 @@ const SAMPLE_SHARE_URL: &str = "https://www.coolapk.com/feed/70163953";
 
 #[test]
 fn extracts_coolapk_share_text_without_network_access() {
-    let url = extract_share_url(&format!("看看这个 {SAMPLE_SHARE_URL}】"))
+    let url = extract_share_url(&format!("看看這個 {SAMPLE_SHARE_URL}】"))
         .expect("Coolapk URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);

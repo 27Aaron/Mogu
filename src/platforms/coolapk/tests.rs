@@ -100,7 +100,7 @@ fn parses_article_style_posts_with_ordered_deduplicated_images() {
     let post = build(ARTICLE_FIXTURE, FEED_URL, "70163953", true).expect("article fixture");
     assert_eq!(post.platform, PlatformId::Coolapk);
     assert_eq!(post.kind, ContentKind::ImageSet);
-    assert_eq!(post.title.as_deref(), Some("示例酷安图文"));
+    assert_eq!(post.title.as_deref(), Some("示例酷安圖文"));
 
     let urls = post
         .media_sources()
@@ -117,10 +117,10 @@ fn parses_article_style_posts_with_ordered_deduplicated_images() {
     assert_eq!(post.cover_url.as_ref().map(Url::as_str), Some(urls[0]));
 
     let content = post.content.as_deref().expect("article Markdown content");
-    assert!(content.contains("第一段正文内容。"), "content: {content}");
-    assert!(content.contains("## 小标题"), "content: {content}");
+    assert!(content.contains("第一段正文內容。"), "content: {content}");
+    assert!(content.contains("## 小標題"), "content: {content}");
     assert!(
-        content.contains("![图片](https://image.coolapk.com/feed/2026/one@1080x1920.jpg)"),
+        content.contains("![圖片](https://image.coolapk.com/feed/2026/one@1080x1920.jpg)"),
         "content: {content}"
     );
     assert_eq!(
@@ -142,7 +142,7 @@ fn parses_short_posts_and_uses_the_first_line_as_the_title() {
     let post = build(SHORT_FIXTURE, FEED_URL, "70163953", false).expect("short post fixture");
     assert_eq!(post.platform, PlatformId::Coolapk);
     assert_eq!(post.kind, ContentKind::ImageSet);
-    assert_eq!(post.title.as_deref(), Some("第一行标题"));
+    assert_eq!(post.title.as_deref(), Some("第一行標題"));
 
     let urls = post
         .media_sources()
@@ -161,14 +161,14 @@ fn parses_short_posts_and_uses_the_first_line_as_the_title() {
         .content
         .as_deref()
         .expect("short post Markdown content");
-    assert!(content.contains("第一行标题"), "content: {content}");
-    assert!(content.contains("第二段正文内容。"), "content: {content}");
+    assert!(content.contains("第一行標題"), "content: {content}");
+    assert!(content.contains("第二段正文內容。"), "content: {content}");
     assert!(
-        content.contains("![图片](https://image.coolapk.com/feed/2026/a.jpg)"),
+        content.contains("![圖片](https://image.coolapk.com/feed/2026/a.jpg)"),
         "content: {content}"
     );
     assert!(
-        content.contains("![图片](https://image.coolapk.com/feed/2026/b.png)"),
+        content.contains("![圖片](https://image.coolapk.com/feed/2026/b.png)"),
         "content: {content}"
     );
     assert!(

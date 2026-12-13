@@ -68,17 +68,17 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登录请求超时", "无法连接哔哩哔哩登录服务"))?;
+        .map_err(|error| map_network_error(&error, "登入請求逾時", "無法連接嗶哩嗶哩登入服務"))?;
 
     if !response.status().is_success() {
         return Err(Error::Network(format!(
-            "登录接口返回 HTTP {}",
+            "登入介面回傳 HTTP {}",
             response.status().as_u16()
         )));
     }
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登录请求超时", "无法连接哔哩哔哩登录服务")
+        map_network_error(error, "登入請求逾時", "無法連接嗶哩嗶哩登入服務")
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -114,11 +114,11 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
 pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
     let qrcode_key = qrcode_key.trim();
     if !valid_qrcode_key(qrcode_key) {
-        return Err(Error::Config("qrcode_key 格式无效".into()));
+        return Err(Error::Config("qrcode_key 格式無效".into()));
     }
     let client = passport_client()?;
     let mut endpoint =
-        Url::parse(POLL_URL).map_err(|_| Error::Config("哔哩哔哩 poll API 地址无效".into()))?;
+        Url::parse(POLL_URL).map_err(|_| Error::Config("嗶哩嗶哩 poll API 位址無效".into()))?;
     endpoint
         .query_pairs_mut()
         .append_pair("qrcode_key", qrcode_key)
@@ -132,11 +132,11 @@ pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登录轮询超时", "无法连接哔哩哔哩登录服务"))?;
+        .map_err(|error| map_network_error(&error, "登入輪詢逾時", "無法連接嗶哩嗶哩登入服務"))?;
 
     if !response.status().is_success() {
         return Err(Error::Network(format!(
-            "登录轮询返回 HTTP {}",
+            "登入輪詢回傳 HTTP {}",
             response.status().as_u16()
         )));
     }
@@ -145,7 +145,7 @@ pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
     let mut pairs = set_cookie_pairs(response.headers());
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登录轮询超时", "无法连接哔哩哔哩登录服务")
+        map_network_error(error, "登入輪詢逾時", "無法連接嗶哩嗶哩登入服務")
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -190,15 +190,15 @@ pub async fn wait_web_qr_login(
 ) -> Result<CookieCredential> {
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
-        .ok_or_else(|| Error::Config("扫码登录超时时间过大".into()))?;
+        .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
     let mut confirmed = false;
     loop {
         if tokio::time::Instant::now() >= deadline {
-            return Err(Error::Network("扫码登录超时".into()));
+            return Err(Error::Network("QR Code 掃描逾時".into()));
         }
         match tokio::time::timeout_at(deadline, poll_web_qr_login(qrcode_key))
             .await
-            .map_err(|_| Error::Network("扫码登录超时".into()))??
+            .map_err(|_| Error::Network("QR Code 掃描逾時".into()))??
         {
             QrPollStatus::WaitingScan => {}
             QrPollStatus::WaitingConfirm => {
@@ -208,7 +208,7 @@ pub async fn wait_web_qr_login(
                 }
             }
             QrPollStatus::Expired => {
-                return Err(Error::Network("二维码已过期，请重新执行登录".into()));
+                return Err(Error::Network("QR Code 已過期，請重新執行登入".into()));
             }
             QrPollStatus::Success(cookie) => return Ok(cookie),
         }
@@ -237,7 +237,7 @@ async fn exchange_success_url_for_cookies(
             .send()
             .await
             .map_err(|error| {
-                map_network_error(&error, "登录换票超时", "无法完成哔哩哔哩登录换票")
+                map_network_error(&error, "登入換票逾時", "無法完成嗶哩嗶哩登入換票")
             })?;
 
         merge_pairs(pairs, set_cookie_pairs(response.headers()));
@@ -341,7 +341,7 @@ fn has_sessdata(pairs: &[(String, String)]) -> bool {
 fn credential_from_pairs(pairs: &[(String, String)]) -> Result<CookieCredential> {
     if !has_sessdata(pairs) {
         return Err(Error::Network(
-            "登录成功但未拿到 SESSDATA（cookie 交换失败，请重试）".into(),
+            "登入成功但未拿到 SESSDATA（cookie 交換失敗，請重試）".into(),
         ));
     }
     if pairs.iter().any(|(name, value)| {
@@ -409,7 +409,7 @@ fn passport_client() -> Result<Client> {
         .redirect(Policy::none())
         .no_proxy()
         .build()
-        .map_err(|_| Error::Config("无法初始化哔哩哔哩登录 HTTP 客户端".into()))?;
+        .map_err(|_| Error::Config("無法初始化嗶哩嗶哩登入 HTTP 用戶端".into()))?;
     Ok(CLIENT.get_or_init(|| client).clone())
 }
 

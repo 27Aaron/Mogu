@@ -125,14 +125,14 @@ fn source_cols(source: &MediaSource) -> SourceCols {
 /// Aligns headers and data to shared column widths.
 fn header_cols(show_dims: bool, show_rate: bool, show_size: bool, show_kind: bool) -> SourceCols {
     SourceCols {
-        label: "画质".into(),
+        label: "畫質".into(),
         dims: if show_dims {
-            "分辨率".into()
+            "解析度".into()
         } else {
             String::new()
         },
         rate: if show_rate {
-            "码率".into()
+            "位元率".into()
         } else {
             String::new()
         },
@@ -142,7 +142,7 @@ fn header_cols(show_dims: bool, show_rate: bool, show_size: bool, show_kind: boo
             String::new()
         },
         kind: if show_kind {
-            "类型".into()
+            "類型".into()
         } else {
             String::new()
         },
@@ -260,7 +260,7 @@ enum Outcome {
 
 fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -> Result<Outcome> {
     let _raw =
-        RawMode::enter().map_err(|e| Error::Terminal(format!("无法进入终端原始模式: {e}")))?;
+        RawMode::enter().map_err(|e| Error::Terminal(format!("無法進入終端機原始模式: {e}")))?;
     let lines = options.len() + 2 + usize::from(column_header.is_some());
     draw(&mode, options, column_header)?;
 
@@ -270,7 +270,7 @@ fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -
         let n = match stdin.read(&mut buf) {
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(Error::Terminal(format!("读取键盘失败: {error}"))),
+            Err(error) => return Err(Error::Terminal(format!("讀取鍵盤失敗: {error}"))),
         };
         if n == 0 {
             clear_drawn(lines)?;
@@ -341,12 +341,12 @@ fn draw(mode: &Mode, options: &[String], column_header: Option<&str>) -> Result<
     let color = ui::stdout_color();
     let (title, hint) = match mode {
         Mode::Single { .. } => (
-            "选择下载画质",
-            "↑↓ 移动  ·  1-9 跳转  ·  Enter 确认  ·  q 取消",
+            "選擇下載畫質",
+            "↑↓ 移動  ·  1-9 跳轉  ·  Enter 確認  ·  q 取消",
         ),
         Mode::Multi { .. } => (
-            "选择要下载的图片",
-            "↑↓ 移动  ·  Space 勾选  ·  Enter 确认  ·  q 取消",
+            "選擇要下載的圖片",
+            "↑↓ 移動  ·  Space 勾選  ·  Enter 確認  ·  q 取消",
         ),
     };
     if color {
@@ -420,7 +420,7 @@ fn clear_drawn(lines: usize) -> Result<()> {
 }
 
 fn io_err(error: io::Error) -> Error {
-    Error::Terminal(format!("终端输出失败: {error}"))
+    Error::Terminal(format!("終端機輸出失敗: {error}"))
 }
 
 enum Key {
@@ -540,11 +540,11 @@ mod tests {
         let rows: Vec<_> = sources.iter().map(source_cols).collect();
         let (header, labels) = align_source_table(&rows);
         assert_eq!(labels.len(), 3);
-        assert!(header.contains("画质"));
-        assert!(header.contains("分辨率"));
-        assert!(header.contains("码率"));
+        assert!(header.contains("畫質"));
+        assert!(header.contains("解析度"));
+        assert!(header.contains("位元率"));
         assert!(header.contains("大小"));
-        assert!(header.contains("类型"));
+        assert!(header.contains("類型"));
         let widths: Vec<_> = labels.iter().map(|l| crate::ui::display_width(l)).collect();
         assert!(widths.iter().all(|w| *w == widths[0]));
         assert_eq!(crate::ui::display_width(&header), widths[0]);

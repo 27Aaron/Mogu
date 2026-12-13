@@ -33,7 +33,7 @@ fn build(fixture: &str, raw: &str, post_id: &str) -> Result<ResolvedPost> {
 
 #[test]
 fn extracts_both_article_url_forms_from_share_text() {
-    let path = extract_share_url("看看这个 https://mp.weixin.qq.com/s/AbCdEf123456。 谢谢")
+    let path = extract_share_url("看看這個 https://mp.weixin.qq.com/s/AbCdEf123456。 謝謝")
         .expect("path-form article URL");
     assert_eq!(path.as_str(), ARTICLE_URL);
 
@@ -106,17 +106,17 @@ fn parses_ordered_deduplicated_images_and_keeps_cover_separate() {
     let post = build(ARTICLE_FIXTURE, ARTICLE_URL, "AbCdEf123456").expect("article fixture");
     assert_eq!(post.platform, PlatformId::WeixinArticle);
     assert_eq!(post.kind, ContentKind::ImageSet);
-    assert_eq!(post.title.as_deref(), Some("示例文章标题"));
+    assert_eq!(post.title.as_deref(), Some("示例文章標題"));
     assert_eq!(
         post.cover_url.as_ref().map(Url::as_str),
         Some("https://mmbiz.qpic.cn/mmbiz_jpg/cover/0?wx_fmt=jpeg")
     );
     let content = post.content.as_deref().expect("article Markdown content");
-    assert!(content.contains("## 小标题"), "content: {content}");
-    assert!(content.contains("第一段正文内容。"), "content: {content}");
+    assert!(content.contains("## 小標題"), "content: {content}");
+    assert!(content.contains("第一段正文內容。"), "content: {content}");
     assert!(
         content
-            .contains("![图片](https://mmbiz.qpic.cn/mmbiz_jpg/one/640?wx_fmt=jpeg&from=appmsg)"),
+            .contains("![圖片](https://mmbiz.qpic.cn/mmbiz_jpg/one/640?wx_fmt=jpeg&from=appmsg)"),
         "content: {content}"
     );
     assert!(
@@ -191,17 +191,19 @@ fn maps_deleted_and_rate_limited_pages() {
 #[test]
 fn falls_back_to_og_title_when_activity_name_is_absent() {
     let post = build(OG_TITLE_FIXTURE, ARTICLE_URL, "AbCdEf123456").expect("og:title fixture");
-    assert_eq!(post.title.as_deref(), Some("来自 og:title 的标题"));
+    assert_eq!(post.title.as_deref(), Some("來自 og:title 的標題"));
     assert_eq!(post.media_sources().count(), 1);
 }
 
 #[test]
 fn does_not_treat_article_body_text_as_a_blocked_page() {
+    // The quoted notice is a verbatim upstream string; the surrounding sample
+    // text is synthetic.
     let html = r#"
         <html><body>
           <h1 id="activity-name">讨论内容删除规则的正常文章</h1>
           <div id="js_content">
-            <p>本文讨论「该内容已被发布者删除」这一提示的含义。</p>
+            <p>本文討論「该内容已被发布者删除」這一提示的含義。</p>
             <img data-src="https://mmbiz.qpic.cn/mmbiz_jpg/body/640?wx_fmt=jpeg">
           </div>
         </body></html>

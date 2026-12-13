@@ -117,7 +117,7 @@ async fn ensure_device(client: &Client, device: &mut Option<MobileDevice>) -> Re
 }
 
 async fn register_device(client: &Client) -> Result<MobileDevice> {
-    let mut last_error = Error::Network("注册抖音移动端设备失败".into());
+    let mut last_error = Error::Network("註冊抖音移動端裝置失敗".into());
     for _ in 0..MAX_REGISTER_ATTEMPTS {
         for host in REGISTER_HOSTS {
             let mut params = common_params();
@@ -190,6 +190,8 @@ fn classify_detail_error(payload: &Value) -> Error {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let lowered = status_msg.to_ascii_lowercase();
+    // "不存在" and "删除" are verbatim upstream messages; do not translate them
+    // or the check stops matching live payloads.
     if lowered.contains("not exist")
         || lowered.contains("not found")
         || status_msg.contains("不存在")
@@ -251,7 +253,7 @@ async fn send_json(
     let response = request
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "抖音请求超时", "抖音网络请求失败"))?;
+        .map_err(|error| map_network_error(&error, "抖音請求逾時", "抖音網路請求失敗"))?;
     let status = response.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
         return Err(Error::RateLimited);
@@ -260,10 +262,10 @@ async fn send_json(
         return Err(Error::NotFound);
     }
     if !status.is_success() {
-        return Err(Error::Network(format!("抖音接口 HTTP {}", status.as_u16())));
+        return Err(Error::Network(format!("抖音介面 HTTP {}", status.as_u16())));
     }
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "抖音请求超时", "抖音网络请求失败")
+        map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
     })
     .await?;
     if bytes.is_empty() {
@@ -274,7 +276,7 @@ async fn send_json(
 
 fn api_url(host: &str, path: &str, query: &str) -> Result<Url> {
     if !is_allowed_api_host(host) {
-        return Err(Error::Network("抖音接口主机未允许".into()));
+        return Err(Error::Network("抖音介面主機未允許".into()));
     }
     Url::parse(&format!("https://{host}{path}?{query}")).map_err(|_| Error::UpstreamChanged)
 }
@@ -332,6 +334,8 @@ fn register_payload(params: &[(String, String)]) -> Vec<u8> {
     let payload = json!({
         "magic_tag": "ss_app_log",
         "header": {
+            // Verbatim upstream device fingerprint: the official app registers
+            // with the Simplified Chinese name, so do not translate it.
             "display_name": "抖音",
             "aid": 1128,
             "channel": "wandoujia_aweme",

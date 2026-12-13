@@ -110,7 +110,7 @@ fn article_body(container: ElementRef<'_>, base_url: &Url) -> (Option<String>, V
                 if !images.iter().any(|existing| existing == &url) {
                     images.push(url.clone());
                 }
-                Some(format!("![图片]({url})").into())
+                Some(format!("![圖片]({url})").into())
             },
         )
         .build();

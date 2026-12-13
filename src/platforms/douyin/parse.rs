@@ -114,6 +114,8 @@ pub(super) fn build_post_from_aweme_detail(
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let lowered = status_msg.to_ascii_lowercase();
+            // "不存在" and "删除" are verbatim upstream messages; do not
+            // translate them or the check stops matching live payloads.
             if lowered.contains("not exist")
                 || lowered.contains("not found")
                 || status_msg.contains("不存在")

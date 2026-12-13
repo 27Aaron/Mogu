@@ -166,7 +166,7 @@ impl DownloadedMedia {
                     Ok(_) => {
                         return Err(Error::Storage {
                             path: target,
-                            source: std::io::Error::other("目标不是普通文件"),
+                            source: std::io::Error::other("目標不是普通檔案"),
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -248,7 +248,7 @@ impl MediaDownloader {
         request_identity: DownloadRequestIdentity,
     ) -> Result<Self> {
         if request_timeout.is_zero() {
-            return Err(Error::Config("媒体下载超时必须大于零".to_owned()));
+            return Err(Error::Config("媒體下載逾時必須大於零".to_owned()));
         }
         let allowed_hosts = normalize_allowed_hosts(allowed_hosts)?;
         validate_request_identity(&request_identity)?;
@@ -298,7 +298,7 @@ impl MediaDownloader {
     /// Clones the downloader with a timeout no greater than the current limit.
     pub fn with_timeout(&self, request_timeout: Duration) -> Result<Self> {
         if request_timeout.is_zero() {
-            return Err(Error::Config("媒体下载超时必须大于零".to_owned()));
+            return Err(Error::Config("媒體下載逾時必須大於零".to_owned()));
         }
         Ok(Self {
             workspace_dir: Arc::clone(&self.workspace_dir),
@@ -343,7 +343,7 @@ impl MediaDownloader {
             let mut saved = Vec::new();
             for (index, source) in sources.into_iter().enumerate() {
                 let sequence = u32::try_from(index)
-                    .map_err(|_| Error::Config("媒体源数量超出支持范围".into()))?;
+                    .map_err(|_| Error::Config("媒體源數量超出支援範圍".into()))?;
                 let result = match self
                     .download_source_with_callback(source, None, sequence)
                     .await
@@ -488,7 +488,7 @@ impl MediaDownloader {
             ),
         )
         .await
-        .map_err(|_| Error::Download("等待同名媒体下载完成超时".to_owned()))??
+        .map_err(|_| Error::Download("等待同名媒體下載完成逾時".to_owned()))??
         .map(Arc::new);
 
         // Stable paths enable resume; encrypted prefixes always restart.
@@ -555,7 +555,7 @@ impl MediaDownloader {
             ),
         )
         .await
-        .map_err(|_| Error::Download("媒体下载总超时".to_owned()))?;
+        .map_err(|_| Error::Download("媒體下載總逾時".to_owned()))?;
 
         if result.is_err() {
             let _ = tokio::fs::remove_file(path.as_path()).await;
@@ -634,7 +634,7 @@ impl MediaDownloader {
                 (content_length, None)
             };
             if total_hint == Some(0) {
-                return Err(Error::InvalidMedia("媒体响应为空".to_owned()));
+                return Err(Error::InvalidMedia("媒體響應為空".to_owned()));
             }
 
             let media = self
@@ -652,7 +652,7 @@ impl MediaDownloader {
                 .await?;
             return media.relocate(completed_path).await;
         }
-        Err(Error::Download("媒体下载重试逻辑失败".into()))
+        Err(Error::Download("媒體下載重試邏輯失敗".into()))
     }
 
     async fn follow_redirects(&self, initial_url: Url, resume_from: u64) -> Result<Response> {
@@ -671,7 +671,7 @@ impl MediaDownloader {
             }
             let client = pinned_clients
                 .get(&client_key)
-                .ok_or_else(|| Error::Download("媒体 HTTP 客户端初始化失败".to_owned()))?;
+                .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?;
 
             let response = self
                 .request_with_client(client, &current, resume_from)
@@ -682,22 +682,22 @@ impl MediaDownloader {
             }
 
             if redirect_count == MAX_REDIRECTS {
-                return Err(Error::Download("媒体重定向次数过多".to_owned()));
+                return Err(Error::Download("媒體重定向次數過多".to_owned()));
             }
 
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
-                .ok_or_else(|| Error::Download("媒体重定向缺少 Location".to_owned()))?
+                .ok_or_else(|| Error::Download("媒體重定向缺少 Location".to_owned()))?
                 .to_str()
-                .map_err(|_| Error::Download("媒体重定向地址无效".to_owned()))?;
+                .map_err(|_| Error::Download("媒體重定向位址無效".to_owned()))?;
 
             current = current
                 .join(location)
-                .map_err(|_| Error::Download("媒体重定向地址无效".to_owned()))?;
+                .map_err(|_| Error::Download("媒體重定向位址無效".to_owned()))?;
         }
 
-        Err(Error::Download("媒体重定向次数过多".to_owned()))
+        Err(Error::Download("媒體重定向次數過多".to_owned()))
     }
 
     async fn request_with_client(
@@ -776,19 +776,19 @@ impl MediaDownloader {
             loop {
                 let chunk = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
                     .await
-                    .map_err(|_| Error::Network("媒体响应读取超时".to_owned()))?
+                    .map_err(|_| Error::Network("媒體響應讀取逾時".to_owned()))?
                     .map_err(map_reqwest_download_error)?;
                 let Some(chunk) = chunk else {
                     break;
                 };
                 streamed_bytes = streamed_bytes
                     .checked_add(chunk.len() as u64)
-                    .ok_or_else(|| Error::Download("媒体大小计算溢出".into()))?;
+                    .ok_or_else(|| Error::Download("媒體大小計算溢出".into()))?;
 
                 sender
                     .send(chunk)
                     .await
-                    .map_err(|_| Error::Download("媒体文件写入失败".to_owned()))?;
+                    .map_err(|_| Error::Download("媒體檔案寫入失敗".to_owned()))?;
             }
             Ok(())
         }
@@ -799,7 +799,7 @@ impl MediaDownloader {
             Ok(result) => result,
             Err(_) => {
                 let _ = tokio::fs::remove_file(&path).await;
-                return Err(Error::Download("媒体文件写入任务失败".to_owned()));
+                return Err(Error::Download("媒體檔案寫入任務失敗".to_owned()));
             }
         };
 
@@ -815,7 +815,7 @@ impl MediaDownloader {
         }
 
         if outcome.media.bytes != streamed_bytes {
-            return Err(Error::Download("媒体文件写入不完整".to_owned()));
+            return Err(Error::Download("媒體檔案寫入不完整".to_owned()));
         }
         if let Some(expected) = ranged_response_length {
             let transferred = streamed_bytes.saturating_sub(resume_from);
@@ -824,7 +824,7 @@ impl MediaDownloader {
                     let _ = outcome.media.into_path();
                 }
                 return Err(Error::Network(
-                    "媒体分段响应大小与 Content-Range 不一致".to_owned(),
+                    "媒體分段響應大小與 Content-Range 不一致".to_owned(),
                 ));
             }
         }
@@ -847,11 +847,11 @@ impl MediaDownloader {
             }
         };
         if disk_bytes != outcome.media.bytes {
-            return Err(Error::Download("媒体文件落盘大小不一致".to_owned()));
+            return Err(Error::Download("媒體檔案寫入大小不一致".to_owned()));
         }
 
         if disk_bytes == 0 {
-            return Err(Error::InvalidMedia("媒体响应为空".to_owned()));
+            return Err(Error::InvalidMedia("媒體響應為空".to_owned()));
         }
 
         if let Some(expected) = content_length
@@ -861,7 +861,7 @@ impl MediaDownloader {
                 let _ = outcome.media.into_path();
             }
             return Err(Error::Network(
-                "媒体文件大小与 Content-Length 不一致".to_owned(),
+                "媒體檔案大小與 Content-Length 不一致".to_owned(),
             ));
         }
 
@@ -889,7 +889,7 @@ async fn decrypt_downloaded_media(
     let Some(decrypt) = decrypt else {
         let _ = media.cleanup().await;
         return Err(Error::Config(
-            "媒体需要解密，但下载器未配置解密器".to_owned(),
+            "媒體需要解密，但下載器未設定解密器".to_owned(),
         ));
     };
     match decrypt(&media.path, key).await {
@@ -898,7 +898,7 @@ async fn decrypt_downloaded_media(
             Ok(false) => {
                 let _ = media.cleanup().await;
                 Err(Error::InvalidMedia(
-                    "decodeKey 与媒体不匹配，解密后没有有效 BMFF 文件头".into(),
+                    "decodeKey 與媒體不匹配，解密後沒有有效 BMFF 檔案標頭".into(),
                 ))
             }
             Err(error) => {
@@ -923,7 +923,7 @@ fn validate_request_identity(identity: &DownloadRequestIdentity) -> Result<()> {
     .flatten()
     {
         HeaderValue::try_from(value)
-            .map_err(|_| Error::Config("媒体请求标识包含无效 HTTP 头值".to_owned()))?;
+            .map_err(|_| Error::Config("媒體請求識別碼包含無效 HTTP 標頭值".to_owned()))?;
     }
     Ok(())
 }

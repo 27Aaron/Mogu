@@ -12,7 +12,7 @@ const SAMPLE_SHARE_URL: &str = "https://mp.weixin.qq.com/s/AbCdEf123456";
 
 #[test]
 fn extracts_weixin_article_share_text_without_network_access() {
-    let url = extract_share_url(&format!("看看这篇文章 {SAMPLE_SHARE_URL}】"))
+    let url = extract_share_url(&format!("看看這篇文章 {SAMPLE_SHARE_URL}】"))
         .expect("Weixin article URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);
