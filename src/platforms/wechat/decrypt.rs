@@ -241,10 +241,8 @@ mod tests {
 
     #[tokio::test]
     async fn decrypts_only_prefix_and_does_not_commit_a_wrong_key() {
-        let path = std::env::temp_dir().join(format!(
-            "parse-kit-decrypt-test-{}.mp4",
-            Uuid::new_v4().simple()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("mogu-decrypt-test-{}.mp4", Uuid::new_v4().simple()));
         let mut plaintext = vec![0_u8; ENCRYPTED_PREFIX_BYTES + 32];
         plaintext[..4].copy_from_slice(&32_u32.to_be_bytes());
         plaintext[4..8].copy_from_slice(b"ftyp");

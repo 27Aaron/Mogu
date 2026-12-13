@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use parse_kit::{
+use mogu::{
     CredentialStatus, Result,
     wechat::{self, WechatCredentialStatus},
 };
@@ -24,13 +24,13 @@ pub fn platforms(check: bool) -> Result<()> {
         );
     }
     if kit.wechat().is_none() {
-        ui::note("set YUANBAO_COOKIE or run: pk wechat login");
+        ui::note("set YUANBAO_COOKIE or run: mogu wechat login");
     }
     if kit
         .bilibili()
         .is_some_and(|b| b.credential_status() == CredentialStatus::Absent)
     {
-        ui::note("optional: BILIBILI_COOKIE or `pk bilibili login` for higher quality");
+        ui::note("optional: BILIBILI_COOKIE or `mogu bilibili login` for higher quality");
     }
     if check {
         print_health(&kit);
@@ -40,7 +40,7 @@ pub fn platforms(check: bool) -> Result<()> {
 
 pub fn doctor() -> Result<()> {
     let kit = build_kit()?;
-    println!("parse-kit doctor");
+    println!("mogu doctor");
     println!("platforms: {}", kit.platforms().len());
     for platform in kit.platforms() {
         ui::platform_row(
@@ -53,9 +53,9 @@ pub fn doctor() -> Result<()> {
     Ok(())
 }
 
-fn print_health(kit: &parse_kit::ParseKit) {
+fn print_health(kit: &mogu::Mogu) {
     match kit.wechat() {
-        None => ui::note("wechat disabled (no YUANBAO_COOKIE; run: pk wechat login)"),
+        None => ui::note("wechat disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
         Some(wechat) => match wechat.credential_status() {
             WechatCredentialStatus::Present => {
                 ui::ok("wechat", "cookie present (shape ok; not network-verified)");
@@ -89,7 +89,7 @@ fn print_health(kit: &parse_kit::ParseKit) {
                 ui::err("bilibili", "cookie incomplete (missing SESSDATA)");
             }
             CredentialStatus::Absent => {
-                ui::note("bilibili anonymous (set BILIBILI_COOKIE or run: pk bilibili login)");
+                ui::note("bilibili anonymous (set BILIBILI_COOKIE or run: mogu bilibili login)");
             }
         },
     }
@@ -112,7 +112,7 @@ pub async fn wechat_login() -> Result<()> {
         "login",
         format!("saved YUANBAO_COOKIE to {}", path.display()),
     );
-    ui::note("next `pk` in this dir loads .env.local automatically");
+    ui::note("next `mogu` in this dir loads .env.local automatically");
     Ok(())
 }
 
@@ -130,7 +130,7 @@ pub fn wechat_status() -> Result<()> {
     let kit = build_kit()?;
     match kit.wechat() {
         None => {
-            ui::note("wechat disabled — set YUANBAO_COOKIE or run: pk wechat login");
+            ui::note("wechat disabled — set YUANBAO_COOKIE or run: mogu wechat login");
         }
         Some(wechat) => match wechat.credential_status() {
             CredentialStatus::Present => {
@@ -156,14 +156,14 @@ pub fn wechat_status() -> Result<()> {
 /// Runs Bilibili QR login and saves `BILIBILI_COOKIE`.
 pub async fn bilibili_login() -> Result<()> {
     ui::note("requesting Bilibili QR login…");
-    let session = parse_kit::bilibili::start_web_qr_login().await?;
+    let session = mogu::bilibili::start_web_qr_login().await?;
 
     qr::print_qr_or_url(&session.url);
 
     ui::note("open the Bilibili app → scan → confirm");
     ui::note("waiting for scan (timeout 180s)…");
 
-    let cookie = parse_kit::bilibili::wait_web_qr_login(
+    let cookie = mogu::bilibili::wait_web_qr_login(
         &session.qrcode_key,
         Duration::from_secs(1),
         Duration::from_secs(180),
@@ -176,7 +176,7 @@ pub async fn bilibili_login() -> Result<()> {
         "login",
         format!("saved BILIBILI_COOKIE to {}", path.display()),
     );
-    ui::note("reload shell env if needed; next `pk` in this dir loads .env.local automatically");
+    ui::note("reload shell env if needed; next `mogu` in this dir loads .env.local automatically");
     Ok(())
 }
 
@@ -205,7 +205,7 @@ pub fn bilibili_status() -> Result<()> {
                 ui::err("bilibili", "BILIBILI_COOKIE set but missing SESSDATA");
             }
             CredentialStatus::Absent => {
-                ui::note("bilibili anonymous — set BILIBILI_COOKIE or run: pk bilibili login");
+                ui::note("bilibili anonymous — set BILIBILI_COOKIE or run: mogu bilibili login");
             }
         },
     }

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use parse_kit::{
+use mogu::{
     ContentKind, MediaSource, ResolvedPost, Result,
     media::{DownloadedMedia, MediaDownloader},
 };
@@ -142,7 +142,7 @@ pub async fn download(
         };
 
     if chosen.is_empty() {
-        return Err(parse_kit::Error::MediaUnavailable);
+        return Err(mogu::Error::MediaUnavailable);
     }
 
     // Images are independent; video variants are fallbacks.
@@ -159,7 +159,7 @@ pub async fn download(
     };
     let media = if let Some(spinner) = download_spin.as_ref() {
         let label = spinner.label();
-        let on_progress = move |progress: parse_kit::media::DownloadProgress| {
+        let on_progress = move |progress: mogu::media::DownloadProgress| {
             label.set(ui::download_progress_label(
                 progress.percent,
                 progress.downloaded_bytes,
@@ -258,7 +258,7 @@ fn download_strategy(
         return Ok(DownloadStrategy::IndependentSet);
     }
     let sequence = u32::try_from(source_index)
-        .map_err(|_| parse_kit::Error::Config("媒体源序号超出支持范围".to_owned()))?;
+        .map_err(|_| mogu::Error::Config("媒体源序号超出支持范围".to_owned()))?;
     Ok(DownloadStrategy::IndexedSingle(sequence))
 }
 
@@ -281,7 +281,7 @@ async fn download_many(
     for (download_index, &(source_index, media_source)) in sources.iter().enumerate() {
         let file_no = download_index + 1;
         let sequence = u32::try_from(source_index)
-            .map_err(|_| parse_kit::Error::Config("媒体源数量超出支持范围".into()))?;
+            .map_err(|_| mogu::Error::Config("媒体源数量超出支持范围".into()))?;
         let media_result = if let Some(spinner) = download_spin.as_ref() {
             let label = spinner.label();
             label.set(format!("Downloading  {file_no}/{total_files}…"));

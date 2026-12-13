@@ -1,11 +1,11 @@
-//! Load environment configuration and construct `ParseKit`.
+//! Load environment configuration and construct `Mogu`.
 
 use std::{
     env,
     path::{Path, PathBuf},
 };
 
-use parse_kit::{Error, ParseKit, ParseKitBuilder, Result};
+use mogu::{Error, Mogu, MoguBuilder, Result};
 
 const BILIBILI_COOKIE_ENV: &str = "BILIBILI_COOKIE";
 const YUANBAO_COOKIE_ENV: &str = "YUANBAO_COOKIE";
@@ -17,6 +17,7 @@ pub fn env_local_path() -> &'static Path {
     Path::new(ENV_LOCAL_FILE)
 }
 
+/// Loads `.env.local`, then `.env`, without overriding process variables.
 pub fn load_dotenv() -> Result<()> {
     load_dotenv_file(env_local_path())?;
     load_dotenv_file(Path::new(ENV_FILE))
@@ -46,8 +47,9 @@ fn dotenv_error_detail(error: dotenvy::Error) -> String {
     }
 }
 
-pub fn build_kit() -> Result<ParseKit> {
-    let mut builder = ParseKitBuilder::new();
+/// Builds a resolver set from the credential environment variables.
+pub fn build_kit() -> Result<Mogu> {
+    let mut builder = MoguBuilder::new();
     if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
         builder = builder.wechat(cookie)?;
     }
@@ -71,8 +73,9 @@ fn cookie_from_env(key: &str) -> Result<Option<String>> {
     }
 }
 
+/// Returns `OUTPUT_DIR`, or `./downloads` when unset or empty.
 pub fn default_output_dir() -> PathBuf {
-    env::var_os("PARSE_KIT_OUTPUT_DIR")
+    env::var_os("OUTPUT_DIR")
         .map(PathBuf::from)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("./downloads"))
@@ -80,14 +83,14 @@ pub fn default_output_dir() -> PathBuf {
 
 fn save_cookie_env(key: &str, cookie: &str) -> Result<()> {
     let path = env_local_path();
-    parse_kit::auth::upsert_dotenv_var(path, key, cookie)
+    mogu::auth::upsert_dotenv_var(path, key, cookie)
         .map_err(|error| Error::Config(format!("无法写入 {}: {error}", path.display())))?;
     Ok(())
 }
 
 fn clear_cookie_env(key: &str) -> Result<bool> {
     let path = env_local_path();
-    parse_kit::auth::remove_dotenv_var(path, key)
+    mogu::auth::remove_dotenv_var(path, key)
         .map_err(|error| Error::Config(format!("无法更新 {}: {error}", path.display())))
 }
 

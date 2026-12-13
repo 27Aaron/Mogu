@@ -25,7 +25,7 @@ pub use auth::{
     remove_dotenv_var, upsert_dotenv_var,
 };
 pub use error::{Error, Result};
-pub use hub::{ParseKit, ParseKitBuilder};
+pub use hub::{Mogu, MoguBuilder};
 pub use model::{
     ContentKind, MediaItem, MediaSource, MediaSourceKind, PlatformId, ResolvedPost, VideoCodec,
 };

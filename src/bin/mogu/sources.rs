@@ -1,6 +1,6 @@
 //! Select media sources for CLI downloads.
 
-use parse_kit::{ContentKind, Error, MediaSource, MediaSourceKind, ResolvedPost, Result};
+use mogu::{ContentKind, Error, MediaSource, MediaSourceKind, ResolvedPost, Result};
 
 use crate::args::Prefer;
 
@@ -56,7 +56,7 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use parse_kit::{MediaSourceKind, PlatformId, VideoCodec};
+    use mogu::{MediaSourceKind, PlatformId, VideoCodec};
 
     fn source(name: &str) -> MediaSource {
         MediaSource {

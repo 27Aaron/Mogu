@@ -2,7 +2,7 @@
 
 use std::io::{self, IsTerminal, Read, Write};
 
-use parse_kit::{Error, MediaSource, Result};
+use mogu::{Error, MediaSource, Result};
 
 use crate::{
     sources::source_kind_label,
@@ -483,7 +483,7 @@ impl Drop for RawMode {
 
 #[cfg(test)]
 mod tests {
-    use parse_kit::{MediaSource, MediaSourceKind, VideoCodec};
+    use mogu::{MediaSource, MediaSourceKind, VideoCodec};
     use url::Url;
 
     use super::{Key, align_source_table, parse_key, source_cols};

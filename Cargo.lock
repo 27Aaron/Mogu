@@ -915,6 +915,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "mogu"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "cbc",
+ "clap",
+ "dotenvy",
+ "hex",
+ "jpeg-decoder",
+ "libc",
+ "md-5",
+ "qrcode",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-width",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -946,33 +973,6 @@ name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
-
-[[package]]
-name = "parse-kit"
-version = "0.1.0"
-dependencies = [
- "aes",
- "cbc",
- "clap",
- "dotenvy",
- "hex",
- "jpeg-decoder",
- "libc",
- "md-5",
- "qrcode",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unicode-width",
- "url",
- "uuid",
-]
 
 [[package]]
 name = "percent-encoding"

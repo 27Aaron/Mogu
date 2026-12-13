@@ -58,17 +58,17 @@ clean:
 
 # CLI shortcuts; recipes insert Cargo's `--` separator.
 
-pk *args:
-    cargo run --locked --bin pk -- {{ args }}
+mogu *args:
+    cargo run --locked --bin mogu -- {{ args }}
 
 resolve *args:
-    cargo run --locked --bin pk -- resolve {{ args }}
+    cargo run --locked --bin mogu -- resolve {{ args }}
 
 download *args:
-    cargo run --locked --bin pk -- download {{ args }}
+    cargo run --locked --bin mogu -- download {{ args }}
 
 platforms:
-    cargo run --locked --bin pk -- platforms --check
+    cargo run --locked --bin mogu -- platforms --check
 
 doctor:
-    cargo run --locked --bin pk -- doctor
+    cargo run --locked --bin mogu -- doctor

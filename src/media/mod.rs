@@ -1,4 +1,4 @@
-//! Media download, validation, probing, and decryption utilities.
+//! Media download, validation, and probing utilities.
 
 pub mod bmff;
 pub mod downloader;
