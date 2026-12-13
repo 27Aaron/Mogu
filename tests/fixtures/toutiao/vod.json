@@ -1,0 +1,29 @@
+{
+  "ResponseMetadata": {
+    "RequestId": "test"
+  },
+  "Result": {
+    "Data": {
+      "PlayInfoList": [
+        {
+          "MainPlayUrl": "https://v9-v-mps-tt.toutiao.com/low.mp4",
+          "Width": 1280,
+          "Height": 720,
+          "Size": 100
+        },
+        {
+          "MainPlayUrl": "https://v26-cha.toutiaovod.com/mid.mp4",
+          "Width": 1920,
+          "Height": 1080,
+          "Size": 200
+        },
+        {
+          "MainPlayUrl": "https://v26-cha.toutiaovod.com/best.mp4",
+          "Width": 1920,
+          "Height": 1080,
+          "Size": 300
+        }
+      ]
+    }
+  }
+}

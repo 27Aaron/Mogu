@@ -1,0 +1,8 @@
+{
+  "data": {
+    "title": "示例圖文",
+    "biz_tag": "图文",
+    "content": "<p>第一段正文。</p><p><img src=\"//p3-sign.toutiaoimg.com/img/one.jpg\" width=\"800\" height=\"600\"></p><div class=\"tt-video-box\" data-token=\"eyJHZXRQbGF5SW5mb1Rva2VuIjoiRkFLRS1UT0tFTi0xMjMiLCJWZXJzaW9uIjoiMjAxOS0wMy0xNSJ9\">影片占位<img src=\"https://p3-sign.toutiaoimg.com/img/box.jpg\"></div><p><img src=\"data:image/png;base64,AAAA\"></p><p><img src=\"https://unreviewed.example.com/x.jpg\"></p><p>第二段正文。</p><p><img src=\"https://p9-sign.toutiaoimg.com/img/two.jpg\"></p>",
+    "poster_url": "https://p3-sign.toutiaoimg.com/img/poster.jpg"
+  }
+}

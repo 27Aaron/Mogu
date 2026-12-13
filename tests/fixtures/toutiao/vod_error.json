@@ -1,0 +1,8 @@
+{
+  "ResponseMetadata": {
+    "Error": {
+      "Code": "NoSuchResource",
+      "Message": "not found"
+    }
+  }
+}
