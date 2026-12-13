@@ -1,6 +1,9 @@
 //! Network orchestration for public Bilibili videos.
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use reqwest::{
     Client, StatusCode,
@@ -35,16 +38,24 @@ const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SHORTLINK_REDIRECTS: usize = 8;
 const VIEW_API: &str = "https://api.bilibili.com/x/web-interface/view";
 const PLAYURL_API: &str = "https://api.bilibili.com/x/player/playurl";
+const BUVID_API: &str = "https://api.bilibili.com/x/frontend/finger/spi";
 
 /// Only muxed progressive responses are playable without a separate audio merge step.
 const ANON_PLAY_ATTEMPTS: &[(u32, u32)] = &[(1, 80), (1, 64), (1, 32)];
 const AUTH_PLAY_ATTEMPTS: &[(u32, u32)] = &[(1, 112), (1, 80), (1, 64), (1, 32)];
 
 #[derive(Clone)]
+struct Buvid {
+    b3: String,
+    b4: String,
+}
+
+#[derive(Clone)]
 pub struct BilibiliResolver {
     client: Client,
     timeout: Duration,
     cookie: Option<CookieCredential>,
+    buvid: Arc<Mutex<Option<Buvid>>>,
 }
 
 impl std::fmt::Debug for BilibiliResolver {
@@ -78,6 +89,7 @@ impl BilibiliResolver {
             client,
             timeout,
             cookie,
+            buvid: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -100,6 +112,46 @@ impl BilibiliResolver {
     /// Returns whether API requests include a session cookie.
     pub fn is_authenticated(&self) -> bool {
         matches!(self.credential_status(), CredentialStatus::Present)
+    }
+
+    /// Returns a cached anonymous fingerprint, fetching one when missing.
+    async fn buvid(&self) -> Option<Buvid> {
+        if let Some(buvid) = self
+            .buvid
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
+            return Some(buvid);
+        }
+        let buvid = self.fetch_buvid().await?;
+        *self
+            .buvid
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(buvid.clone());
+        Some(buvid)
+    }
+
+    /// Fetches `buvid3`/`buvid4`; failure only means requests stay anonymous.
+    async fn fetch_buvid(&self) -> Option<Buvid> {
+        let response = self
+            .client
+            .get(Url::parse(BUVID_API).ok()?)
+            .header(ACCEPT, "application/json")
+            .header(REFERER, "https://www.bilibili.com/")
+            .header(USER_AGENT, USER_AGENT_VALUE)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let bytes = read_body_limited(response, MAX_JSON_BYTES, |_| Error::UpstreamChanged)
+            .await
+            .ok()?;
+        serde_json::from_slice(&bytes)
+            .ok()
+            .and_then(|value| parse_buvid(&value))
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -180,12 +232,7 @@ impl BilibiliResolver {
         let mut value = self.request_api(endpoint).await?;
         let code = value.get("code").and_then(Value::as_i64).unwrap_or(-1);
         if code != 0 {
-            return match code {
-                -404 | 62002 => Err(Error::NotFound),
-                -101 => Err(Error::LoginRequired),
-                -412 => Err(Error::RateLimited),
-                _ => Err(Error::UpstreamChanged),
-            };
+            return Err(map_view_code(code));
         }
         value
             .get_mut("data")
@@ -237,12 +284,9 @@ impl BilibiliResolver {
             .append_pair("fourk", "1")
             .append_pair("fnver", "0");
         let mut value = self.request_api(endpoint).await?;
-        match value.get("code").and_then(Value::as_i64).unwrap_or(-1) {
-            0 => {}
-            -101 => return Err(Error::LoginRequired),
-            -404 | 62002 => return Err(Error::NotFound),
-            -412 => return Err(Error::RateLimited),
-            _ => return Err(Error::MediaUnavailable),
+        let code = value.get("code").and_then(Value::as_i64).unwrap_or(-1);
+        if code != 0 {
+            return Err(map_playurl_code(code));
         }
         value
             .get_mut("data")
@@ -251,6 +295,7 @@ impl BilibiliResolver {
     }
 
     async fn request_api(&self, endpoint: Url) -> Result<Value> {
+        let buvid = self.buvid().await;
         let mut request = self
             .client
             .get(endpoint)
@@ -258,8 +303,11 @@ impl BilibiliResolver {
             .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
             .header(USER_AGENT, USER_AGENT_VALUE)
             .header(REFERER, "https://www.bilibili.com/");
-        if let Some(cookie) = &self.cookie {
-            request = request.header(COOKIE, cookie.as_str());
+        if let Some(cookie) = cookie_header_with_buvid(
+            self.cookie.as_ref().map(CookieCredential::as_str),
+            buvid.as_ref(),
+        ) {
+            request = request.header(COOKIE, cookie);
         }
         let response = request
             .send()
@@ -287,9 +335,144 @@ impl PlatformResolver for BilibiliResolver {
 fn map_status(status: StatusCode) -> Result<()> {
     match status {
         status if status.is_success() => Ok(()),
-        StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::PRECONDITION_FAILED => Err(Error::RateLimited),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::LoginRequired),
         _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+    }
+}
+
+fn map_view_code(code: i64) -> Error {
+    match code {
+        -404 | 62002 => Error::NotFound,
+        -101 => Error::LoginRequired,
+        -412 | -352 => Error::RateLimited,
+        _ => Error::UpstreamChanged,
+    }
+}
+
+fn map_playurl_code(code: i64) -> Error {
+    match code {
+        -101 => Error::LoginRequired,
+        -404 | 62002 => Error::NotFound,
+        -412 | -352 => Error::RateLimited,
+        _ => Error::MediaUnavailable,
+    }
+}
+
+fn parse_buvid(value: &Value) -> Option<Buvid> {
+    let data = value.get("data")?;
+    let b3 = data
+        .get("b_3")
+        .and_then(Value::as_str)
+        .filter(|value| valid_cookie_value(value))?;
+    let b4 = data
+        .get("b_4")
+        .and_then(Value::as_str)
+        .filter(|value| valid_cookie_value(value))?;
+    Some(Buvid {
+        b3: b3.to_owned(),
+        b4: b4.to_owned(),
+    })
+}
+
+fn valid_cookie_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 512
+        && !value
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || matches!(byte, b';' | b' ' | b','))
+}
+
+/// Adds missing `buvid3`/`buvid4` values without replacing a configured cookie.
+fn cookie_header_with_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Option<String> {
+    let Some(buvid) = buvid else {
+        return cookie.map(str::to_owned);
+    };
+    let mut header = cookie
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches(';')
+        .trim_end()
+        .to_owned();
+    if !cookie_value(&header, "buvid3").is_some_and(|value| !value.is_empty()) {
+        if !header.is_empty() {
+            header.push_str("; ");
+        }
+        header.push_str("buvid3=");
+        header.push_str(&buvid.b3);
+    }
+    if !cookie_value(&header, "buvid4").is_some_and(|value| !value.is_empty()) {
+        if !header.is_empty() {
+            header.push_str("; ");
+        }
+        header.push_str("buvid4=");
+        header.push_str(&buvid.b4);
+    }
+    (!header.is_empty()).then_some(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn parses_buvid_from_finger_response() {
+        let value = json!({"code": 0, "data": {"b_3": "B3-value", "b_4": "B4-value"}});
+        let buvid = parse_buvid(&value).expect("buvid");
+        assert_eq!(buvid.b3, "B3-value");
+        assert_eq!(buvid.b4, "B4-value");
+
+        assert!(parse_buvid(&json!({"data": {"b_3": "", "b_4": "x"}})).is_none());
+        assert!(parse_buvid(&json!({"data": {"b_3": "a b", "b_4": "x"}})).is_none());
+        assert!(parse_buvid(&json!({"code": 0})).is_none());
+    }
+
+    #[test]
+    fn cookie_header_appends_only_missing_buvid_values() {
+        let buvid = Buvid {
+            b3: "b3".into(),
+            b4: "b4".into(),
+        };
+        assert_eq!(
+            cookie_header_with_buvid(None, Some(&buvid)).as_deref(),
+            Some("buvid3=b3; buvid4=b4")
+        );
+        assert_eq!(
+            cookie_header_with_buvid(Some("SESSDATA=sess"), Some(&buvid)).as_deref(),
+            Some("SESSDATA=sess; buvid3=b3; buvid4=b4")
+        );
+        assert_eq!(
+            cookie_header_with_buvid(Some("buvid3=existing; SESSDATA=s"), Some(&buvid)).as_deref(),
+            Some("buvid3=existing; SESSDATA=s; buvid4=b4")
+        );
+        assert_eq!(
+            cookie_header_with_buvid(Some("SESSDATA=s; "), Some(&buvid)).as_deref(),
+            Some("SESSDATA=s; buvid3=b3; buvid4=b4")
+        );
+        assert_eq!(cookie_header_with_buvid(None, None), None);
+    }
+
+    #[test]
+    fn risk_control_responses_map_to_rate_limited() {
+        assert!(matches!(
+            map_status(StatusCode::PRECONDITION_FAILED),
+            Err(Error::RateLimited)
+        ));
+        for code in [-412, -352] {
+            assert!(matches!(map_view_code(code), Error::RateLimited));
+            assert!(matches!(map_playurl_code(code), Error::RateLimited));
+        }
+    }
+
+    #[test]
+    fn definitive_api_codes_keep_their_errors() {
+        assert!(matches!(map_view_code(-404), Error::NotFound));
+        assert!(matches!(map_view_code(62002), Error::NotFound));
+        assert!(matches!(map_view_code(-101), Error::LoginRequired));
+        assert!(matches!(map_view_code(1), Error::UpstreamChanged));
+        assert!(matches!(map_playurl_code(1), Error::MediaUnavailable));
     }
 }
