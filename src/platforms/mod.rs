@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub mod bilibili;
+pub mod coolapk;
 pub mod douyin;
 pub mod jandan;
 pub(crate) mod util;
@@ -17,6 +18,7 @@ pub mod weixin_article;
 pub mod weixin_channels;
 
 pub use bilibili::BilibiliResolver;
+pub use coolapk::CoolapkResolver;
 pub use douyin::DouyinResolver;
 pub use jandan::JandanResolver;
 pub use weixin_article::WeixinArticleResolver;
@@ -92,6 +94,7 @@ impl std::fmt::Debug for PlatformSpec {
 /// Registration order used for share-text matching.
 pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &bilibili::SPEC,
+    &coolapk::SPEC,
     &douyin::SPEC,
     &jandan::SPEC,
     &weixin_article::SPEC,
@@ -102,6 +105,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
 pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
     match id {
         PlatformId::Bilibili => &bilibili::SPEC,
+        PlatformId::Coolapk => &coolapk::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
@@ -135,6 +139,7 @@ pub trait PlatformResolver: Sync {
 #[derive(Debug, Clone)]
 pub enum Platform {
     Bilibili(BilibiliResolver),
+    Coolapk(CoolapkResolver),
     Douyin(DouyinResolver),
     Jandan(JandanResolver),
     WeixinArticle(WeixinArticleResolver),
@@ -145,6 +150,7 @@ impl Platform {
     pub fn spec(&self) -> &'static PlatformSpec {
         match self {
             Self::Bilibili(resolver) => resolver.spec(),
+            Self::Coolapk(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
@@ -173,6 +179,7 @@ impl Platform {
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
         match self {
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Coolapk(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
@@ -183,6 +190,7 @@ impl Platform {
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         match self {
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Coolapk(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
@@ -193,6 +201,13 @@ impl Platform {
     pub fn as_bilibili(&self) -> Option<&BilibiliResolver> {
         match self {
             Self::Bilibili(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_coolapk(&self) -> Option<&CoolapkResolver> {
+        match self {
+            Self::Coolapk(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -246,6 +261,13 @@ mod tests {
         let url = extract_share_url("https://www.bilibili.com/video/BV1GJ411x7h7")
             .expect("bilibili url should match");
         assert!(url.as_str().contains("BV1GJ411x7h7"));
+    }
+
+    #[test]
+    fn extract_share_url_accepts_coolapk() {
+        let url = extract_share_url("https://www.coolapk.com/feed/70163953?shareKey=abc")
+            .expect("coolapk url should match");
+        assert_eq!(url.as_str(), "https://www.coolapk.com/feed/70163953");
     }
 
     #[test]
