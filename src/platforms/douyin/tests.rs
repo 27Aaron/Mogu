@@ -453,3 +453,72 @@ fn prefers_valid_origin_cover_when_cover_list_is_unusable() {
         Some("p3.douyinpic.com")
     );
 }
+
+#[test]
+fn every_allowlisted_cdn_mirror_becomes_a_fallback() {
+    let router = serde_json::json!({
+        "loaderData": {"video_(id)/page": {"videoInfoRes": {
+            "filter_list": [],
+            "item_list": [{
+                "aweme_id": "9",
+                "video": {"bit_rate": [{
+                    "bit_rate": 2_000_000,
+                    "gear_name": "high",
+                    "play_addr": {
+                        "url_list": [
+                            "https://aweme.snssdk.com/high.mp4",
+                            "https://v3.douyincdn.com/high.mp4",
+                            "https://aweme.snssdk.com/high.mp4",
+                            "https://evil.test/high.mp4"
+                        ],
+                        "width": 1080,
+                        "height": 1920,
+                        "data_size": 5_000
+                    }
+                }]}
+            }]
+        }}}
+    });
+    let post = build_post_from_router("9", &router).unwrap();
+
+    assert_eq!(post.media_sources().count(), 2);
+    assert_eq!(
+        post.primary_video().unwrap().url.host_str(),
+        Some("aweme.snssdk.com")
+    );
+    assert_eq!(
+        post.video_fallbacks()
+            .iter()
+            .map(|source| source.url.host_str())
+            .collect::<Vec<_>>(),
+        [Some("v3.douyincdn.com")]
+    );
+    assert_eq!(
+        post.primary_video().unwrap().label,
+        post.video_fallbacks()[0].label
+    );
+}
+
+#[test]
+fn image_post_info_reads_display_image_dimensions() {
+    let payload = serde_json::json!({
+        "aweme_detail": {
+            "aweme_id": "2",
+            "image_post_info": {
+                "images": [{
+                    "display_image": {
+                        "url_list": ["https://p3.douyinpic.com/a.jpg"],
+                        "width": 1080,
+                        "height": 1440
+                    }
+                }]
+            }
+        }
+    });
+    let post = build_post_from_aweme_detail("2", &payload).unwrap();
+    let source = post.media_sources().next().expect("image source");
+
+    assert_eq!(source.width, Some(1080));
+    assert_eq!(source.height, Some(1440));
+    assert_eq!(source.label.as_deref(), Some("1080p"));
+}
