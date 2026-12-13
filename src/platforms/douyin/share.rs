@@ -3,7 +3,7 @@
 use regex::Regex;
 use url::Url;
 
-use crate::{Error, Result, platforms::util::trim_url_candidate};
+use crate::{Error, Result, url::trim_url_candidate};
 
 const REDIRECT_HOSTS: &[&str] = &[
     "v.douyin.com",

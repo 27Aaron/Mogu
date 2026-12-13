@@ -67,7 +67,7 @@ pub fn print_post_json(post: &ResolvedPost) -> Result<()> {
     });
     println!(
         "{}",
-        serde_json::to_string_pretty(&value).map_err(|e| Error::Config(e.to_string()))?
+        serde_json::to_string_pretty(&value).map_err(Error::Serialization)?
     );
     Ok(())
 }
