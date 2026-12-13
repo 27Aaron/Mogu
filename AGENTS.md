@@ -68,13 +68,18 @@ prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 - **Upstream formats change.** When Douyin signing or a private API breaks,
   return a typed `Error` and update `parse.rs` / fixtures; do not couple
   unrelated platforms or add retry loops that spin on a changed upstream.
-- User-facing CLI text is Simplified Chinese; keep new messages consistent.
+- **Never translate a string that is matched against upstream.** Simplified
+  Chinese literals compared to live WeChat, Douyin, or Yuanbao payloads stay
+  verbatim, even though the rest of the codebase is Traditional Chinese. Mark
+  the ones in code with a comment so nobody "fixes" them.
 
 ## Language
 
-`docs/*.md` and `README.zh-TW.md` are Traditional Chinese. Code comments,
-`README.md`, and this file are English; `README.md` stays the default. Runtime
-CLI messages remain Simplified Chinese.
+`docs/*.md`, `README.zh-TW.md`, and `CHANGELOG.md` are Traditional Chinese. Code
+comments, `README.md`, and this file are English; `README.md` stays the default.
+Runtime CLI messages and error strings are Traditional Chinese; use Taiwan
+terminology (`影片`, `網路`, `連結`, `位元率`, `解析度`, `登入`) over the mainland
+variants.
 
 ## Where to look
 

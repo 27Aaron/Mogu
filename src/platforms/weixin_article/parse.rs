@@ -17,7 +17,9 @@ use crate::{
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
 
-/// Page fragments that identify an unavailable or restricted article.
+// Upstream Weixin renders these notices in Simplified Chinese. The literals
+// below are matched verbatim against live pages, so they must not be
+// translated; a mismatch would silently disable the check.
 const RATE_LIMIT_MARKERS: &[&str] = &[
     "访问过于频繁",
     "操作过于频繁",
@@ -26,6 +28,7 @@ const RATE_LIMIT_MARKERS: &[&str] = &[
     "环境异常",
 ];
 
+/// Verbatim upstream notices; see [`RATE_LIMIT_MARKERS`].
 const UNAVAILABLE_MARKERS: &[&str] = &[
     "该内容已被发布者删除",
     "此内容因违规无法查看",
@@ -163,7 +166,7 @@ fn article_body(container: ElementRef<'_>) -> (Option<String>, Vec<Url>) {
                 if !images.iter().any(|existing| existing == &url) {
                     images.push(url.clone());
                 }
-                Some(format!("![图片]({url})").into())
+                Some(format!("![圖片]({url})").into())
             },
         )
         .build();

@@ -114,7 +114,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
         .send()
         .await
         .map_err(|error| qr_network_error(&error))?;
-    ensure_success(response.status(), "二维码页面")?;
+    ensure_success(response.status(), "QR Code 頁面")?;
     let page = read_body_limited(response, MAX_QR_PAGE_BYTES, qr_network_error).await?;
     let page = std::str::from_utf8(&page).map_err(|_| Error::UpstreamChanged)?;
     let uuid = qrcode_uuid_from_page(page).ok_or(Error::UpstreamChanged)?;
@@ -130,7 +130,7 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
         .send()
         .await
         .map_err(|error| qr_network_error(&error))?;
-    ensure_success(response.status(), "二维码图片")?;
+    ensure_success(response.status(), "QR Code 圖片")?;
     if response
         .headers()
         .get(CONTENT_TYPE)
@@ -158,8 +158,8 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
 
 /// Polls a QR session once.
 pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus> {
-    let mut endpoint =
-        Url::parse(WEIXIN_QR_POLL_URL).map_err(|_| Error::Config("微信扫码轮询地址无效".into()))?;
+    let mut endpoint = Url::parse(WEIXIN_QR_POLL_URL)
+        .map_err(|_| Error::Config("微信 QR Code 掃描輪詢位址無效".into()))?;
     {
         let mut query = endpoint.query_pairs_mut();
         query.append_pair("uuid", &session.uuid);
@@ -179,7 +179,7 @@ pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus>
         .send()
         .await
         .map_err(|error| poll_network_error(&error))?;
-    ensure_success(response.status(), "扫码状态轮询")?;
+    ensure_success(response.status(), "QR Code 掃描狀態輪詢")?;
     let body = read_body_limited(response, MAX_POLL_BYTES, poll_network_error).await?;
     let body = std::str::from_utf8(&body).map_err(|_| Error::UpstreamChanged)?;
     let (status, code) = parse_poll_response(body)?;
@@ -205,7 +205,7 @@ pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus>
             let cookie = exchange_code_for_cookie(session, &code).await?;
             Ok(QrPollStatus::Success(cookie))
         }
-        500 => Err(Error::Network("二维码状态异常，请重新执行登录".into())),
+        500 => Err(Error::Network("QR Code 狀態異常，請重新執行登入".into())),
         _ => Err(Error::UpstreamChanged),
     }
 }
@@ -218,18 +218,18 @@ pub async fn wait_web_qr_login(
 ) -> Result<CookieCredential> {
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
-        .ok_or_else(|| Error::Config("扫码登录超时时间过大".into()))?;
+        .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
     let mut scanned = false;
     let mut cancelled = false;
 
     loop {
         if tokio::time::Instant::now() >= deadline {
-            return Err(Error::Network("扫码登录超时".into()));
+            return Err(Error::Network("QR Code 掃描逾時".into()));
         }
 
         let status = tokio::time::timeout_at(deadline, poll_web_qr_login(session))
             .await
-            .map_err(|_| Error::Network("扫码登录超时".into()))??;
+            .map_err(|_| Error::Network("QR Code 掃描逾時".into()))??;
         let delay = match status {
             QrPollStatus::WaitingScan => poll_interval,
             QrPollStatus::WaitingConfirm => {
@@ -247,7 +247,7 @@ pub async fn wait_web_qr_login(
                 poll_interval
             }
             QrPollStatus::Expired => {
-                return Err(Error::Network("二维码已过期，请重新执行登录".into()));
+                return Err(Error::Network("QR Code 已過期，請重新執行登入".into()));
             }
             QrPollStatus::Success(cookie) => return Ok(cookie),
         };
@@ -273,7 +273,7 @@ async fn exchange_code_for_cookie(
     authorization_code: &str,
 ) -> Result<CookieCredential> {
     let endpoint =
-        Url::parse(YUANBAO_LOGIN_URL).map_err(|_| Error::Config("元宝登录地址无效".into()))?;
+        Url::parse(YUANBAO_LOGIN_URL).map_err(|_| Error::Config("元寶登入位址無效".into()))?;
     let response = session
         .client
         .post(endpoint)
@@ -305,7 +305,7 @@ async fn exchange_code_for_cookie(
         .send()
         .await
         .map_err(|error| login_network_error(&error))?;
-    ensure_success(response.status(), "元宝登录换票")?;
+    ensure_success(response.status(), "元寶登入換票")?;
     let body = read_body_limited(response, MAX_LOGIN_BYTES, login_network_error).await?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| Error::UpstreamChanged)?;
 
@@ -320,7 +320,8 @@ async fn exchange_code_for_cookie(
     let data = value.get("data").unwrap_or(&Value::Null);
     if data.get("registrered").and_then(Value::as_bool) == Some(false) {
         return Err(Error::Config(
-            "扫码成功，但该微信尚未完成元宝账号注册或绑定；请先在元宝网页完成一次登录".into(),
+            "QR Code 掃描成功，但該微信尚未完成元寶帳號註冊或綁定；請先在元寶網頁完成一次登入"
+                .into(),
         ));
     }
     if data
@@ -329,12 +330,12 @@ async fn exchange_code_for_cookie(
         .is_some_and(|value| !value.is_empty())
     {
         return Err(Error::Config(
-            "扫码成功，但该账号需要在元宝网页选择登录身份".into(),
+            "QR Code 掃描成功，但該帳號需要在元寶網頁選擇登入身分".into(),
         ));
     }
 
     Err(Error::Network(
-        "扫码成功但未拿到元宝登录 Cookie，请重试".into(),
+        "QR Code 掃描成功但未拿到元寶登入 Cookie，請重試".into(),
     ))
 }
 
@@ -352,7 +353,7 @@ fn login_client(cookies: Arc<Jar>) -> Result<Client> {
         .cookie_provider(cookies)
         .no_proxy()
         .build()
-        .map_err(|_| Error::Config("无法初始化元宝扫码登录客户端".into()))
+        .map_err(|_| Error::Config("無法初始化元寶 QR Code 掃描登入用戶端".into()))
 }
 
 fn is_allowed_login_url(url: &Url) -> bool {
@@ -372,19 +373,20 @@ fn is_allowed_login_url(url: &Url) -> bool {
 }
 
 fn callback_url(nonce: &str) -> Result<Url> {
-    let mut url =
-        Url::parse(YUANBAO_SCAN_URL).map_err(|_| Error::Config("元宝扫码回调地址无效".into()))?;
+    let mut url = Url::parse(YUANBAO_SCAN_URL)
+        .map_err(|_| Error::Config("元寶 QR Code 掃描回呼位址無效".into()))?;
     url.query_pairs_mut().append_pair("nonce", nonce);
     Ok(url)
 }
 
 fn qrconnect_url(callback_url: &Url, timestamp: u128) -> Result<Url> {
     let mut url = Url::parse(WEIXIN_QRCONNECT_URL)
-        .map_err(|_| Error::Config("微信扫码登录地址无效".into()))?;
+        .map_err(|_| Error::Config("微信 QR Code 掃描登入位址無效".into()))?;
     url.query_pairs_mut()
         .append_pair("appid", WEIXIN_APP_ID)
         .append_pair("scope", "snsapi_login")
         .append_pair("redirect_uri", callback_url.as_str())
+        // Verbatim upstream OAuth state value; do not rename it.
         .append_pair("state", "wechat_login")
         .append_pair("login_type", "jssdk")
         .append_pair("self_redirect", "false")
@@ -429,7 +431,7 @@ fn parse_poll_response(body: &str) -> Result<(u16, Option<String>)> {
 
 fn credential_from_jar(jar: &Jar) -> Result<Option<CookieCredential>> {
     let origin =
-        Url::parse(YUANBAO_ORIGIN).map_err(|_| Error::Config("元宝站点地址无效".into()))?;
+        Url::parse(YUANBAO_ORIGIN).map_err(|_| Error::Config("元寶網站位址無效".into()))?;
     let Some(header) = jar.cookies(&origin) else {
         return Ok(None);
     };
@@ -444,7 +446,7 @@ fn login_response_error(value: &Value) -> Option<String> {
     let root_code = value.get("code").and_then(value_as_i64);
     if root_code.is_some_and(|code| code != 0) {
         return Some(
-            response_message(value).unwrap_or_else(|| "元宝登录失败，请稍后重试".to_owned()),
+            response_message(value).unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()),
         );
     }
 
@@ -460,7 +462,7 @@ fn login_response_error(value: &Value) -> Option<String> {
     if error_code.is_none() && message.is_none() {
         return None;
     }
-    Some(message.unwrap_or_else(|| "元宝登录失败，请稍后重试".to_owned()))
+    Some(message.unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()))
 }
 
 fn response_message(value: &Value) -> Option<String> {
@@ -491,7 +493,7 @@ fn ensure_success(status: reqwest::StatusCode, action: &str) -> Result<()> {
         return Err(Error::RateLimited);
     }
     Err(Error::Network(format!(
-        "{action}返回 HTTP {}",
+        "{action}回傳 HTTP {}",
         status.as_u16()
     )))
 }
@@ -500,19 +502,27 @@ fn now_millis() -> Result<u128> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
-        .map_err(|_| Error::Config("系统时间早于 Unix epoch".into()))
+        .map_err(|_| Error::Config("系統時間早於 Unix epoch".into()))
 }
 
 fn qr_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "二维码请求超时", "无法连接微信扫码登录服务")
+    map_network_error(
+        error,
+        "QR Code 請求逾時",
+        "無法連接微信 QR Code 掃描登入服務",
+    )
 }
 
 fn poll_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "扫码状态轮询超时", "无法连接微信扫码登录服务")
+    map_network_error(
+        error,
+        "QR Code 掃描狀態輪詢逾時",
+        "無法連接微信 QR Code 掃描登入服務",
+    )
 }
 
 fn login_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "元宝登录换票超时", "无法完成元宝登录换票")
+    map_network_error(error, "元寶登入換票逾時", "無法完成元寶登入換票")
 }
 
 #[cfg(test)]
@@ -577,9 +587,9 @@ mod tests {
     #[test]
     fn maps_wrapped_login_errors_without_dumping_payloads() {
         let value = serde_json::json!({
-            "error": {"code": "400", "message": "登录码无效"}
+            "error": {"code": "400", "message": "登入碼無效"}
         });
-        assert_eq!(login_response_error(&value).as_deref(), Some("登录码无效"));
+        assert_eq!(login_response_error(&value).as_deref(), Some("登入碼無效"));
         assert!(login_response_error(&serde_json::json!({"code": 0, "data": {}})).is_none());
         assert!(login_response_error(&serde_json::json!({"error": null})).is_none());
     }

@@ -20,7 +20,7 @@ pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     )
     .expect("encrypted prefix length fits usize");
     if length < 8 {
-        return Err(Error::InvalidMedia("文件短于 MP4 文件头".into()));
+        return Err(Error::InvalidMedia("檔案短於 MP4 檔案標頭".into()));
     }
 
     let mut prefix = vec![0_u8; length];
@@ -35,7 +35,7 @@ pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     }
     if !looks_like_bmff(&prefix) {
         return Err(Error::InvalidMedia(
-            "decodeKey 与媒体不匹配，解密后没有有效 BMFF 文件头".into(),
+            "decodeKey 與媒體不匹配，解密後沒有有效 BMFF 檔案標頭".into(),
         ));
     }
 

@@ -111,7 +111,7 @@ async fn probe_content_length(
             .no_proxy()
             .resolve_to_addrs(&host, &addresses)
             .build()
-            .map_err(|_| crate::Error::Config("无法初始化体积探测 HTTP 客户端".into()))?;
+            .map_err(|_| crate::Error::Config("無法初始化容量探測 HTTP 用戶端".into()))?;
 
         let head = request_raw(&client, Method::HEAD, &current, identity, false).await?;
         if head.status().is_redirection() {
@@ -181,7 +181,7 @@ async fn request_raw(
     request
         .send()
         .await
-        .map_err(|_| crate::Error::Network("体积探测请求失败".into()))
+        .map_err(|_| crate::Error::Network("容量探測請求失敗".into()))
 }
 
 fn content_length_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {

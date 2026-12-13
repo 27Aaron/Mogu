@@ -30,7 +30,7 @@ fn load_dotenv_file(path: &Path) -> Result<()> {
         Err(error) => {
             let detail = dotenv_error_detail(error);
             Err(Error::Config(format!(
-                "无法加载 {}: {detail}",
+                "無法載入 {}: {detail}",
                 path.display()
             )))
         }
@@ -40,10 +40,10 @@ fn load_dotenv_file(path: &Path) -> Result<()> {
 fn dotenv_error_detail(error: dotenvy::Error) -> String {
     match error {
         // Avoid exposing the source line, which may contain credentials.
-        dotenvy::Error::LineParse(_, offset) => format!("格式错误（位置 {offset}）"),
+        dotenvy::Error::LineParse(_, offset) => format!("格式錯誤（位置 {offset}）"),
         dotenvy::Error::Io(error) => error.to_string(),
         dotenvy::Error::EnvVar(error) => error.to_string(),
-        _ => "未知错误".into(),
+        _ => "未知錯誤".into(),
     }
 }
 
@@ -71,7 +71,7 @@ fn cookie_from_env(key: &str) -> Result<Option<String>> {
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
         Err(env::VarError::NotUnicode(_)) => {
-            Err(Error::Config(format!("{key} 必须是有效的 Unicode 字符串")))
+            Err(Error::Config(format!("{key} 必須是有效的 Unicode 字串")))
         }
     }
 }
@@ -87,14 +87,14 @@ pub fn default_output_dir() -> PathBuf {
 fn save_cookie_env(key: &str, cookie: &str) -> Result<()> {
     let path = env_local_path();
     mogu::auth::upsert_dotenv_var(path, key, cookie)
-        .map_err(|error| Error::Config(format!("无法写入 {}: {error}", path.display())))?;
+        .map_err(|error| Error::Config(format!("無法寫入 {}: {error}", path.display())))?;
     Ok(())
 }
 
 fn clear_cookie_env(key: &str) -> Result<bool> {
     let path = env_local_path();
     mogu::auth::remove_dotenv_var(path, key)
-        .map_err(|error| Error::Config(format!("无法更新 {}: {error}", path.display())))
+        .map_err(|error| Error::Config(format!("無法更新 {}: {error}", path.display())))
 }
 
 pub fn save_bilibili_cookie(cookie: &str) -> Result<()> {
@@ -121,7 +121,7 @@ mod tests {
     fn dotenv_parse_errors_do_not_expose_secret_lines() {
         let detail =
             dotenv_error_detail(dotenvy::Error::LineParse("YUANBAO_COOKIE=secret".into(), 7));
-        assert_eq!(detail, "格式错误（位置 7）");
+        assert_eq!(detail, "格式錯誤（位置 7）");
         assert!(!detail.contains("secret"));
     }
 }

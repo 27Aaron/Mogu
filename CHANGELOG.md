@@ -23,6 +23,8 @@
 - `PlatformId::ALL`、`PLATFORM_SPECS` 與 README 平台表格一律依
   `PlatformId::as_str` 的字母序排列。
 - `MediaSourceKind` 與 `ContentKind` 的變體改為字母序。
+- 執行期 CLI 輸出與錯誤訊息改為繁體中文，並採用台灣術語（影片、網路、連結、
+  位元率、解析度、登入）。需與上游頁面逐字比對的字串仍保留簡體中文。
 - 最低支援的 Rust 版本提升至 1.99.1。
 
 ### 修正

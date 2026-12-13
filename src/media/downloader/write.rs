@@ -141,7 +141,7 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("媒体锁文件任务失败：{error}")),
+        source: std::io::Error::other(format!("媒體鎖檔案任務失敗：{error}")),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -395,7 +395,7 @@ pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64)
 
     let path = CString::new(directory.as_os_str().as_bytes()).map_err(|_| Error::Storage {
         path: directory.to_owned(),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "路径包含 NUL 字符"),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "路徑包含 NUL 字元"),
     })?;
     let mut statistics = MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `path` is NUL-terminated and `statistics` is valid writable storage.
@@ -416,7 +416,7 @@ pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64)
     if !disk_space_is_sufficient(available_bytes, pending_write_bytes) {
         return Err(Error::Storage {
             path: directory.to_owned(),
-            source: std::io::Error::other("磁盘可用空间不足"),
+            source: std::io::Error::other("磁碟可用空間不足"),
         });
     }
     Ok(())
@@ -448,7 +448,7 @@ pub(super) async fn create_private_file(path: PathBuf) -> Result<PendingFile> {
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("后台文件操作失败：{error}")),
+        source: std::io::Error::other(format!("後台檔案操作失敗：{error}")),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -490,7 +490,7 @@ pub(super) async fn open_private_file_append(
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("后台文件操作失败：{error}")),
+        source: std::io::Error::other(format!("後台檔案操作失敗：{error}")),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -512,7 +512,7 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
         let buffer = chunk.as_ref();
         let next_bytes = bytes
             .checked_add(buffer.len() as u64)
-            .ok_or_else(|| Error::Download("媒体大小计算溢出".into()))?;
+            .ok_or_else(|| Error::Download("媒體大小計算溢出".into()))?;
 
         let chunk_bytes = buffer.len() as u64;
         let mut disk_budget = disk_write_budget
@@ -526,7 +526,7 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
             ensure_free_disk_space(
                 pending_file.path.parent().ok_or_else(|| Error::Storage {
                     path: pending_file.path.clone(),
-                    source: std::io::Error::other("媒体路径没有父目录"),
+                    source: std::io::Error::other("媒體路徑沒有父目錄"),
                 })?,
                 DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes),
             )?;
@@ -584,7 +584,7 @@ impl PendingFile {
     fn file_mut(&mut self) -> Result<&mut File> {
         self.file
             .as_mut()
-            .ok_or_else(|| Error::Download("临时媒体文件已经关闭".to_owned()))
+            .ok_or_else(|| Error::Download("暫時媒體檔案已經關閉".to_owned()))
     }
 
     fn finish(mut self, bytes: u64) -> Result<DownloadedMedia> {

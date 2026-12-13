@@ -43,9 +43,9 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
     let path = path.as_ref();
     let metadata = tokio::fs::metadata(path)
         .await
-        .map_err(|_| Error::InvalidMedia("媒体文件无法读取".to_owned()))?;
+        .map_err(|_| Error::InvalidMedia("媒體檔案無法讀取".to_owned()))?;
     if !metadata.is_file() || metadata.len() == 0 {
-        return Err(Error::InvalidMedia("媒体文件为空或不是普通文件".to_owned()));
+        return Err(Error::InvalidMedia("媒體檔案為空或不是普通檔案".to_owned()));
     }
 
     let ffprobe_path = resolve_ffprobe_from_environment()?;
@@ -79,11 +79,11 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
 
     let mut child = match command.spawn() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Error::Config("未找到 ffprobe 可执行文件".to_owned()));
+            return Err(Error::Config("未找到 ffprobe 可執行檔案".to_owned()));
         }
         Err(_) => {
             return Err(Error::Config(
-                "无法启动 ffprobe，请检查执行权限和进程资源限制".to_owned(),
+                "無法啟動 ffprobe，請檢查執行權限和行程資源限制".to_owned(),
             ));
         }
         Ok(child) => child,
@@ -91,7 +91,7 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| Error::InvalidMedia("无法读取 ffprobe 输出".to_owned()))?;
+        .ok_or_else(|| Error::InvalidMedia("無法讀取 ffprobe 輸出".to_owned()))?;
 
     let probe_result = timeout(FFPROBE_TIMEOUT, async {
         let mut json = Vec::new();
@@ -99,16 +99,16 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
             .take((MAX_PROBE_JSON_BYTES + 1) as u64)
             .read_to_end(&mut json)
             .await
-            .map_err(|_| Error::InvalidMedia("无法读取 ffprobe 输出".to_owned()))?;
+            .map_err(|_| Error::InvalidMedia("無法讀取 ffprobe 輸出".to_owned()))?;
         if json.len() > MAX_PROBE_JSON_BYTES {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return Err(Error::InvalidMedia("ffprobe 返回的数据异常过大".to_owned()));
+            return Err(Error::InvalidMedia("ffprobe 回傳的資料異常過大".to_owned()));
         }
         let status = child
             .wait()
             .await
-            .map_err(|_| Error::InvalidMedia("无法等待 ffprobe".to_owned()))?;
+            .map_err(|_| Error::InvalidMedia("無法等待 ffprobe".to_owned()))?;
         Ok((status, json))
     })
     .await;
@@ -118,7 +118,7 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
             // Reap timed-out children immediately.
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return Err(Error::InvalidMedia("ffprobe 执行超时".to_owned()));
+            return Err(Error::InvalidMedia("ffprobe 執行逾時".to_owned()));
         }
         Ok(result) => result?,
     };
@@ -128,7 +128,7 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
             .code()
             .map_or_else(|| "signal".to_owned(), |code| code.to_string());
         return Err(Error::InvalidMedia(format!(
-            "ffprobe 检查失败（退出状态 {code}）"
+            "ffprobe 檢查失敗（退出狀態 {code}）"
         )));
     }
     parse_probe_json(&json)
@@ -200,7 +200,7 @@ fn resolve_ffprobe_path(
         .into_iter()
         .find_map(|candidate| canonical_executable(&candidate))
         .ok_or_else(|| {
-            Error::Config("未找到安全的 ffprobe 可执行文件，请设置绝对路径 FFPROBE_PATH".to_owned())
+            Error::Config("未找到安全的 ffprobe 可執行檔案，請設置絕對路徑 FFPROBE_PATH".to_owned())
         })
 }
 
@@ -263,7 +263,7 @@ fn executable_path_is_trusted(_path: &Path, _metadata: &fs::Metadata) -> bool {
 }
 
 fn invalid_configured_ffprobe() -> Error {
-    Error::Config("FFPROBE_PATH 必须是指向普通可执行文件的绝对路径".to_owned())
+    Error::Config("FFPROBE_PATH 必須是指向普通可執行檔案的絕對路徑".to_owned())
 }
 
 #[derive(Debug, Deserialize)]
@@ -326,18 +326,18 @@ struct ProbeFormat {
 
 fn parse_probe_json(json: &[u8]) -> Result<MediaProbe> {
     let document: ProbeDocument = serde_json::from_slice(json)
-        .map_err(|_| Error::InvalidMedia("ffprobe 返回了无效 JSON".to_owned()))?;
+        .map_err(|_| Error::InvalidMedia("ffprobe 回傳了無效 JSON".to_owned()))?;
 
     let video = choose_video_stream(&document.streams)
-        .ok_or_else(|| Error::InvalidMedia("文件中没有视频流".to_owned()))?;
+        .ok_or_else(|| Error::InvalidMedia("檔案中沒有影片流".to_owned()))?;
     let coded_width = video
         .width
         .filter(|value| *value > 0)
-        .ok_or_else(|| Error::InvalidMedia("视频宽度无效".to_owned()))?;
+        .ok_or_else(|| Error::InvalidMedia("影片寬度無效".to_owned()))?;
     let coded_height = video
         .height
         .filter(|value| *value > 0)
-        .ok_or_else(|| Error::InvalidMedia("视频高度无效".to_owned()))?;
+        .ok_or_else(|| Error::InvalidMedia("影片高度無效".to_owned()))?;
     let (width, height) = visible_dimensions(video, coded_width, coded_height);
 
     let duration_seconds = parse_duration(video.duration.as_ref()).or_else(|| {

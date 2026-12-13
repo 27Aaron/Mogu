@@ -36,7 +36,7 @@ pub fn select_sources(
     if let Some(index) = source {
         let chosen = sources.get(index).copied().ok_or_else(|| {
             Error::Config(format!(
-                "无效的 --source {index}（可用 0..{}）",
+                "無效的 --source {index}（可用 0..{}）",
                 sources.len().saturating_sub(1)
             ))
         })?;
