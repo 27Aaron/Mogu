@@ -11,17 +11,17 @@ use crate::{
 
 /// Routes links through registered platform resolvers.
 #[derive(Debug, Clone)]
-pub struct ParseKit {
+pub struct Mogu {
     platforms: Vec<Platform>,
 }
 
 /// Configures resolver registration and order.
 #[derive(Debug, Default)]
-pub struct ParseKitBuilder {
+pub struct MoguBuilder {
     platforms: Vec<Platform>,
 }
 
-impl ParseKitBuilder {
+impl MoguBuilder {
     pub fn new() -> Self {
         Self::default()
     }
@@ -57,17 +57,17 @@ impl ParseKitBuilder {
         self
     }
 
-    pub fn build(self) -> Result<ParseKit> {
+    pub fn build(self) -> Result<Mogu> {
         if self.platforms.is_empty() {
             return Err(Error::Config("至少注册一个解析平台".into()));
         }
-        Ok(ParseKit {
+        Ok(Mogu {
             platforms: self.platforms,
         })
     }
 }
 
-impl ParseKit {
+impl Mogu {
     /// Registers WeChat, Douyin, and Bilibili in default order.
     pub fn new(wechat_yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
@@ -77,8 +77,8 @@ impl ParseKit {
             .build()
     }
 
-    pub fn builder() -> ParseKitBuilder {
-        ParseKitBuilder::new()
+    pub fn builder() -> MoguBuilder {
+        MoguBuilder::new()
     }
 
     pub fn extract_share_url(input: &str) -> Result<Url> {
@@ -86,7 +86,7 @@ impl ParseKit {
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
-        let span = tracing::info_span!("parse_kit.resolve_text");
+        let span = tracing::info_span!("mogu.resolve_text");
         async move {
             let (platform, share_url) = self.matching_platform(input)?;
             let spec = platform.spec();
@@ -109,7 +109,7 @@ impl ParseKit {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
-        let span = tracing::info_span!("parse_kit.resolve_url");
+        let span = tracing::info_span!("mogu.resolve_url");
         async move {
             let (platform, normalized_url) = self.matching_platform(url.as_str())?;
             let spec = platform.spec();
@@ -182,13 +182,13 @@ mod tests {
 
     #[test]
     fn builder_requires_at_least_one_platform() {
-        let err = ParseKit::builder().build().unwrap_err();
+        let err = Mogu::builder().build().unwrap_err();
         assert!(matches!(err, Error::Config(_)));
     }
 
     #[test]
     fn builder_can_register_douyin_only() {
-        let hub = ParseKit::builder().douyin().unwrap().build().unwrap();
+        let hub = Mogu::builder().douyin().unwrap().build().unwrap();
         assert!(hub.wechat().is_none());
         assert!(hub.douyin().is_some());
         assert_eq!(hub.platforms().len(), 1);
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn new_registers_wechat_douyin_bilibili() {
-        let hub = ParseKit::new("hy_user=test; token=test").unwrap();
+        let hub = Mogu::new("hy_user=test; token=test").unwrap();
         assert!(hub.wechat().is_some());
         assert!(hub.douyin().is_some());
         assert_eq!(
@@ -218,7 +218,7 @@ mod tests {
 
         use crate::model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec};
 
-        let kit = ParseKit::builder().douyin().unwrap().build().unwrap();
+        let kit = Mogu::builder().douyin().unwrap().build().unwrap();
         let post = ResolvedPost::new_video(
             crate::PlatformId::Douyin,
             "7661946724177829115",
@@ -238,9 +238,7 @@ mod tests {
             },
             Vec::new(),
         );
-        let downloader = kit
-            .media_downloader_for(&post, "/tmp/parse-kit-test")
-            .unwrap();
+        let downloader = kit.media_downloader_for(&post, "/tmp/mogu-test").unwrap();
         assert!(
             downloader
                 .allowed_hosts()
@@ -252,7 +250,7 @@ mod tests {
 
     #[test]
     fn matching_platform_routes_using_registered_resolvers() {
-        let kit = ParseKit::builder().bilibili().unwrap().build().unwrap();
+        let kit = Mogu::builder().bilibili().unwrap().build().unwrap();
         let (platform, url) = kit
             .matching_platform("看看 https://www.bilibili.com/video/BV1GJ411x7h7?utm_source=chat")
             .expect("Bilibili match");

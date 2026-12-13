@@ -1,4 +1,4 @@
-use parse_kit::{
+use mogu::{
     PlatformId,
     platforms::{DouyinResolver, douyin::extract_share_url},
 };

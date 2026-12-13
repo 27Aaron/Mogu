@@ -1,4 +1,4 @@
-//! Private file creation, resumable writes, and streaming prefix decryption.
+//! Private file creation, resumable writes, and disk-space guards.
 
 use std::{
     fs::{File, OpenOptions},
@@ -69,7 +69,7 @@ pub(super) async fn acquire_path_claim(
             source,
         })?;
     // The lock inode stays in place so waiters cannot split across replacement files.
-    let lock_path = directory.join(format!(".{base}.parse-kit.lock"));
+    let lock_path = directory.join(format!(".{base}.mogu.lock"));
     let storage_path = lock_path.clone();
     let file = tokio::task::spawn_blocking(move || {
         if let Ok(metadata) = std::fs::symlink_metadata(&lock_path)
@@ -233,7 +233,7 @@ pub(super) fn extension_from_url(url: &url::Url) -> &'static str {
     }
 
     let query = url.query().unwrap_or("").to_ascii_lowercase();
-    // Extension-less WeChat media is identified by signed video query keys.
+    // Extension-less keyed media is inferred from signed video query keys.
     if path.contains("stodownload") {
         if query.contains("picformat") || query.contains("wxampic") {
             return "jpg";

@@ -140,12 +140,12 @@ impl Platform {
         self.spec().id()
     }
 
-    /// Returns the display label.
+    /// Returns the human-readable platform name.
     pub fn display_name(&self) -> &'static str {
         self.platform_id().display_name()
     }
 
-    /// Describes resolver requirements.
+    /// Returns the platform's credential or capability requirement.
     pub fn capability_note(&self) -> &'static str {
         self.spec().capability_note()
     }

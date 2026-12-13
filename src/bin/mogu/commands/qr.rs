@@ -1,6 +1,6 @@
 //! Terminal QR rendering for login flows.
 
-use parse_kit::wechat;
+use mogu::wechat;
 
 use crate::ui;
 

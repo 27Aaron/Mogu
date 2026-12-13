@@ -31,7 +31,7 @@ fn allowed_hosts() -> HashSet<String> {
 }
 
 fn test_workspace() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("parse-kit-test-{}", Uuid::new_v4().hyphenated()))
+    std::env::temp_dir().join(format!("mogu-test-{}", Uuid::new_v4().hyphenated()))
 }
 
 #[test]
@@ -277,7 +277,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     );
 
     drop(first);
-    assert!(dir.join(".Wechat_demo_3.parse-kit.lock").is_file());
+    assert!(dir.join(".Wechat_demo_3.mogu.lock").is_file());
     assert!(
         tokio::time::timeout(
             Duration::from_secs(1),
@@ -298,7 +298,7 @@ async fn path_claim_rejects_symlink_lock_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("target");
     std::fs::write(&target, b"unchanged").unwrap();
-    std::os::unix::fs::symlink(&target, dir.join(".Wechat_demo.parse-kit.lock")).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join(".Wechat_demo.mogu.lock")).unwrap();
 
     assert!(matches!(
         acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
@@ -315,7 +315,7 @@ async fn path_claim_rejects_hard_linked_lock_files() {
     std::fs::create_dir_all(&dir).unwrap();
     let target = dir.join("target");
     std::fs::write(&target, b"unchanged").unwrap();
-    std::fs::hard_link(&target, dir.join(".Wechat_demo.parse-kit.lock")).unwrap();
+    std::fs::hard_link(&target, dir.join(".Wechat_demo.mogu.lock")).unwrap();
 
     assert!(matches!(
         acquire_path_claim(dir.as_path(), Some("Wechat_demo"), 0).await,
@@ -533,10 +533,8 @@ fn preserves_disk_headroom_before_accepting_a_write() {
 
 #[tokio::test]
 async fn cleanup_is_idempotent() {
-    let directory = std::env::temp_dir().join(format!(
-        "parse-kit-downloader-test-{}",
-        Uuid::new_v4().simple()
-    ));
+    let directory =
+        std::env::temp_dir().join(format!("mogu-downloader-test-{}", Uuid::new_v4().simple()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("media");
     std::fs::write(&path, b"test").unwrap();
@@ -550,10 +548,8 @@ async fn cleanup_is_idempotent() {
 
 #[test]
 fn reports_each_crossed_threshold_once_after_writes() {
-    let directory = std::env::temp_dir().join(format!(
-        "parse-kit-progress-test-{}",
-        Uuid::new_v4().simple()
-    ));
+    let directory =
+        std::env::temp_dir().join(format!("mogu-progress-test-{}", Uuid::new_v4().simple()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("media");
     let file = OpenOptions::new()
@@ -852,7 +848,7 @@ async fn existing_complete_download_never_reuses_a_symlink() {
 
 #[test]
 fn into_path_disarms_drop_cleanup() {
-    let dir = std::env::temp_dir().join(format!("pk-keep-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("mogu-keep-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("keep.bin");
     std::fs::write(&path, b"hi").unwrap();
@@ -900,7 +896,7 @@ fn reject_decrypt<'a>(
 }
 
 fn temp_media_file(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("pk-decrypt-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("mogu-decrypt-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, b"encrypted").unwrap();

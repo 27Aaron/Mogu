@@ -1,4 +1,4 @@
-use parse_kit::{
+use mogu::{
     PlatformId,
     bilibili::{BilibiliResolver, extract_share_url},
 };

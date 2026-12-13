@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn upsert_and_remove_dotenv_var() {
-        let dir = std::env::temp_dir().join(format!("parse-kit-auth-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
         let path = dir.join(".env.local");
         fs::create_dir_all(&dir).unwrap();
 
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn dotenv_upsert_round_trips_special_characters_and_collapses_duplicates() {
-        let dir = std::env::temp_dir().join(format!("parse-kit-auth-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
         let path = dir.join(".env.local");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn dotenv_helpers_reject_invalid_inputs() {
-        let dir = std::env::temp_dir().join(format!("parse-kit-auth-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
         let path = dir.join(".env.local");
         assert_eq!(
             upsert_dotenv_var(&path, "BAD\nKEY", "value")
@@ -387,7 +387,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dotenv_helpers_reject_links_without_touching_the_target() {
-        let dir = std::env::temp_dir().join(format!("parse-kit-auth-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("mogu-auth-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let target = dir.join("target");
         let link = dir.join(".env.local");
