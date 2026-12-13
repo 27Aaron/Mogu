@@ -13,6 +13,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
 use super::{hosts::REVIEWED_MEDIA_HOSTS, share::ContentHint, vod::PlayInfo};
@@ -389,35 +390,9 @@ fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
     Some(url)
 }
 
-fn normalize_markdown(raw: &str) -> String {
-    let mut normalized = String::with_capacity(raw.len());
-    let mut blank_lines = 0;
-    for line in raw.lines() {
-        let line = line.trim_end();
-        if line.is_empty() {
-            blank_lines += 1;
-            if blank_lines > 1 {
-                continue;
-            }
-        } else {
-            blank_lines = 0;
-        }
-        if !normalized.is_empty() {
-            normalized.push('\n');
-        }
-        normalized.push_str(line);
-    }
-    normalized.trim().to_owned()
-}
-
 fn first_non_empty_line(raw: &str) -> Option<String> {
     raw.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
-fn normalize_whitespace(raw: &str) -> Option<String> {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!normalized.is_empty()).then_some(normalized)
 }

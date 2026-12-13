@@ -13,6 +13,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -183,28 +184,6 @@ fn article_body(container: ElementRef<'_>) -> (Option<String>, Vec<Url>) {
     (content, image_urls)
 }
 
-/// Collapses excess blank lines while preserving Markdown block structure.
-fn normalize_markdown(raw: &str) -> String {
-    let mut normalized = String::with_capacity(raw.len());
-    let mut blank_lines = 0;
-    for line in raw.lines() {
-        let line = line.trim_end();
-        if line.is_empty() {
-            blank_lines += 1;
-            if blank_lines > 1 {
-                continue;
-            }
-        } else {
-            blank_lines = 0;
-        }
-        if !normalized.is_empty() {
-            normalized.push('\n');
-        }
-        normalized.push_str(line);
-    }
-    normalized.trim().to_owned()
-}
-
 /// Normalizes a protocol-relative or plain-HTTP media URL and checks it against
 /// the reviewed allowlist. Only the host is logged; signed URLs stay private.
 fn reviewed_media_url(raw: &str) -> Option<Url> {
@@ -251,9 +230,4 @@ fn image_source(url: Url) -> MediaSource {
         label: None,
         bitrate_bps: None,
     }
-}
-
-fn normalize_whitespace(raw: &str) -> Option<String> {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!normalized.is_empty()).then_some(normalized)
 }

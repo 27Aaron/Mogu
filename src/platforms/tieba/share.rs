@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::{
     Error, Result,
-    platforms::util::{has_identifier_suffix, is_embedded_match},
+    platforms::util::{has_identifier_suffix, is_embedded_match, with_default_scheme},
     url::trim_url_candidate,
 };
 
@@ -72,20 +72,6 @@ pub(super) fn normalize_share_url(url: &Url) -> Result<NormalizedShareUrl> {
         post_id,
         canonical_url,
     })
-}
-
-fn with_default_scheme(candidate: &str) -> String {
-    if candidate
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-        || candidate
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-    {
-        candidate.to_owned()
-    } else {
-        format!("https://{candidate}")
-    }
 }
 
 /// Rejects a match that is actually the tail of another host or identifier.

@@ -9,6 +9,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    platforms::util::normalize_whitespace,
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -216,9 +217,4 @@ fn image_source(url: Url) -> MediaSource {
         label: None,
         bitrate_bps: None,
     }
-}
-
-fn normalize_whitespace(raw: &str) -> Option<String> {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!normalized.is_empty()).then_some(normalized)
 }

@@ -7,6 +7,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    platforms::util::normalize_whitespace,
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -239,9 +240,4 @@ fn image_source(image: ImageCandidate) -> MediaSource {
 
 fn nonzero(value: Option<u32>) -> Option<u32> {
     value.filter(|value| *value > 0)
-}
-
-fn normalize_whitespace(raw: &str) -> Option<String> {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!normalized.is_empty()).then_some(normalized)
 }

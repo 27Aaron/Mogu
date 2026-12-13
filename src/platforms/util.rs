@@ -1,4 +1,5 @@
-//! Common resolver HTTP utilities.
+//! Common helpers shared by platform adapters: resolver HTTP plumbing and
+//! small text and URL normalizers.
 
 use std::{future::Future, time::Duration};
 
@@ -69,6 +70,49 @@ pub async fn read_body_limited(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// Collapses excess blank lines while preserving Markdown block structure.
+pub(crate) fn normalize_markdown(raw: &str) -> String {
+    let mut normalized = String::with_capacity(raw.len());
+    let mut blank_lines = 0;
+    for line in raw.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            blank_lines += 1;
+            if blank_lines > 1 {
+                continue;
+            }
+        } else {
+            blank_lines = 0;
+        }
+        if !normalized.is_empty() {
+            normalized.push('\n');
+        }
+        normalized.push_str(line);
+    }
+    normalized.trim().to_owned()
+}
+
+/// Collapses runs of whitespace into single spaces, or returns `None` when nothing is left.
+pub(crate) fn normalize_whitespace(raw: &str) -> Option<String> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+/// Prefixes `https://` unless the candidate already carries an HTTP(S) scheme.
+pub(crate) fn with_default_scheme(candidate: &str) -> String {
+    if candidate
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+        || candidate
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+    {
+        candidate.to_owned()
+    } else {
+        format!("https://{candidate}")
+    }
 }
 
 /// Rejects a schemeless host match that is embedded inside a larger token or URL path.

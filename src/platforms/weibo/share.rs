@@ -5,7 +5,11 @@ use std::sync::OnceLock;
 use regex::Regex;
 use url::Url;
 
-use crate::{Error, Result, platforms::util::is_embedded_match, url::trim_url_candidate};
+use crate::{
+    Error, Result,
+    platforms::util::{is_embedded_match, with_default_scheme},
+    url::trim_url_candidate,
+};
 
 const STATUS_HOST: &str = "weibo.com";
 const STATUS_HOST_WWW: &str = "www.weibo.com";
@@ -169,20 +173,6 @@ fn tv_target(raw_oid: &str) -> Result<ShareTarget> {
 fn valid_identifier(value: &str) -> bool {
     (MIN_ID_LEN..=MAX_ID_LEN).contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-fn with_default_scheme(candidate: &str) -> String {
-    if candidate
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
-        || candidate
-            .get(..8)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
-    {
-        candidate.to_owned()
-    } else {
-        format!("https://{candidate}")
-    }
 }
 
 /// Rejects a match that is actually the tail of another host or identifier.
