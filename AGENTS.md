@@ -63,7 +63,7 @@ prefix is handled by `platforms/weixin_channels/decrypt.rs` and validated with
 - **Keep host allowlists sorted.** Every `REVIEWED_MEDIA_HOSTS` and
   `REVIEWED_API_HOSTS` list stays in byte order, so diffs stay reviewable.
 - **Keep live upstream tests `#[ignore]`.** CI must never depend on Douyin,
-  Weixin, Jandan, Pipix, Tieba, Zuiyou, or Bilibili being reachable.
+  Weixin, Jandan, Pipix, Tieba, Weibo, Zuiyou, or Bilibili being reachable.
   `tests/fixtures/` are sanitized; parse tests should use them.
 - **Upstream formats change.** When Douyin signing or a private API breaks,
   return a typed `Error` and update `parse.rs` / fixtures; do not couple

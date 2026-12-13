@@ -1,0 +1,14 @@
+{
+  "code": "100000",
+  "msg": "succ",
+  "data": {
+    "Component_Play_Playinfo": {
+      "urls": {
+        "高清 1080P": "//unreviewed.example.com/tv.mp4"
+      },
+      "cover_image": "//unreviewed.example.com/cover.jpg",
+      "text": "未審核影片",
+      "duration_time": 10
+    }
+  }
+}

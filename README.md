@@ -22,6 +22,7 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Jandan | `jandan` | Image sets + Markdown text | Public article page; no login |
 | Pipix | `pipix` | Video / image sets | Public page; no login |
 | Tieba | `tieba` | Video / image sets + Markdown text | Public thread page; no login |
+| Weibo | `weibo` | Video / image sets / mixed media | Public API; anonymous access |
 | Weixin Official Account articles | `weixin_article` | Image sets + Markdown text | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` |
 | Zuiyou | `zuiyou` | Video / image sets / mixed media | Public share API; no login |

@@ -31,6 +31,8 @@ pub enum PlatformId {
     Pipix,
     #[serde(rename = "tieba")]
     Tieba,
+    #[serde(rename = "weibo")]
+    Weibo,
     #[serde(rename = "weixin_article", alias = "wechat_article")]
     WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
@@ -40,13 +42,14 @@ pub enum PlatformId {
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Bilibili,
         Self::Coolapk,
         Self::Douyin,
         Self::Jandan,
         Self::Pipix,
         Self::Tieba,
+        Self::Weibo,
         Self::WeixinArticle,
         Self::WeixinChannels,
         Self::Zuiyou,
@@ -60,6 +63,7 @@ impl PlatformId {
             Self::Jandan => "jandan",
             Self::Pipix => "pipix",
             Self::Tieba => "tieba",
+            Self::Weibo => "weibo",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
             Self::Zuiyou => "zuiyou",
@@ -75,6 +79,7 @@ impl PlatformId {
             Self::Jandan => "Jandan",
             Self::Pipix => "Pipix",
             Self::Tieba => "Tieba",
+            Self::Weibo => "Weibo",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
             Self::Zuiyou => "Zuiyou",
@@ -89,6 +94,7 @@ impl PlatformId {
             Self::Jandan => "煎蛋",
             Self::Pipix => "皮皮蝦",
             Self::Tieba => "貼吧",
+            Self::Weibo => "微博",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
             Self::Zuiyou => "最右",
@@ -103,6 +109,7 @@ impl PlatformId {
             Self::Jandan => "煎蛋文章",
             Self::Pipix => "皮皮蝦影片",
             Self::Tieba => "貼吧帖子",
+            Self::Weibo => "微博動態",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
             Self::Zuiyou => "最右動態",
@@ -117,6 +124,7 @@ impl PlatformId {
             "jandan" => Some(Self::Jandan),
             "pipix" => Some(Self::Pipix),
             "tieba" => Some(Self::Tieba),
+            "weibo" => Some(Self::Weibo),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
             "zuiyou" => Some(Self::Zuiyou),

@@ -1,0 +1,19 @@
+{
+  "ok": 1,
+  "text_raw": "轉發內容",
+  "retweeted_status": {
+    "ok": 1,
+    "text_raw": "原文內容",
+    "pic_ids": ["r1"],
+    "pic_infos": {
+      "r1": {
+        "type": "pic",
+        "largest": {
+          "url": "https://wx2.sinaimg.cn/large/retweet.jpg",
+          "width": 600,
+          "height": 800
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "ok": 1,
+  "text_raw": "缺少圖片欄位",
+  "pic_ids": ["m1"],
+  "pic_infos": {
+    "m1": {
+      "type": "pic"
+    }
+  }
+}
