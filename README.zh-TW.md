@@ -86,8 +86,6 @@ cargo test --locked <name>
 just test-live                 # 標記為 ignore 的真實網路測試；所需環境變數請見 Justfile
 ```
 
-新增平台時請參閱[平台適配器指南](./docs/adding-platform.md)。
-
 ## 致謝
 
 - [ParseHub](https://github.com/z-mio/ParseHub)

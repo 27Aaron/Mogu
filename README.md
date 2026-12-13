@@ -86,8 +86,6 @@ cargo test --locked <name>
 just test-live                 # ignored live tests; see the Justfile for required env vars
 ```
 
-See [the platform adapter guide](./docs/adding-platform.md) when adding a platform.
-
 ## Acknowledgements
 
 - [ParseHub](https://github.com/z-mio/ParseHub)
