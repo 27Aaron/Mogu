@@ -5,8 +5,7 @@ use url::Url;
 
 use crate::{
     Error, Result,
-    platforms::util::trim_url_candidate,
-    url::{CleanPolicy, clean_tracking_params},
+    url::{CleanPolicy, clean_tracking_params, trim_url_candidate},
 };
 
 #[derive(Debug, Clone)]

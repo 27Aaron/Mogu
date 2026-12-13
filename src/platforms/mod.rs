@@ -11,7 +11,7 @@ use crate::{
 
 pub mod bilibili;
 pub mod douyin;
-pub mod util;
+pub(crate) mod util;
 pub mod wechat;
 
 pub use bilibili::BilibiliResolver;
