@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::{
     Error, Result,
-    platforms::util::{is_embedded_match, with_default_scheme},
+    platforms::util::{has_identifier_suffix, is_embedded_match, with_default_scheme},
     url::trim_url_candidate,
 };
 
@@ -32,7 +32,13 @@ pub fn extract_share_url(input: &str) -> Result<Url> {
     });
 
     for matched in pattern.find_iter(input) {
-        if is_embedded_match(input, matched.start()) {
+        // The short-code pattern stops at the first character outside its
+        // class and swallows at most one slash, so a code followed by more
+        // path would be accepted truncated and resolve different content.
+        if is_embedded_match(input, matched.start())
+            || has_identifier_suffix(input, matched.end())
+            || input[matched.end()..].starts_with('/')
+        {
             continue;
         }
         let candidate = trim_url_candidate(matched.as_str());

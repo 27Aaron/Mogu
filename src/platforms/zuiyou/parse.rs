@@ -149,23 +149,31 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
     let mut media = Vec::<MediaItem>::new();
     let mut cover_url = None;
     let mut seen_images = HashSet::new();
+    let mut seen_videos = HashSet::new();
+    // A malformed entry is skipped like an unreviewed one. It only fails the
+    // post when no usable media is left.
+    let mut malformed = false;
 
     for img in imgs {
         let raw_image = image_url_from_urls(img.urls.as_ref());
         let image_url = raw_image.and_then(|raw| reviewed_media_url(raw, &canonical_url));
         if is_video_marker(img.video.as_ref()) {
-            let id = img
+            let raw = img
                 .id
                 .as_ref()
                 .and_then(json_id_string)
-                .ok_or(Error::UpstreamChanged)?;
-            let entry = videos
-                .and_then(|videos| videos.get(&id))
-                .ok_or(Error::UpstreamChanged)?;
-            let raw = entry.url.as_deref().ok_or(Error::UpstreamChanged)?;
+                .and_then(|id| videos.and_then(|videos| videos.get(&id)))
+                .and_then(|entry| entry.url.as_deref());
+            let Some(raw) = raw else {
+                malformed = true;
+                continue;
+            };
             let Some(url) = reviewed_media_url(raw, &canonical_url) else {
                 continue;
             };
+            if !seen_videos.insert(url.clone()) {
+                continue;
+            }
             if cover_url.is_none() {
                 cover_url = image_url;
             }
@@ -175,7 +183,8 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
             });
         } else {
             let Some(raw) = raw_image else {
-                return Err(Error::UpstreamChanged);
+                malformed = true;
+                continue;
             };
             let Some(url) = reviewed_media_url(raw, &canonical_url) else {
                 continue;
@@ -196,10 +205,16 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
         && let Some(videos) = videos
     {
         for (_, entry) in videos.iter() {
-            let raw = entry.url.as_deref().ok_or(Error::UpstreamChanged)?;
+            let Some(raw) = entry.url.as_deref() else {
+                malformed = true;
+                continue;
+            };
             let Some(url) = reviewed_media_url(raw, &canonical_url) else {
                 continue;
             };
+            if !seen_videos.insert(url.clone()) {
+                continue;
+            }
             media.push(MediaItem::Video {
                 primary: video_source(url),
                 fallbacks: Vec::new(),
@@ -207,7 +222,11 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
         }
     }
     if media.is_empty() {
-        return Err(Error::MediaUnavailable);
+        return Err(if malformed {
+            Error::UpstreamChanged
+        } else {
+            Error::MediaUnavailable
+        });
     }
 
     let has_video = media
@@ -225,22 +244,27 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
             cover_url,
             media,
         )?,
-        (true, false) => {
-            let mut sources = media
-                .into_iter()
-                .filter_map(video_media_source)
-                .collect::<Vec<_>>();
-            let primary = sources.remove(0);
-            ResolvedPost::new_video(
+        // Every item is a distinct video, i.e. a separate file. Only a post
+        // with exactly one video is a plain video post.
+        (true, false) => match media.as_slice() {
+            [MediaItem::Video { primary, .. }] => ResolvedPost::new_video(
                 PlatformId::Zuiyou,
                 pid,
                 canonical_url,
                 title,
                 cover_url,
-                primary,
-                sources,
-            )
-        }
+                primary.clone(),
+                Vec::new(),
+            ),
+            _ => ResolvedPost::new_mixed(
+                PlatformId::Zuiyou,
+                pid,
+                canonical_url,
+                title,
+                cover_url,
+                media,
+            )?,
+        },
         (false, true) => {
             let sources = media
                 .into_iter()
@@ -292,13 +316,6 @@ fn is_video_marker(value: Option<&Value>) -> bool {
         Some(Value::String(value)) => !value.is_empty() && value != "0",
         Some(Value::Null) | None => false,
         Some(_) => true,
-    }
-}
-
-fn video_media_source(item: MediaItem) -> Option<MediaSource> {
-    match item {
-        MediaItem::Video { primary, .. } => Some(primary),
-        _ => None,
     }
 }
 

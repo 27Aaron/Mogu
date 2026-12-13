@@ -21,6 +21,21 @@ fn extracts_zuiyou_share_text_without_network_access() {
     assert_eq!(short.as_str(), "https://s.izuiyou.com/s/AbC_-123");
 }
 
+#[test]
+fn rejects_zuiyou_links_glued_to_extra_path() {
+    // A short code followed by more path must not be truncated to another link.
+    for raw in [
+        "https://s.izuiyou.com/s/AbC_-123/xyz",
+        "https://s.izuiyou.com/s/AbC_-123//xyz",
+        "https://share.xiaochuankeji.cn/hybrid/share/post/other",
+    ] {
+        assert!(
+            extract_share_url(raw).is_err(),
+            "expected rejection for {raw}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires network access to share.xiaochuankeji.cn and ZUIYOU_URL"]
 async fn resolves_zuiyou_sample() {

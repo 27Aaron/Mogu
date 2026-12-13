@@ -1,0 +1,18 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "影片缺少網址",
+      "imgs": [],
+      "videos": {
+        "7001": {
+          "dur": 9
+        },
+        "7002": {
+          "url": "https://web-v01.izuiyou.com/zyvd/b.mp4",
+          "dur": 15
+        }
+      }
+    }
+  }
+}

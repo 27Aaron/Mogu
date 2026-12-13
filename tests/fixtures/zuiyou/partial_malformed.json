@@ -1,0 +1,51 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "部分格式錯誤貼文",
+      "imgs": [
+        {
+          "id": 4001,
+          "w": 1080,
+          "h": 1440,
+          "urls": {
+            "origin": {
+              "urls": ["https://web-f01.izuiyou.com/img/4001.jpg"]
+            }
+          }
+        },
+        {
+          "id": 4002
+        },
+        {
+          "id": 4003,
+          "video": 1,
+          "urls": {
+            "360": {
+              "urls": ["https://web-f01.izuiyou.com/img/frame/id/4003"]
+            }
+          }
+        },
+        {
+          "id": 4004,
+          "urls": {
+            "origin": {
+              "urls": ["https://unreviewed.example.com/4004.jpg"]
+            }
+          }
+        },
+        {
+          "id": 4005,
+          "w": 640,
+          "h": 480,
+          "urls": {
+            "540": {
+              "urls": ["https://tx2.a.yximgs.com/img/4005.jpg"]
+            }
+          }
+        }
+      ],
+      "videos": {}
+    }
+  }
+}

@@ -80,9 +80,9 @@ impl ZuiyouResolver {
     }
 
     /// Follows short links on the reviewed host and requires the final page to
-    /// carry a numeric pid.
+    /// carry a numeric pid (see [`short_landing`]).
     async fn expand_short(&self, start: Url) -> Result<(String, Url)> {
-        let mut current = start;
+        let mut current = start.clone();
         for redirects in 0..=MAX_REDIRECTS {
             let response = self
                 .client
@@ -111,10 +111,7 @@ impl ZuiyouResolver {
             }
 
             map_status(response.status())?;
-            return match normalize_share_url(&current).ok() {
-                Some(ShareTarget::Post { pid, canonical_url }) => Ok((pid, canonical_url)),
-                _ => Err(Error::UpstreamChanged),
-            };
+            return short_landing(&start, &current);
         }
         Err(Error::UpstreamChanged)
     }
@@ -161,6 +158,17 @@ pub(super) fn validate_redirect(mut url: Url) -> Result<Url> {
         return Err(Error::UpstreamChanged);
     }
     Ok(strip_fragment(&url))
+}
+
+/// Resolves the page a short link ended on. Upstream answers an unknown code
+/// with a redirect to a page that carries no pid, which is a missing post. A
+/// short link that does not redirect at all is an upstream change instead.
+pub(super) fn short_landing(start: &Url, current: &Url) -> Result<(String, Url)> {
+    match normalize_share_url(current).ok() {
+        Some(ShareTarget::Post { pid, canonical_url }) => Ok((pid, canonical_url)),
+        _ if current == start => Err(Error::UpstreamChanged),
+        _ => Err(Error::NotFound),
+    }
 }
 
 pub(super) fn map_status(status: StatusCode) -> Result<()> {

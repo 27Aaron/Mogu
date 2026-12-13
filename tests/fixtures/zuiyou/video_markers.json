@@ -1,0 +1,38 @@
+{
+  "ret": 1,
+  "data": {
+    "post": {
+      "content": "多影片貼文",
+      "imgs": [
+        {
+          "id": 5001,
+          "video": 1,
+          "urls": {
+            "360": {
+              "urls": ["https://web-f01.izuiyou.com/img/frame/id/5001"]
+            }
+          }
+        },
+        {
+          "id": 5002,
+          "video": 1,
+          "urls": {
+            "360": {
+              "urls": ["https://web-f01.izuiyou.com/img/frame/id/5002"]
+            }
+          }
+        }
+      ],
+      "videos": {
+        "5002": {
+          "url": "https://jsmov2.a.yximgs.com/5002.mp4",
+          "dur": 8
+        },
+        "5001": {
+          "url": "https://web-v01.izuiyou.com/zyvd/5001.mp4?auth_key=1",
+          "dur": 12
+        }
+      }
+    }
+  }
+}
