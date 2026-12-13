@@ -91,21 +91,21 @@ impl std::fmt::Debug for PlatformSpec {
 
 /// Registration order used for share-text matching.
 pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
-    &wechat::SPEC,
-    &douyin::SPEC,
     &bilibili::SPEC,
-    &wechat_article::SPEC,
+    &douyin::SPEC,
     &jandan::SPEC,
+    &wechat::SPEC,
+    &wechat_article::SPEC,
 ];
 
 /// Returns the registered spec for a stable platform id.
 pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
     match id {
-        PlatformId::Wechat => &wechat::SPEC,
-        PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Bilibili => &bilibili::SPEC,
-        PlatformId::WechatArticle => &wechat_article::SPEC,
+        PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
+        PlatformId::Wechat => &wechat::SPEC,
+        PlatformId::WechatArticle => &wechat_article::SPEC,
     }
 }
 
@@ -134,21 +134,21 @@ pub trait PlatformResolver: Sync {
 
 #[derive(Debug, Clone)]
 pub enum Platform {
-    Wechat(WechatResolver),
-    Douyin(DouyinResolver),
     Bilibili(BilibiliResolver),
-    WechatArticle(WechatArticleResolver),
+    Douyin(DouyinResolver),
     Jandan(JandanResolver),
+    Wechat(WechatResolver),
+    WechatArticle(WechatArticleResolver),
 }
 
 impl Platform {
     pub fn spec(&self) -> &'static PlatformSpec {
         match self {
-            Self::Wechat(resolver) => resolver.spec(),
-            Self::Douyin(resolver) => resolver.spec(),
             Self::Bilibili(resolver) => resolver.spec(),
-            Self::WechatArticle(resolver) => resolver.spec(),
+            Self::Douyin(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
+            Self::Wechat(resolver) => resolver.spec(),
+            Self::WechatArticle(resolver) => resolver.spec(),
         }
     }
 
@@ -172,27 +172,27 @@ impl Platform {
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
         match self {
-            Self::Wechat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
-            Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
-            Self::WechatArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Wechat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::WechatArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         match self {
-            Self::Wechat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
-            Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
-            Self::WechatArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Wechat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::WechatArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
 
-    pub fn as_wechat(&self) -> Option<&WechatResolver> {
+    pub fn as_bilibili(&self) -> Option<&BilibiliResolver> {
         match self {
-            Self::Wechat(resolver) => Some(resolver),
+            Self::Bilibili(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -204,9 +204,16 @@ impl Platform {
         }
     }
 
-    pub fn as_bilibili(&self) -> Option<&BilibiliResolver> {
+    pub fn as_jandan(&self) -> Option<&JandanResolver> {
         match self {
-            Self::Bilibili(resolver) => Some(resolver),
+            Self::Jandan(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_wechat(&self) -> Option<&WechatResolver> {
+        match self {
+            Self::Wechat(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -214,13 +221,6 @@ impl Platform {
     pub fn as_wechat_article(&self) -> Option<&WechatArticleResolver> {
         match self {
             Self::WechatArticle(resolver) => Some(resolver),
-            _ => None,
-        }
-    }
-
-    pub fn as_jandan(&self) -> Option<&JandanResolver> {
-        match self {
-            Self::Jandan(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -242,10 +242,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extract_share_url_accepts_wechat() {
-        let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD 不错")
-            .expect("wechat share url should match");
-        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    fn extract_share_url_accepts_bilibili() {
+        let url = extract_share_url("https://www.bilibili.com/video/BV1GJ411x7h7")
+            .expect("bilibili url should match");
+        assert!(url.as_str().contains("BV1GJ411x7h7"));
     }
 
     #[test]
@@ -256,10 +256,17 @@ mod tests {
     }
 
     #[test]
-    fn extract_share_url_accepts_bilibili() {
-        let url = extract_share_url("https://www.bilibili.com/video/BV1GJ411x7h7")
-            .expect("bilibili url should match");
-        assert!(url.as_str().contains("BV1GJ411x7h7"));
+    fn extract_share_url_accepts_jandan() {
+        let url = extract_share_url("https://www.jandan.net/p/124561?utm_source=copy")
+            .expect("jandan url should match");
+        assert_eq!(url.as_str(), "https://jandan.net/p/124561");
+    }
+
+    #[test]
+    fn extract_share_url_accepts_wechat() {
+        let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD 不错")
+            .expect("wechat share url should match");
+        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
     }
 
     #[test]
@@ -267,13 +274,6 @@ mod tests {
         let url = extract_share_url("https://mp.weixin.qq.com/s/AbCdEf123456?scene=1")
             .expect("wechat article url should match");
         assert_eq!(url.as_str(), "https://mp.weixin.qq.com/s/AbCdEf123456");
-    }
-
-    #[test]
-    fn extract_share_url_accepts_jandan() {
-        let url = extract_share_url("https://www.jandan.net/p/124561?utm_source=copy")
-            .expect("jandan url should match");
-        assert_eq!(url.as_str(), "https://jandan.net/p/124561");
     }
 
     #[test]

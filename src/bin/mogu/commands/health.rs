@@ -23,14 +23,14 @@ pub fn platforms(check: bool) -> Result<()> {
             platform.capability_note(),
         );
     }
-    if kit.wechat().is_none() {
-        ui::note("set YUANBAO_COOKIE or run: mogu wechat login");
-    }
     if kit
         .bilibili()
         .is_some_and(|b| b.credential_status() == CredentialStatus::Absent)
     {
         ui::note("optional: BILIBILI_COOKIE or `mogu bilibili login` for higher quality");
+    }
+    if kit.wechat().is_none() {
+        ui::note("set YUANBAO_COOKIE or run: mogu wechat login");
     }
     if check {
         print_health(&kit);
@@ -54,28 +54,6 @@ pub fn doctor() -> Result<()> {
 }
 
 fn print_health(kit: &mogu::Mogu) {
-    match kit.wechat() {
-        None => ui::note("wechat disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
-        Some(wechat) => match wechat.credential_status() {
-            WechatCredentialStatus::Present => {
-                ui::ok("wechat", "cookie present (shape ok; not network-verified)");
-            }
-            WechatCredentialStatus::Incomplete => {
-                ui::err(
-                    "wechat",
-                    "cookie incomplete (missing hy_user/token markers)",
-                );
-            }
-            WechatCredentialStatus::Absent => {
-                ui::note("wechat cookie empty");
-            }
-        },
-    }
-    if kit.douyin().is_some() {
-        ui::ok("douyin", "mobile signed API");
-    } else {
-        ui::note("douyin disabled");
-    }
     match kit.bilibili() {
         None => ui::note("bilibili disabled"),
         Some(bilibili) => match bilibili.credential_status() {
@@ -90,6 +68,28 @@ fn print_health(kit: &mogu::Mogu) {
             }
             CredentialStatus::Absent => {
                 ui::note("bilibili anonymous (set BILIBILI_COOKIE or run: mogu bilibili login)");
+            }
+        },
+    }
+    if kit.douyin().is_some() {
+        ui::ok("douyin", "mobile signed API");
+    } else {
+        ui::note("douyin disabled");
+    }
+    match kit.wechat() {
+        None => ui::note("wechat disabled (no YUANBAO_COOKIE; run: mogu wechat login)"),
+        Some(wechat) => match wechat.credential_status() {
+            WechatCredentialStatus::Present => {
+                ui::ok("wechat", "cookie present (shape ok; not network-verified)");
+            }
+            WechatCredentialStatus::Incomplete => {
+                ui::err(
+                    "wechat",
+                    "cookie incomplete (missing hy_user/token markers)",
+                );
+            }
+            WechatCredentialStatus::Absent => {
+                ui::note("wechat cookie empty");
             }
         },
     }

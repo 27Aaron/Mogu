@@ -50,17 +50,17 @@ fn dotenv_error_detail(error: dotenvy::Error) -> String {
 /// Builds a resolver set from the credential environment variables.
 pub fn build_kit() -> Result<Mogu> {
     let mut builder = MoguBuilder::new();
-    if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
-        builder = builder.wechat(cookie)?;
-    }
-    builder = builder.douyin()?;
     if let Some(cookie) = cookie_from_env(BILIBILI_COOKIE_ENV)? {
         builder = builder.bilibili_with_cookie(cookie)?;
     } else {
         builder = builder.bilibili()?;
     }
-    builder = builder.wechat_article()?;
+    builder = builder.douyin()?;
     builder = builder.jandan()?;
+    if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
+        builder = builder.wechat(cookie)?;
+    }
+    builder = builder.wechat_article()?;
     builder.build()
 }
 
