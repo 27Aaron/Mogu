@@ -577,7 +577,6 @@ impl MediaDownloader {
         }
         let final_path = Arc::new(final_path);
         let partial_path = Arc::new(partial_path);
-        let fetch = Arc::new(fetch);
         // Stable paths enable resume; encrypted prefixes always restart.
         let allow_resume = decode_key.is_none();
 
@@ -617,7 +616,7 @@ impl MediaDownloader {
                             },
                             progress_callback,
                             resume_from,
-                            fetch.as_ref(),
+                            &fetch,
                         )
                         .await
                     }

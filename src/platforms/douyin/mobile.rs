@@ -41,8 +41,7 @@ const DETAIL_HOSTS: &[&str] = &[
 ];
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_REGISTER_ATTEMPTS: usize = 3;
-/// Hard cap on signed detail requests for one resolve: every Gorgon profile is
-/// tried on every host at most once, whatever the failure.
+#[cfg(test)]
 const MAX_DETAIL_REQUESTS: usize = GORGON_PROFILES.len() * DETAIL_HOSTS.len();
 
 /// A registered or pinned mobile device identity.
@@ -138,39 +137,10 @@ async fn fetch_aweme_detail_with(
     match &result {
         Ok(_) => *device = Some(current),
         Err(_) if current.pinned => {}
-        Err(error) if retry_decision(error) == RetryDecision::RetryResetDevice => {
-            *device = None;
-        }
+        Err(Error::MediaUnavailable) => *device = None,
         Err(_) => {}
     }
     result
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RetryDecision {
-    /// The upstream gave a definitive answer or its contract changed; another
-    /// request cannot help.
-    Stop,
-    /// A transient failure; try the next host with the same device.
-    RetryKeepDevice,
-    /// The device looks unusable: finish the remaining hosts, then discard it.
-    RetryResetDevice,
-}
-
-/// The retry policy of the device registration.
-///
-/// Registration is one service behind three names, so a changed or refused
-/// contract fails the same way on all of them: stop instead of registering
-/// another random device against it.
-fn retry_decision(error: &Error) -> RetryDecision {
-    match error {
-        Error::NotFound | Error::RateLimited | Error::LoginRequired => RetryDecision::Stop,
-        Error::UpstreamChanged => RetryDecision::Stop,
-        Error::Network(_) => RetryDecision::RetryKeepDevice,
-        Error::MediaUnavailable => RetryDecision::RetryResetDevice,
-        // Unknown errors are not retried.
-        _ => RetryDecision::Stop,
-    }
 }
 
 /// Whether an answer is final for the video itself, so that no other host or
@@ -235,7 +205,7 @@ async fn register_device(transport: &dyn Transport) -> Result<MobileDevice> {
                 }
                 Err(error) => {
                     last_error = error;
-                    if retry_decision(&last_error) == RetryDecision::Stop {
+                    if !matches!(last_error, Error::Network(_) | Error::MediaUnavailable) {
                         return Err(last_error);
                     }
                 }
@@ -269,7 +239,10 @@ async fn request_aweme_detail(
         let headers = signed_headers(&params, version, false);
         match transport.send_json(Method::GET, url, headers, None).await {
             Ok(payload) => {
-                if payload.get("aweme_detail").is_some_and(|value| !value.is_null()) {
+                if payload
+                    .get("aweme_detail")
+                    .is_some_and(|value| !value.is_null())
+                {
                     return Ok(payload);
                 }
                 last_error = classify_detail_error(&payload);
@@ -283,12 +256,11 @@ async fn request_aweme_detail(
     Err(last_error)
 }
 
-/// Every (Gorgon profile, host) pair, capped at [`MAX_DETAIL_REQUESTS`].
+/// Every (Gorgon profile, host) pair.
 fn detail_targets() -> impl Iterator<Item = (u16, &'static str)> {
     GORGON_PROFILES
         .iter()
         .flat_map(|version| DETAIL_HOSTS.iter().map(move |host| (*version, *host)))
-        .take(MAX_DETAIL_REQUESTS)
 }
 
 /// Boxed reply of one signed request.
@@ -572,29 +544,11 @@ mod tests {
     #[test]
     fn definitive_errors_stop_retrying() {
         for error in [Error::NotFound, Error::RateLimited, Error::LoginRequired] {
-            assert_eq!(retry_decision(&error), RetryDecision::Stop);
+            assert!(is_definitive(&error));
         }
-    }
-
-    #[test]
-    fn transient_network_errors_keep_the_device() {
-        assert_eq!(
-            retry_decision(&Error::Network("timeout".into())),
-            RetryDecision::RetryKeepDevice
-        );
-    }
-
-    #[test]
-    fn upstream_drift_is_terminal_but_empty_details_reset_the_device() {
-        assert_eq!(retry_decision(&Error::UpstreamChanged), RetryDecision::Stop);
-        assert_eq!(
-            retry_decision(&Error::MediaUnavailable),
-            RetryDecision::RetryResetDevice
-        );
-        assert_eq!(
-            retry_decision(&Error::Config(String::new())),
-            RetryDecision::Stop
-        );
+        assert!(!is_definitive(&Error::Network("timeout".into())));
+        assert!(!is_definitive(&Error::MediaUnavailable));
+        assert!(!is_definitive(&Error::UpstreamChanged));
     }
 
     #[test]

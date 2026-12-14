@@ -14,10 +14,7 @@ use crate::{
     config::{self, build_kit},
     output::{print_post_json, print_post_summary, stream_post_header, stream_post_summary},
     select,
-    sources::{
-        self, DownloadPlan, download_plan, is_independent_set, requested_source_index,
-        select_sources,
-    },
+    sources::{self, download_plan, is_independent_set, requested_source_index, select_sources},
     ui::{self, Spinner},
 };
 
@@ -154,65 +151,8 @@ pub async fn download(
         return Err(mogu::Error::MediaUnavailable);
     }
 
-    let plan = download_plan(&post, &chosen)?;
-    if let DownloadPlan::Independent(units) = &plan {
-        return download_many(human, &post, &downloader, units, json, &dir).await;
-    }
-
-    // One file: a pinned source, the first item, or a video with fallbacks.
-    let DownloadPlan::Playable(sequence, sources) = plan else {
-        unreachable!("independent plans return above")
-    };
-    let download_spin = if human {
-        Some(Spinner::start("Downloading…"))
-    } else {
-        None
-    };
-    let label = download_spin.as_ref().map(|spinner| spinner.label());
-    let media = downloader
-        .download_playable_indexed_with_progress(
-            sources.iter().copied(),
-            sequence,
-            move |progress| {
-                if let Some(label) = &label {
-                    label.set(ui::download_progress_label(
-                        "Downloading…",
-                        progress.percent,
-                        progress.downloaded_bytes,
-                        progress.total_bytes,
-                    ));
-                }
-            },
-        )
-        .await;
-    let media = match media {
-        Ok(media) => media,
-        Err(error) => {
-            if let Some(spinner) = download_spin {
-                spinner.finish_err("Failed", "download").await;
-            }
-            return Err(error);
-        }
-    };
-    let skipped = media.skipped;
-    let bytes = media.bytes;
-    let path = media.keep();
-
-    if let Some(spinner) = download_spin {
-        let action = if skipped { "Already saved" } else { "Saved" };
-        spinner
-            .finish_ok(
-                action,
-                format!("{}  ·  {}", path.display(), ui::format_bytes(bytes)),
-            )
-            .await;
-    }
-    let local_images = path
-        .file_name()
-        .map(|name| vec![(&sources[0].url, name.to_string_lossy().into_owned())])
-        .unwrap_or_default();
-    let files = [(path.as_path(), bytes, skipped)];
-    finish_with_sidecar(human, json, &post, &dir, &local_images, &files)
+    let units = download_plan(&post, &chosen)?;
+    download_units(human, &post, &downloader, &units, json, &dir).await
 }
 
 /// Writes the Markdown sidecar, then reports the saved files.
@@ -286,7 +226,7 @@ fn write_saved_files(
     Ok(())
 }
 
-async fn download_many(
+async fn download_units(
     human: bool,
     post: &ResolvedPost,
     downloader: &MediaDownloader,
@@ -296,7 +236,12 @@ async fn download_many(
 ) -> Result<()> {
     let total_files = units.len();
     let download_spin = if human {
-        Some(Spinner::start(format!("Downloading  1/{total_files}…")))
+        let initial = if total_files == 1 {
+            "Downloading…".to_owned()
+        } else {
+            format!("Downloading  1/{total_files}…")
+        };
+        Some(Spinner::start(initial))
     } else {
         None
     };
@@ -304,12 +249,18 @@ async fn download_many(
     let mut downloads = Vec::with_capacity(total_files);
     for (file_index, (sequence, sources)) in units.iter().enumerate() {
         let file_no = file_index + 1;
+        let label_prefix = if total_files == 1 {
+            "Downloading…".to_owned()
+        } else {
+            format!("Downloading  {file_no}/{total_files}")
+        };
         let label = download_spin.as_ref().map(|spinner| {
             let label = spinner.label();
-            label.set(format!("Downloading  {file_no}/{total_files}…"));
+            if total_files > 1 {
+                label.set(format!("{label_prefix}…"));
+            }
             label
         });
-        let label_prefix = format!("Downloading  {file_no}/{total_files}");
         let media_result = downloader
             .download_playable_indexed_with_progress(
                 sources.iter().copied(),
@@ -349,30 +300,38 @@ async fn download_many(
         .collect();
 
     if let Some(spinner) = download_spin {
-        let skipped = paths.iter().filter(|(_, _, skipped)| *skipped).count();
-        let total = paths
-            .iter()
-            .fold(0_u64, |total, (_, bytes, _)| total.saturating_add(*bytes));
-        let (action, detail) = if skipped == paths.len() {
+        let (action, detail) = if let [(path, bytes, skipped)] = paths.as_slice() {
+            let action = if *skipped { "Already saved" } else { "Saved" };
             (
-                "Already saved",
-                format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
-            )
-        } else if skipped > 0 {
-            (
-                "Saved",
-                format!(
-                    "{} files ({} present)  ·  {}",
-                    paths.len(),
-                    skipped,
-                    ui::format_bytes(total)
-                ),
+                action,
+                format!("{}  ·  {}", path.display(), ui::format_bytes(*bytes)),
             )
         } else {
-            (
-                "Saved",
-                format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
-            )
+            let skipped = paths.iter().filter(|(_, _, skipped)| *skipped).count();
+            let total = paths
+                .iter()
+                .fold(0_u64, |total, (_, bytes, _)| total.saturating_add(*bytes));
+            if skipped == paths.len() {
+                (
+                    "Already saved",
+                    format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
+                )
+            } else if skipped > 0 {
+                (
+                    "Saved",
+                    format!(
+                        "{} files ({} present)  ·  {}",
+                        paths.len(),
+                        skipped,
+                        ui::format_bytes(total)
+                    ),
+                )
+            } else {
+                (
+                    "Saved",
+                    format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
+                )
+            }
         };
         spinner.finish_ok(action, detail).await;
     }

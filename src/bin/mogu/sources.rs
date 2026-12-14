@@ -60,15 +60,6 @@ pub fn select_sources(
 /// Sources to try in order for one file.
 pub type DownloadSources<'a> = Vec<&'a MediaSource>;
 
-/// The files a download command has to fetch.
-#[derive(Debug)]
-pub enum DownloadPlan<'a> {
-    /// One file; later sources are fallbacks of the first.
-    Playable(u32, DownloadSources<'a>),
-    /// One independent file per chosen media item, named by item position.
-    Independent(Vec<(u32, DownloadSources<'a>)>),
-}
-
 /// Groups chosen sources into one download per media item.
 ///
 /// Every media item of an independent set is one file, named by its position
@@ -110,22 +101,17 @@ pub fn independent_units<'a>(
     Ok(units)
 }
 
-/// Turns a source selection into the files to fetch.
+/// Turns a source selection into the list of `(sequence, sources)` files to fetch.
 pub fn download_plan<'a>(
     post: &'a ResolvedPost,
     chosen: &[(usize, &'a MediaSource)],
-) -> Result<DownloadPlan<'a>> {
+) -> Result<Vec<(u32, DownloadSources<'a>)>> {
     if !is_independent_set(post.kind) {
         // Every source is a variant of one video.
         let sources = chosen.iter().map(|(_, source)| *source).collect();
-        return Ok(DownloadPlan::Playable(0, sources));
+        return Ok(vec![(0, sources)]);
     }
-    let mut units = independent_units(post, chosen)?;
-    if let [(sequence, sources)] = units.as_mut_slice() {
-        // A single chosen item is one file even when it has fallbacks.
-        return Ok(DownloadPlan::Playable(*sequence, std::mem::take(sources)));
-    }
-    Ok(DownloadPlan::Independent(units))
+    independent_units(post, chosen)
 }
 
 #[cfg(test)]
@@ -287,11 +273,7 @@ mod tests {
         let (post, first, second, _) = mixed_post();
         let chosen = post.media_sources().enumerate().collect::<Vec<_>>();
 
-        let plan = download_plan(&post, &chosen).unwrap();
-
-        let DownloadPlan::Independent(units) = plan else {
-            panic!("a multi-item selection stays independent");
-        };
+        let units = download_plan(&post, &chosen).unwrap();
         assert_eq!(units.len(), 3);
         // The video keeps both fallbacks instead of becoming three files.
         assert_eq!(units[0].0, 0);
@@ -312,9 +294,7 @@ mod tests {
             (3, post.media_sources().nth(3).unwrap()),
         ];
 
-        let DownloadPlan::Independent(units) = download_plan(&post, &chosen).unwrap() else {
-            panic!("two items are independent");
-        };
+        let units = download_plan(&post, &chosen).unwrap();
 
         // Item order and names follow the post, not the selection order.
         assert_eq!(units.len(), 2);
@@ -329,13 +309,11 @@ mod tests {
         let (post, _, _, _) = mixed_post();
         let chosen = [(1, post.media_sources().nth(1).unwrap())];
 
-        let plan = download_plan(&post, &chosen).unwrap();
+        let units = download_plan(&post, &chosen).unwrap();
 
-        let DownloadPlan::Playable(sequence, sources) = plan else {
-            panic!("one chosen item is one file");
-        };
-        assert_eq!(sequence, 1);
-        assert_eq!(sources.len(), 3);
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].0, 1);
+        assert_eq!(units[0].1.len(), 3);
     }
 
     #[test]
@@ -351,9 +329,7 @@ mod tests {
         )
         .unwrap();
         let all = post.media_sources().enumerate().collect::<Vec<_>>();
-        let DownloadPlan::Independent(units) = download_plan(&post, &all).unwrap() else {
-            panic!("image sets are independent");
-        };
+        let units = download_plan(&post, &all).unwrap();
         assert_eq!(
             units
                 .iter()
@@ -364,11 +340,10 @@ mod tests {
         assert_eq!(urls(&units[2].1), vec![&images[2].url]);
 
         let last = [(2, post.media_sources().nth(2).unwrap())];
-        let DownloadPlan::Playable(sequence, sources) = download_plan(&post, &last).unwrap() else {
-            panic!("one chosen image is one file");
-        };
-        assert_eq!(sequence, 2);
-        assert_eq!(urls(&sources), vec![&images[2].url]);
+        let units = download_plan(&post, &last).unwrap();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].0, 2);
+        assert_eq!(urls(&units[0].1), vec![&images[2].url]);
     }
 
     #[test]
@@ -387,14 +362,14 @@ mod tests {
         );
         let smallest_first = select_sources(&post, Prefer::Smallest, None).unwrap();
 
-        let DownloadPlan::Playable(sequence, sources) =
-            download_plan(&post, &smallest_first).unwrap()
-        else {
-            panic!("a video post is one file");
-        };
+        let units = download_plan(&post, &smallest_first).unwrap();
 
-        assert_eq!(sequence, 0);
-        assert_eq!(urls(&sources), vec![&smallest.url, &middle.url, &best.url]);
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].0, 0);
+        assert_eq!(
+            urls(&units[0].1),
+            vec![&smallest.url, &middle.url, &best.url]
+        );
     }
 
     #[test]
