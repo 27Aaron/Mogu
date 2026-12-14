@@ -17,8 +17,54 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify tag and changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # Binaries report the crate version, so a tag that disagrees with it
+      # would publish a release mislabelled as another version. Running this
+      # once on Linux also avoids CRLF mismatches on Windows runners and fails
+      # before starting the five release builds.
+      - name: Verify the tag matches the crate version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::tag ${TAG} does not match the Cargo.toml version ${version}"
+            exit 1
+          fi
+
+      - name: Verify CHANGELOG.md has an entry for this version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          notes=$(awk -v ver="$VERSION" '
+            BEGIN { prefix = "## [" ver "]" }
+            index($0, prefix) == 1 && (length($0) == length(prefix) || substr($0, length(prefix) + 1, 1) == " ") {
+              in_section = 1
+              next
+            }
+            in_section && (/^## / || /^\[[^]]+\]: /) {
+              exit
+            }
+            in_section && NF { found = 1; exit }
+            END { if (found) print "ok" }
+          ' CHANGELOG.md)
+          if [ "$notes" != "ok" ]; then
+            echo "::error::No CHANGELOG.md entry found for version ${VERSION}"
+            exit 1
+          fi
+
   build:
     name: Build (${{ matrix.target }})
+    needs: verify
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -43,19 +89,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-
-      # Binaries report the crate version, so a tag that disagrees with it
-      # would publish a release mislabelled as another version.
-      - name: Verify the tag matches the crate version
-        shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          if [ "v${version}" != "${TAG}" ]; then
-            echo "::error::tag ${TAG} does not match the Cargo.toml version ${version}"
-            exit 1
-          fi
 
       - uses: dtolnay/rust-toolchain@stable
         with:
