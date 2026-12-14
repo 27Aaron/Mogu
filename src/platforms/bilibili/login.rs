@@ -1,13 +1,10 @@
 //! Bilibili Passport QR login and session-cookie exchange.
 
-use std::{
-    future::Future,
-    sync::OnceLock,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{future::Future, sync::OnceLock, time::Duration};
 
 use reqwest::{
     Client,
+    cookie::{CookieStore, Jar},
     header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, LOCATION, REFERER, SET_COOKIE, USER_AGENT},
     redirect::Policy,
 };
@@ -372,25 +369,29 @@ fn merge_query_session_pairs(success_url: &str, pairs: &mut Vec<(String, String)
 }
 
 fn set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
-    let now = SystemTime::now();
+    let origin = Url::parse("https://passport.bilibili.com/").expect("valid constant origin");
     let mut out = Vec::new();
     for value in headers.get_all(SET_COOKIE) {
         let Ok(raw) = value.to_str() else {
             continue;
         };
-        // Trim the pair as before: a stray space would otherwise become part
-        // of the cookie value.
-        let (first, attributes) = match raw.split_once(';') {
-            Some((first, attributes)) => (first.trim(), attributes),
-            None => (raw.trim(), ""),
+        // Evaluate each Set-Cookie in an isolated Jar so reqwest's RFC 6265
+        // parser rejects expired/Max-Age<=0 deletions without letting a
+        // deletion header shadow a valid cookie from the same response.
+        let jar = Jar::default();
+        jar.add_cookie_str(raw, &origin);
+        let Some(cookie_header) = jar.cookies(&origin) else {
+            continue;
         };
-        let Some((name, val)) = first.split_once('=') else {
+        let Ok(pair) = cookie_header.to_str() else {
+            continue;
+        };
+        let Some((name, val)) = pair.split_once('=') else {
             continue;
         };
         let name = name.trim();
-        // A deletion carries no session, and storing it would shadow a valid
-        // value from the same response.
-        if name.is_empty() || is_deletion_cookie(val, attributes, now) {
+        let val = val.trim();
+        if name.is_empty() || val.is_empty() {
             continue;
         }
         if KEEP_COOKIE_NAMES
@@ -401,96 +402,6 @@ fn set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-/// Returns whether a `Set-Cookie` value or its attributes delete the cookie
-/// instead of setting it.
-fn is_deletion_cookie(value: &str, attributes: &str, now: SystemTime) -> bool {
-    if value.is_empty() {
-        return true;
-    }
-    for attribute in attributes.split(';') {
-        let (name, attribute_value) = attribute
-            .trim()
-            .split_once('=')
-            .map_or((attribute.trim(), ""), |(name, value)| {
-                (name.trim(), value.trim())
-            });
-        if name.eq_ignore_ascii_case("max-age") {
-            if let Ok(seconds) = attribute_value.parse::<i64>()
-                && seconds <= 0
-            {
-                return true;
-            }
-        } else if name.eq_ignore_ascii_case("expires")
-            && parse_http_date(attribute_value).is_some_and(|expires| expires <= now)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Parses the three HTTP-date formats of RFC 7231 §7.1.1.1 into a `SystemTime`.
-///
-/// An unrecognised format yields `None`, which keeps the cookie: a date this
-/// cannot read is never treated as proof of deletion.
-fn parse_http_date(raw: &str) -> Option<SystemTime> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let tokens: Vec<&str> = raw
-        .split([' ', '-'])
-        .map(|token| token.trim_end_matches(','))
-        .filter(|token| !token.is_empty())
-        .collect();
-    let month_at = tokens
-        .iter()
-        .position(|token| MONTHS.iter().any(|month| month.eq_ignore_ascii_case(token)))?;
-    // IMF-fixdate and RFC 850 put the month third; asctime puts it second.
-    let (day_at, time_at, year_at) = match month_at {
-        2 => (1, 4, 3),
-        1 => (2, 3, 4),
-        _ => return None,
-    };
-    let month = MONTHS
-        .iter()
-        .position(|month| month.eq_ignore_ascii_case(tokens[month_at]))?
-        + 1;
-    let number = |index: usize| tokens.get(index)?.parse::<u64>().ok();
-    let day = number(day_at)?;
-    let mut year = number(year_at)?;
-    let time_of_day = parse_hms(tokens.get(time_at)?)?;
-    if year < 100 {
-        // RFC 850 writes two-digit years.
-        year += if year < 70 { 2000 } else { 1900 };
-    }
-    if !(1..=31).contains(&day) {
-        return None;
-    }
-    let seconds = days_from_civil(year as i64, month, day) * 86_400 + i64::from(time_of_day);
-    Some(UNIX_EPOCH + Duration::from_secs(seconds.max(0) as u64))
-}
-
-/// Returns seconds since midnight for an `HH:MM:SS` field.
-fn parse_hms(raw: &str) -> Option<u32> {
-    let mut parts = raw.split(':');
-    let hour = parts.next()?.parse::<u32>().ok()?;
-    let minute = parts.next()?.parse::<u32>().ok()?;
-    let second = parts.next()?.parse::<u32>().ok()?;
-    (hour < 24 && minute < 60 && second < 60 && parts.next().is_none())
-        .then_some(hour * 3_600 + minute * 60 + second)
-}
-
-/// Days since 1970-01-01 for a proleptic Gregorian date.
-fn days_from_civil(year: i64, month: usize, day: u64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let day_of_year =
-        (153 * (if month > 2 { month - 3 } else { month + 9 }) as i64 + 2) / 5 + day as i64 - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 fn merge_pairs(into: &mut Vec<(String, String)>, from: Vec<(String, String)>) {
@@ -905,22 +816,12 @@ mod tests {
     }
 
     #[test]
-    fn http_dates_cover_the_rfc_7231_formats() {
-        let expected = UNIX_EPOCH + Duration::from_secs(784_111_777);
-        for raw in [
-            "Sun, 06 Nov 1994 08:49:37 GMT",
-            "Sunday, 06-Nov-94 08:49:37 GMT",
-            "Sun Nov  6 08:49:37 1994",
-        ] {
-            assert_eq!(parse_http_date(raw), Some(expected), "{raw}");
-        }
-        for raw in [
-            "",
-            "not a date",
-            "Sun, 99 Nov 1994 08:49:37 GMT",
-            "Sun, 06 Nov 1994 25:00:00 GMT",
-        ] {
-            assert_eq!(parse_http_date(raw), None, "{raw}");
-        }
+    fn malformed_far_future_expires_does_not_panic_or_drop_cookie() {
+        assert_eq!(
+            pairs_from_cookies(&[
+                "SESSDATA=abc; Expires=Fri, 01 Jan 999999999999 00:00:00 GMT; Path=/"
+            ]),
+            [("SESSDATA".to_owned(), "abc".to_owned())]
+        );
     }
 }
