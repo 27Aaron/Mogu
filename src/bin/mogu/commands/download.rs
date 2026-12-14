@@ -1,5 +1,6 @@
 //! Resolve and download subcommands.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use mogu::{
@@ -262,13 +263,23 @@ fn report_results(
 /// media URLs, which must not end up in redirected output and captured logs;
 /// `mogu resolve` is the command that reports them.
 fn print_saved_files(files: &[(&Path, u64, bool)], text_path: &Option<PathBuf>) {
+    let mut stdout = io::stdout().lock();
+    let _ = write_saved_files(&mut stdout, files, text_path.as_deref());
+}
+
+fn write_saved_files(
+    writer: &mut impl io::Write,
+    files: &[(&Path, u64, bool)],
+    text_path: Option<&Path>,
+) -> io::Result<()> {
     for (path, bytes, skipped) in files {
         let verb = if *skipped { "exists" } else { "saved" };
-        println!("{verb}: {} ({} bytes)", path.display(), bytes);
-        if let Some(text_path) = text_path {
-            println!("text: {}", text_path.display());
-        }
+        writeln!(writer, "{verb}: {} ({} bytes)", path.display(), bytes)?;
     }
+    if let Some(text_path) = text_path {
+        writeln!(writer, "text: {}", text_path.display())?;
+    }
+    Ok(())
 }
 
 async fn download_many(
@@ -467,6 +478,20 @@ async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn write_saved_files_prints_text_sidecar_once() {
+        let mut output = Vec::new();
+        let files = [
+            (Path::new("/tmp/a.jpg"), 100, false),
+            (Path::new("/tmp/b.jpg"), 200, true),
+        ];
+        write_saved_files(&mut output, &files, Some(Path::new("/tmp/post.md"))).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "saved: /tmp/a.jpg (100 bytes)\nexists: /tmp/b.jpg (200 bytes)\ntext: /tmp/post.md\n"
+        );
+    }
 
     #[test]
     fn writes_article_markdown_with_local_images_and_private_permissions() {
