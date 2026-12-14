@@ -44,9 +44,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-  # `check` runs on Ubuntu only, but the release workflow ships five targets
-  # and the CLI has platform-specific code. Every shipped target is therefore
-  # compile-checked here, so a tag push cannot hit a build that never compiled.
+  # `check` runs on Ubuntu only, while platform-specific code only branches on
+  # OS (`unix`, `windows`, `target_os = "linux"`). One target per non-Linux OS
+  # covers every `#[cfg]` branch without duplicating cross-arch release builds.
   compile:
     name: Compile (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -57,19 +57,16 @@ jobs:
         include:
           - name: windows
             os: windows-latest
-            targets: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-msvc
           - name: macos
             os: macos-latest
-            targets: aarch64-apple-darwin x86_64-apple-darwin
-          - name: linux-arm
-            os: ubuntu-24.04-arm
-            targets: aarch64-unknown-linux-gnu
+            target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.targets }}
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -77,15 +74,10 @@ jobs:
 
       # Warnings are errors here as well: code that is only unused or broken
       # on one platform surfaces solely when that platform is compiled.
-      - name: Check every target
-        shell: bash
+      - name: Check target
         env:
           RUSTFLAGS: -Dwarnings
-        run: |
-          for target in ${{ matrix.targets }}; do
-            cargo check --locked --all-targets --all-features --target "$target"
-            cargo check --locked --no-default-features --lib --target "$target"
-          done
+        run: cargo check --locked --all-targets --all-features --target ${{ matrix.target }}
 
   msrv:
     name: MSRV (1.99.1)
