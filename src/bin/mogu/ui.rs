@@ -334,12 +334,16 @@ pub fn download_progress_label(prefix: &str, percent: u8, downloaded: u64, total
 }
 
 pub fn one_line(text: &str, max_chars: usize) -> String {
-    let sanitized = sanitize(text);
-    let mut words = sanitized.split_whitespace();
-    let mut collapsed = words.next().unwrap_or_default().to_owned();
+    // Split on whitespace before stripping control characters so newlines and
+    // tabs separate words instead of gluing adjacent lines together.
+    let mut words = text
+        .split_whitespace()
+        .map(sanitize)
+        .filter(|word| !word.is_empty());
+    let mut collapsed = words.next().unwrap_or_default();
     for word in words {
         collapsed.push(' ');
-        collapsed.push_str(word);
+        collapsed.push_str(&word);
     }
     if max_chars == 0 {
         return collapsed;
@@ -384,6 +388,9 @@ mod tests {
     #[test]
     fn one_line_collapses_and_truncates_unicode_without_extra_spaces() {
         assert_eq!(one_line("  hello\n  world  ", 20), "hello world");
+        assert_eq!(one_line("hello\nworld", 20), "hello world");
+        assert_eq!(one_line("第一段\n\n第二段", 20), "第一段 第二段");
+        assert_eq!(one_line("a\t\u{1b}\tb", 20), "a b");
         assert_eq!(one_line("你好世界", 3), "你好…");
         assert_eq!(one_line("abc", 3), "abc");
         assert_eq!(one_line("abc", 1), "…");
