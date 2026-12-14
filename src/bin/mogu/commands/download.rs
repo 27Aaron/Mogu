@@ -96,55 +96,59 @@ pub async fn download(
     let all_sources: Vec<&MediaSource> = post.media_sources().collect();
     let multi_media = is_independent_set(post.kind) && source.is_none() && !first_only;
 
-    // Prompt only when the source is not pinned.
-    let chosen: Vec<(usize, &MediaSource)> =
-        if human && source.is_none() && !first_only && all_sources.len() > 1 {
-            let table = select::source_option_table(&all_sources);
-            let header = Some(table.header.as_str());
-            let picked = if multi_media {
-                let indices = select::pick_many(&table.rows, true, header)?;
-                match indices {
-                    Some(idxs) => idxs,
-                    None => {
-                        ui::err("Cancelled", "未選擇任何源");
-                        return Ok(());
-                    }
+    // Prompt only when the source is not pinned and raw input is available.
+    let chosen: Vec<(usize, &MediaSource)> = if human
+        && select::is_interactive()
+        && source.is_none()
+        && !first_only
+        && all_sources.len() > 1
+    {
+        let table = select::source_option_table(&all_sources);
+        let header = Some(table.header.as_str());
+        let picked = if multi_media {
+            let indices = select::pick_many(&table.rows, true, header)?;
+            match indices {
+                Some(idxs) => idxs,
+                None => {
+                    ui::err("Cancelled", "未選擇任何源");
+                    return Ok(());
                 }
-            } else {
-                let default = match prefer {
-                    Prefer::Best => 0,
-                    Prefer::Smallest => all_sources.len().saturating_sub(1),
-                };
-                match select::pick_one(&table.rows, default, header)? {
-                    Some(idx) => vec![idx],
-                    None => {
-                        ui::err("Cancelled", "未選擇任何源");
-                        return Ok(());
-                    }
-                }
-            };
-            ui::ok(
-                "Selected",
-                format!(
-                    "{} 個來源  ·  {}",
-                    picked.len(),
-                    picked
-                        .iter()
-                        .map(|i| format!("[{}]", i + 1))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ),
-            );
-            picked
-                .into_iter()
-                .map(|index| (index, all_sources[index]))
-                .collect()
-        } else if multi_media {
-            all_sources.into_iter().enumerate().collect()
+            }
         } else {
-            let selected_index = requested_source_index(post.kind, source, first_only);
-            select_sources(&post, prefer, selected_index)?
+            let default = match prefer {
+                Prefer::Best => 0,
+                Prefer::Smallest => all_sources.len().saturating_sub(1),
+            };
+            match select::pick_one(&table.rows, default, header)? {
+                Some(idx) => vec![idx],
+                None => {
+                    ui::err("Cancelled", "未選擇任何源");
+                    return Ok(());
+                }
+            }
         };
+        ui::ok(
+            "Selected",
+            format!(
+                "{} 個來源  ·  {}",
+                picked.len(),
+                picked
+                    .iter()
+                    .map(|i| format!("[{}]", i + 1))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+        );
+        picked
+            .into_iter()
+            .map(|index| (index, all_sources[index]))
+            .collect()
+    } else if multi_media {
+        all_sources.into_iter().enumerate().collect()
+    } else {
+        let selected_index = requested_source_index(post.kind, source, first_only);
+        select_sources(&post, prefer, selected_index)?
+    };
 
     if chosen.is_empty() {
         return Err(mogu::Error::MediaUnavailable);

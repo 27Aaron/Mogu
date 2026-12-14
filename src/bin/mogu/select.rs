@@ -26,6 +26,12 @@ pub struct SourcePickerTable {
     pub rows: Vec<String>,
 }
 
+/// Whether interactive raw-terminal selection is available on this platform
+/// and stdio configuration.
+pub fn is_interactive() -> bool {
+    stdin_stdout_tty()
+}
+
 /// Picks one option or returns `None` on cancellation.
 pub fn pick_one(
     options: &[String],
