@@ -269,7 +269,7 @@ async fn request_aweme_detail(
         let headers = signed_headers(&params, version, false);
         match transport.send_json(Method::GET, url, headers, None).await {
             Ok(payload) => {
-                if payload.get("aweme_detail").is_some() {
+                if payload.get("aweme_detail").is_some_and(|value| !value.is_null()) {
                     return Ok(payload);
                 }
                 last_error = classify_detail_error(&payload);
@@ -1061,6 +1061,22 @@ mod tests {
             MAX_DETAIL_REQUESTS,
             "signatures were reused"
         );
+    }
+
+    #[tokio::test]
+    async fn null_aweme_detail_sweeps_every_target_and_resets_device() {
+        let transport = Scripted::new(registered, |_| {
+            Ok(json!({"status_code": 0, "aweme_detail": null}))
+        });
+        let mut device = None;
+
+        let error = fetch_aweme_detail_with(&transport, None, &mut device, AWEME_ID)
+            .await
+            .expect_err("null aweme_detail must fail");
+
+        assert!(matches!(error, Error::MediaUnavailable));
+        assert_eq!(transport.details().len(), MAX_DETAIL_REQUESTS);
+        assert!(device.is_none());
     }
 
     #[test]
