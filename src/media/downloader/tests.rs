@@ -1213,6 +1213,39 @@ async fn replaces_an_unconfirmed_local_file_only_after_a_complete_transfer() {
 }
 
 #[tokio::test]
+async fn falls_back_to_full_fetch_when_existing_file_probe_returns_unmatched_416() {
+    let dir = test_workspace();
+    std::fs::create_dir_all(&dir).unwrap();
+    write_private(dir.join("slot.mp4"), jpeg(2048));
+    // The remote asset is smaller than the existing file, so the probe gets a
+    // 416 whose total does not match; the downloader must still fetch from 0.
+    let origin = ScriptedOrigin::new([
+        Step::Body(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            &[("content-range", "bytes */8")],
+            b"",
+        ),
+        Step::Body(StatusCode::OK, &[("content-length", "8")], b"smaller!"),
+    ]);
+
+    let media = transfer(
+        &slot_downloader(&dir),
+        &slot_url(SLOT_URL),
+        None,
+        None,
+        &origin,
+    )
+    .await
+    .unwrap();
+
+    assert!(!media.skipped);
+    assert_eq!(origin.requested(), [2048, 0]);
+    assert_eq!(std::fs::read(dir.join("slot.mp4")).unwrap(), b"smaller!");
+    assert!(partial_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn never_removes_the_existing_file_when_the_replacement_fails() {
     let dir = test_workspace();
     std::fs::create_dir_all(&dir).unwrap();

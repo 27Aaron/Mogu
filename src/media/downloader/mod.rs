@@ -675,7 +675,9 @@ impl MediaDownloader {
                             .with_path_claim(path_claim),
                     );
                 }
-                if !probe.status().is_success() {
+                if !probe.status().is_success()
+                    && probe.status() != reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+                {
                     // The real request would only repeat this failure.
                     check_response_status(probe.status())?;
                 }
