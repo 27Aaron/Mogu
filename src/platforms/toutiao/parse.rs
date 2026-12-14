@@ -16,7 +16,7 @@ use crate::{
     platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
-use super::{hosts::REVIEWED_MEDIA_HOSTS, nesting, share::ContentHint, vod::PlayInfo};
+use super::{hosts::REVIEWED_MEDIA_HOSTS, share::ContentHint, vod::PlayInfo};
 
 const MAX_MEDIA_URL_LEN: usize = 4096;
 const VIDEO_BOX_CLASS: &str = "tt-video-box";
@@ -28,10 +28,6 @@ const VIDEO_BOX_CLASS: &str = "tt-video-box";
 const MAX_ARTICLE_DEPTH: usize = 64;
 /// Most nodes an article may have; real articles stay far below this.
 const MAX_ARTICLE_NODES: usize = 200_000;
-/// Nesting at which the raw markup is rejected before parsing. The parser is
-/// iterative but its cost grows with the depth squared, so this bound only has
-/// to be generous enough to never reject a real article.
-const MAX_SCAN_DEPTH: usize = 2048;
 
 pub(super) enum MediaDescriptor {
     Image {
@@ -49,11 +45,7 @@ pub(super) fn article_descriptors(
     base: &Url,
 ) -> Result<(Vec<MediaDescriptor>, Option<String>)> {
     // Article markup is upstream content and may nest arbitrarily deep. Bound
-    // it before the parser, which is iterative but slows down with the depth
-    // squared, and again before the tree reaches anything recursive.
-    if nesting::exceeds(html, MAX_SCAN_DEPTH) {
-        return Err(Error::UpstreamChanged);
-    }
+    // the parsed tree iteratively before anything recursive touches it.
     let document = Html::parse_fragment(html);
     ensure_bounded(&document, MAX_ARTICLE_DEPTH, MAX_ARTICLE_NODES)?;
     let mut descriptors = Vec::new();
