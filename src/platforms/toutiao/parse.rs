@@ -13,21 +13,16 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::{normalize_markdown, normalize_whitespace},
+    platforms::util::{
+        MAX_HTML_DEPTH, MAX_HTML_NODES, ensure_html_bounded, normalize_markdown,
+        normalize_whitespace,
+    },
 };
 
 use super::{hosts::REVIEWED_MEDIA_HOSTS, share::ContentHint, vod::PlayInfo};
 
 const MAX_MEDIA_URL_LEN: usize = 4096;
 const VIDEO_BOX_CLASS: &str = "tt-video-box";
-/// Deepest node an article may have. The Markdown converter recurses once per
-/// level and measured at roughly 4-8 KiB of stack per level in a release build
-/// for heavy elements such as nested tables (twice that in debug builds), so
-/// this stays well below what tokio's default 2 MiB worker thread can hold and
-/// far above what real articles need.
-const MAX_ARTICLE_DEPTH: usize = 64;
-/// Most nodes an article may have; real articles stay far below this.
-const MAX_ARTICLE_NODES: usize = 200_000;
 
 pub(super) enum MediaDescriptor {
     Image {
@@ -47,7 +42,7 @@ pub(super) fn article_descriptors(
     // Article markup is upstream content and may nest arbitrarily deep. Bound
     // the parsed tree iteratively before anything recursive touches it.
     let document = Html::parse_fragment(html);
-    ensure_bounded(&document, MAX_ARTICLE_DEPTH, MAX_ARTICLE_NODES)?;
+    ensure_html_bounded(document.tree.root(), MAX_HTML_DEPTH, MAX_HTML_NODES)?;
     let mut descriptors = Vec::new();
     walk_children(document.root_element(), base, &mut descriptors);
 
@@ -79,23 +74,6 @@ pub(super) fn article_descriptors(
         .map(|markdown| normalize_markdown(&markdown))
         .filter(|content| !content.is_empty());
     Ok((descriptors, content))
-}
-
-/// Rejects markup that nests too deep or is too large. The check uses an
-/// explicit stack because it must survive exactly the input it rejects.
-fn ensure_bounded(document: &Html, max_depth: usize, max_nodes: usize) -> Result<()> {
-    let mut pending = vec![(document.tree.root(), 0usize)];
-    let mut nodes = 0usize;
-    while let Some((node, depth)) = pending.pop() {
-        nodes += 1;
-        if depth > max_depth || nodes > max_nodes {
-            return Err(Error::UpstreamChanged);
-        }
-        for child in node.children() {
-            pending.push((child, depth + 1));
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn build_micro_post(data: &Value, post_id: String) -> Result<ResolvedPost> {
@@ -451,20 +429,20 @@ mod tests {
     fn bounds_check_is_exact_and_survives_its_own_input() {
         // Document(0) > html(1) > div(2) > p(3) > text(4); eight nodes in all.
         let document = Html::parse_fragment("<div><p>x</p></div><div><p>y</p></div>");
-        assert!(ensure_bounded(&document, 4, 8).is_ok());
+        assert!(ensure_html_bounded(document.tree.root(), 4, 8).is_ok());
         assert!(matches!(
-            ensure_bounded(&document, 3, 100),
+            ensure_html_bounded(document.tree.root(), 3, 100),
             Err(Error::UpstreamChanged)
         ));
         assert!(matches!(
-            ensure_bounded(&document, 100, 7),
+            ensure_html_bounded(document.tree.root(), 100, 7),
             Err(Error::UpstreamChanged)
         ));
 
         // The check must not recurse: this depth overflowed the old walkers.
         let deep = Html::parse_fragment(&"<span>".repeat(70_000));
         assert!(matches!(
-            ensure_bounded(&deep, MAX_ARTICLE_DEPTH, MAX_ARTICLE_NODES),
+            ensure_html_bounded(deep.tree.root(), MAX_HTML_DEPTH, MAX_HTML_NODES),
             Err(Error::UpstreamChanged)
         ));
     }

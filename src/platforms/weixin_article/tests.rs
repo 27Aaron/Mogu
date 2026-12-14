@@ -197,6 +197,18 @@ fn maps_upstream_notices_when_the_content_container_is_empty() {
     let deleted = build(DELETED_EMPTY_CONTAINER_FIXTURE, ARTICLE_URL, "AbCdEf123456")
         .expect_err("a deleted page with an empty container should not resolve");
     assert!(matches!(deleted, Error::NotFound), "{deleted:?}");
+}
+
+#[test]
+fn rejects_deeply_nested_article_markup_before_markdown_conversion() {
+    let html = format!(
+        "<html><body><div id=\"js_content\">{}{}</div></body></html>",
+        "<div>".repeat(200),
+        "</div>".repeat(200)
+    );
+    let error = build(&html, ARTICLE_URL, "AbCdEf123456")
+        .expect_err("deeply nested container must be rejected");
+    assert!(matches!(error, Error::UpstreamChanged), "{error:?}");
 
     // The notice below is a verbatim upstream string.
     let rate_limited = r#"

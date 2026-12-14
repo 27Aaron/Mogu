@@ -72,6 +72,33 @@ pub async fn read_body_limited(
     Ok(bytes)
 }
 
+/// Maximum DOM nesting depth allowed before recursive HTML-to-Markdown
+/// conversion (`htmd` recurses once per level on tokio's 2 MiB worker stack).
+pub(crate) const MAX_HTML_DEPTH: usize = 64;
+/// Maximum DOM node count allowed before HTML-to-Markdown conversion.
+pub(crate) const MAX_HTML_NODES: usize = 200_000;
+
+/// Rejects an HTML subtree that nests too deep or has too many nodes.
+/// Uses an explicit stack so it survives the exact inputs it rejects.
+pub(crate) fn ensure_html_bounded(
+    root: ego_tree::NodeRef<'_, scraper::Node>,
+    max_depth: usize,
+    max_nodes: usize,
+) -> Result<()> {
+    let mut pending = vec![(root, 0usize)];
+    let mut nodes = 0usize;
+    while let Some((node, depth)) = pending.pop() {
+        nodes += 1;
+        if depth > max_depth || nodes > max_nodes {
+            return Err(Error::UpstreamChanged);
+        }
+        for child in node.children() {
+            pending.push((child, depth + 1));
+        }
+    }
+    Ok(())
+}
+
 /// Collapses excess blank lines while preserving Markdown block structure.
 pub(crate) fn normalize_markdown(raw: &str) -> String {
     let mut normalized = String::with_capacity(raw.len());

@@ -13,7 +13,10 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::{normalize_markdown, normalize_whitespace},
+    platforms::util::{
+        MAX_HTML_DEPTH, MAX_HTML_NODES, ensure_html_bounded, normalize_markdown,
+        normalize_whitespace,
+    },
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -65,6 +68,7 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
         return Err(Error::UpstreamChanged);
     };
 
+    ensure_html_bounded(*container, MAX_HTML_DEPTH, MAX_HTML_NODES)?;
     let title = article_title(&document);
     let cover_url = article_cover(&document);
     let (content, image_urls) = article_body(container);
