@@ -247,18 +247,25 @@ enum PollOutcome {
     Status(QrPollStatus),
     /// The state could not be read; the QR code is still valid.
     Unreadable(Error),
-    /// The scan was confirmed but the code could not be exchanged. The
-    /// one-time code is spent, so polling again cannot recover.
-    ExchangeFailed(Error),
+    /// Terminal failure (unusable QR session, rate limit, or failed code
+    /// exchange); polling again cannot recover.
+    Failed(Error),
+}
+
+fn classify_poll_error(error: Error) -> PollOutcome {
+    match error {
+        Error::Network(_) | Error::UpstreamChanged => PollOutcome::Unreadable(error),
+        other => PollOutcome::Failed(other),
+    }
 }
 
 async fn poll_outcome(session: &QrLoginSession) -> PollOutcome {
     match poll_state(session).await {
-        Err(error) => PollOutcome::Unreadable(error),
+        Err(error) => classify_poll_error(error),
         Ok(PollState::Qr(status)) => PollOutcome::Status(status),
         Ok(PollState::Confirmed(code)) => match exchange_code_for_cookie(session, &code).await {
             Ok(cookie) => PollOutcome::Status(QrPollStatus::Success(cookie)),
-            Err(error) => PollOutcome::ExchangeFailed(error),
+            Err(error) => PollOutcome::Failed(error),
         },
     }
 }
@@ -344,7 +351,7 @@ impl PollTracker {
             PollOutcome::Status(QrPollStatus::Expired) => {
                 PollDecision::Stop(Err(login_unavailable("QR Code 已過期，請重新執行登入")))
             }
-            PollOutcome::ExchangeFailed(error) => PollDecision::Stop(Err(error)),
+            PollOutcome::Failed(error) => PollDecision::Stop(Err(error)),
             PollOutcome::Status(QrPollStatus::WaitingScan) => self.saw_state(poll_interval, None),
             PollOutcome::Status(QrPollStatus::WaitingConfirm) => {
                 let event = (!self.scanned).then_some("yuanbao qr: scanned, waiting for confirm");
@@ -875,11 +882,26 @@ mod tests {
         ));
         assert!(matches!(
             tracker.decide(
-                PollOutcome::ExchangeFailed(Error::PlatformUnavailable("登入碼無效".into())),
+                PollOutcome::Failed(Error::PlatformUnavailable("登入碼無效".into())),
                 interval
             ),
             PollDecision::Stop(Err(Error::PlatformUnavailable(message)))
                 if message == "登入碼無效"
+        ));
+        let Err(abnormal) = poll_state_from(500, None) else {
+            panic!("status 500 must be an error");
+        };
+        assert!(matches!(
+            classify_poll_error(abnormal),
+            PollOutcome::Failed(Error::PlatformUnavailable(_))
+        ));
+        assert!(matches!(
+            classify_poll_error(Error::RateLimited),
+            PollOutcome::Failed(Error::RateLimited)
+        ));
+        assert!(matches!(
+            classify_poll_error(Error::Network("timeout".into())),
+            PollOutcome::Unreadable(Error::Network(_))
         ));
     }
 
@@ -1087,7 +1109,7 @@ mod tests {
     #[tokio::test]
     async fn wait_does_not_retry_a_failed_code_exchange() {
         let (result, attempts) = run_scripted(
-            |_| PollOutcome::ExchangeFailed(Error::PlatformUnavailable("登入碼無效".into())),
+            |_| PollOutcome::Failed(Error::PlatformUnavailable("登入碼無效".into())),
             SPARE_TIME,
         )
         .await;
