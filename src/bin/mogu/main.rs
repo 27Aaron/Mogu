@@ -29,7 +29,7 @@ fn main() -> ExitCode {
     {
         Ok(rt) => rt,
         Err(error) => {
-            eprintln!("error: failed to start runtime: {error}");
+            ui::err("Error", format!("無法啟動非同步執行環境：{error}"));
             return ExitCode::FAILURE;
         }
     };
