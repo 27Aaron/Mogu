@@ -70,9 +70,16 @@ impl VisitorCache {
         Ok((cookie, false))
     }
 
-    /// Drops the cached cookie after upstream rejects it.
-    pub(super) async fn invalidate(&self) {
-        *self.entry.lock().await = None;
+    /// Drops the cached cookie only if it still matches the rejected value,
+    /// so a stale failure cannot evict a cookie freshly fetched by another task.
+    pub(super) async fn invalidate(&self, rejected: &str) {
+        let mut entry = self.entry.lock().await;
+        if entry
+            .as_ref()
+            .is_some_and(|current| current.cookie == rejected)
+        {
+            *entry = None;
+        }
     }
 
     /// Seeds the cache without a network round trip. Test-only.
@@ -262,7 +269,14 @@ mod tests {
             Some(SAMPLE)
         );
 
-        cache.invalidate().await;
+        // Invalidating a different cookie leaves the fresher entry intact.
+        cache.invalidate("SUB=other; SUBP=other").await;
+        assert_eq!(
+            fresh_cookie(clone.entry.lock().await.as_ref(), now).as_deref(),
+            Some(SAMPLE)
+        );
+
+        cache.invalidate(SAMPLE).await;
 
         assert!(fresh_cookie(clone.entry.lock().await.as_ref(), now).is_none());
         assert!(fresh_cookie(cache.entry.lock().await.as_ref(), now).is_none());

@@ -124,7 +124,7 @@ impl WeiboResolver {
         // Upstream rejected the cookie, so it is never kept. A cached one is
         // replaced exactly once; a freshly fetched one that is still rejected
         // ends the flow instead of retrying.
-        self.visitor.invalidate().await;
+        self.visitor.invalidate(&cookie).await;
         if cached {
             let (cookie, _) = self.visitor.get_or_fetch(&self.client).await?;
             if let FetchOutcome::Payload(payload) =
@@ -132,7 +132,7 @@ impl WeiboResolver {
             {
                 return Ok(payload);
             }
-            self.visitor.invalidate().await;
+            self.visitor.invalidate(&cookie).await;
         }
         Err(Error::UpstreamChanged)
     }
