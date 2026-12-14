@@ -102,16 +102,21 @@ pub(super) fn safe_file_stem(raw: &str) -> Option<String> {
 
 #[derive(Debug)]
 pub(super) struct PathClaim {
-    file: File,
+    _file: File,
+    #[cfg(unix)]
     path: PathBuf,
 }
 
+#[cfg(unix)]
 impl Drop for PathClaim {
     fn drop(&mut self) {
         // Remove the lock while it is still the inode we opened. A waiter that
         // already opened this inode revalidates after locking it and retries on
         // the path, so unlinking here cannot split writers across two locks.
-        if claim_file_is_current(&self.file, &self.path) {
+        // On non-Unix (Windows), unlinking an open file puts it in
+        // DELETE_PENDING and breaks concurrent CreateFileW waiters with
+        // PermissionDenied, so the lock file is left in place there.
+        if claim_file_is_current(&self._file, &self.path) {
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -156,7 +161,8 @@ pub(super) async fn acquire_path_claim(
         }
         if claim_file_is_current(&file, &lock_path) {
             return Ok(Some(PathClaim {
-                file,
+                _file: file,
+                #[cfg(unix)]
                 path: lock_path,
             }));
         }

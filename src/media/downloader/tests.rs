@@ -281,6 +281,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     );
 
     drop(first);
+    #[cfg(unix)]
     assert!(!dir.join(".WeixinChannels_demo_3.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
@@ -295,6 +296,7 @@ async fn path_claim_serializes_the_same_stem_and_sequence() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn stale_lock_files_are_removed_on_release() {
     let dir = test_workspace();
@@ -390,6 +392,7 @@ async fn downloaded_media_holds_its_path_claim_until_keep() {
         .is_err()
     );
     assert_eq!(media.keep(), path);
+    #[cfg(unix)]
     assert!(!dir.join(".WeixinChannels_demo.mogu.lock").exists());
     assert!(
         tokio::time::timeout(
