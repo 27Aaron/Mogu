@@ -154,6 +154,17 @@ impl Mogu {
         platforms::extract_share_url(input)
     }
 
+    /// Detects the registered platform that matches `input`.
+    pub fn matching_platform_id(&self, input: &str) -> Result<crate::PlatformId> {
+        self.matching_platform(input)
+            .map(|(platform, _)| platform.platform_id())
+    }
+
+    /// Extracts and cleans the canonical or share URL for `input`.
+    pub fn canonical_url(&self, input: &str) -> Result<Url> {
+        self.matching_platform(input).map(|(_, url)| url)
+    }
+
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
         let span = tracing::info_span!("mogu.resolve_text");
         async move {
@@ -265,6 +276,16 @@ impl Mogu {
         post: &ResolvedPost,
         workspace_dir: impl Into<PathBuf>,
     ) -> Result<MediaDownloader> {
+        self.media_downloader_for_with_proxy(post, workspace_dir, None)
+    }
+
+    /// Creates a downloader scoped to the post's platform, file stem, and optional proxy.
+    pub fn media_downloader_for_with_proxy(
+        &self,
+        post: &ResolvedPost,
+        workspace_dir: impl Into<PathBuf>,
+        proxy: Option<Url>,
+    ) -> Result<MediaDownloader> {
         let spec = platforms::platform_spec(post.platform);
         Ok(MediaDownloader::with_options(
             workspace_dir,
@@ -273,7 +294,8 @@ impl Mogu {
             spec.download_identity(),
         )?
         .with_decryptor(spec.decrypt())
-        .with_file_stem(post.download_file_stem()))
+        .with_file_stem(post.download_file_stem())
+        .with_proxy(proxy))
     }
 }
 
@@ -353,6 +375,8 @@ mod tests {
                 decode_key: None,
                 label: None,
                 bitrate_bps: None,
+                duration_secs: None,
+                thumb_url: None,
             },
             Vec::new(),
         );

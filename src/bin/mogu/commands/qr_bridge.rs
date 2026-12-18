@@ -1,0 +1,489 @@
+//! Local one-time LAN QR bridge for importing platform cookies via phone scan.
+
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    time::Duration,
+};
+
+use mogu::{
+    CookieCredential, CredentialStatus, Error, PlatformAuthSpec, Result, assess_cookie_for_platform,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+use uuid::Uuid;
+
+use crate::ui;
+
+use super::qr;
+
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const CONNECTION_IO_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_BRIDGE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Runs a temporary one-time local HTTP server and prints a terminal QR code.
+///
+/// The server binds to an ephemeral local port, guards the endpoint with a
+/// 244-bit random one-time token, validates any submitted cookie, and shuts
+/// down immediately after the first valid submission or on timeout.
+pub(super) async fn run_local_qr_bridge(
+    spec: &PlatformAuthSpec,
+    bind_override: Option<&str>,
+) -> Result<CookieCredential> {
+    let bind_addr = resolve_bind_addr(bind_override)?;
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|error| Error::Terminal(format!("無法啟動本機掃碼橋接服務：{error}")))?;
+    let local_addr = listener
+        .local_addr()
+        .map_err(|error| Error::Terminal(format!("無法取得本機監聽位址：{error}")))?;
+    let display_ip = advertise_ip(local_addr.ip());
+    let token = generate_one_time_token();
+    let url = format!("http://{display_ip}:{}/auth/{token}", local_addr.port());
+
+    qr::print_qr_or_url(&url);
+    ui::note(format!(
+        "請用手機掃描二維碼（或於同一區域網路瀏覽器開啟：{url}）"
+    ));
+    ui::note(spec.cookie_guide);
+    ui::note("此服務僅在本機區域網路暫時開啟 180 秒，提交成功後會立即自動關閉…");
+
+    serve_until_cookie(listener, spec, &token, DEFAULT_BRIDGE_TIMEOUT).await
+}
+
+async fn serve_until_cookie(
+    listener: TcpListener,
+    spec: &PlatformAuthSpec,
+    token: &str,
+    timeout: Duration,
+) -> Result<CookieCredential> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::Expired);
+        }
+        let accept = tokio::time::timeout(remaining, listener.accept()).await;
+        let (stream, _) = match accept {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(error)) => {
+                return Err(Error::Terminal(format!("本機掃碼橋接連線錯誤：{error}")));
+            }
+            Err(_) => return Err(Error::Expired),
+        };
+        if let Some(cookie) = handle_connection(stream, spec, token).await {
+            return Ok(cookie);
+        }
+    }
+}
+
+async fn handle_connection(
+    mut stream: TcpStream,
+    spec: &PlatformAuthSpec,
+    expected_token: &str,
+) -> Option<CookieCredential> {
+    let raw =
+        match tokio::time::timeout(CONNECTION_IO_TIMEOUT, read_http_request(&mut stream)).await {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(HttpReadError::TooLarge)) => {
+                let _ = write_response(
+                    &mut stream,
+                    "413 Payload Too Large",
+                    "text/plain; charset=utf-8",
+                    "請求內容過大",
+                )
+                .await;
+                return None;
+            }
+            _ => return None,
+        };
+
+    let Ok(text) = std::str::from_utf8(&raw) else {
+        let _ = write_response(
+            &mut stream,
+            "400 Bad Request",
+            "text/plain; charset=utf-8",
+            "無效請求",
+        )
+        .await;
+        return None;
+    };
+
+    let (head, body) = match text.split_once("\r\n\r\n") {
+        Some(parts) => parts,
+        None => return None,
+    };
+    let request_line = head.lines().next()?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+    let path = target.split('?').next().unwrap_or(target);
+
+    let Some(candidate_token) = path.strip_prefix("/auth/") else {
+        let _ = write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "找不到頁面",
+        )
+        .await;
+        return None;
+    };
+    if !constant_time_eq(candidate_token.as_bytes(), expected_token.as_bytes()) {
+        let _ = write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "找不到頁面",
+        )
+        .await;
+        return None;
+    }
+
+    match method {
+        "GET" => {
+            let page = render_form_html(spec, None);
+            let _ = write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &page).await;
+            None
+        }
+        "POST" => {
+            let raw_cookie = extract_form_field(body, "cookie").unwrap_or_default();
+            match CookieCredential::parse_flexible(&raw_cookie) {
+                Ok(credential) => {
+                    let status =
+                        assess_cookie_for_platform(spec.platform, Some(credential.as_str()));
+                    if status == CredentialStatus::Incomplete {
+                        let page = render_form_html(
+                            spec,
+                            Some("Cookie 缺少必要欄位，請確認已完整複製後再試。"),
+                        );
+                        let _ = write_response(
+                            &mut stream,
+                            "400 Bad Request",
+                            "text/html; charset=utf-8",
+                            &page,
+                        )
+                        .await;
+                        return None;
+                    }
+                    let page = render_success_html(spec);
+                    let _ =
+                        write_response(&mut stream, "200 OK", "text/html; charset=utf-8", &page)
+                            .await;
+                    Some(credential)
+                }
+                Err(error) => {
+                    let page = render_form_html(spec, Some(&error.to_string()));
+                    let _ = write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        "text/html; charset=utf-8",
+                        &page,
+                    )
+                    .await;
+                    None
+                }
+            }
+        }
+        _ => {
+            let _ = write_response(
+                &mut stream,
+                "405 Method Not Allowed",
+                "text/plain; charset=utf-8",
+                "不支援的請求方法",
+            )
+            .await;
+            None
+        }
+    }
+}
+
+enum HttpReadError {
+    Io,
+    TooLarge,
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Vec<u8>, HttpReadError> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 2048];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+
+    loop {
+        let n = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|_| HttpReadError::Io)?;
+        if n == 0 {
+            break;
+        }
+        if buf.len().saturating_add(n) > MAX_REQUEST_BYTES {
+            return Err(HttpReadError::TooLarge);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+
+        if header_end.is_none()
+            && let Some(pos) = find_header_end(&buf)
+        {
+            header_end = Some(pos);
+            content_length = parse_content_length(&buf[..pos]);
+            if pos.saturating_add(content_length) > MAX_REQUEST_BYTES {
+                return Err(HttpReadError::TooLarge);
+            }
+        }
+        if let Some(end) = header_end
+            && buf.len() >= end.saturating_add(content_length)
+        {
+            break;
+        }
+    }
+    Ok(buf)
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|pos| pos + 4)
+}
+
+fn parse_content_length(header_bytes: &[u8]) -> usize {
+    let Ok(head) = std::str::from_utf8(header_bytes) else {
+        return 0;
+    };
+    for line in head.lines().skip(1) {
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+            && let Ok(len) = value.trim().parse::<usize>()
+        {
+            return len;
+        }
+    }
+    0
+}
+
+fn extract_form_field(body: &str, key: &str) -> Option<String> {
+    url::form_urlencoded::parse(body.as_bytes())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+async fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let response = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'\r\n\
+         Connection: close\r\n\r\n\
+         {body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).await?;
+    stream.shutdown().await
+}
+
+fn render_form_html(spec: &PlatformAuthSpec, error_msg: Option<&str>) -> String {
+    let platform_name = escape_html(spec.platform.display_name());
+    let guide = escape_html(spec.cookie_guide);
+    let error_block = error_msg
+        .map(|msg| format!(r#"<div class="err">{}</div>"#, escape_html(msg)))
+        .unwrap_or_default();
+    format!(
+        r#"<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mogu 登入 — {platform_name}</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:2rem auto;padding:0 1rem;color:#111;background:#fafafa}}
+.card{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:1.25rem;box-shadow:0 1px 3px rgba(0,0,0,.05)}}
+h1{{font-size:1.2rem;margin:0 0 .5rem}}
+p{{font-size:.92rem;color:#4b5563;line-height:1.5}}
+textarea{{width:100%;min-height:130px;box-sizing:border-box;padding:.75rem;border:1px solid #d1d5db;border-radius:8px;font-family:ui-monospace,monospace;font-size:.85rem}}
+button{{margin-top:.75rem;width:100%;padding:.75rem;border:0;border-radius:8px;background:#111827;color:#fff;font-size:1rem;cursor:pointer}}
+.err{{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:.65rem;border-radius:8px;margin-bottom:.75rem;font-size:.9rem}}
+.note{{margin-top:.75rem;font-size:.8rem;color:#6b7280}}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Mogu 登入：{platform_name}</h1>
+<p>{guide}</p>
+{error_block}
+<form method="post">
+<textarea name="cookie" required placeholder="貼上 Cookie 字串（例如 key1=val1; key2=val2）或 JSON 物件"></textarea>
+<button type="submit">送出並儲存到本機 Mogu</button>
+</form>
+<p class="note">此一次性頁面僅存於本機區域網路，送出後將立即自動關閉，憑證僅寫入本機私有檔案（0600）。</p>
+</div>
+</body>
+</html>"#
+    )
+}
+
+fn render_success_html(spec: &PlatformAuthSpec) -> String {
+    let platform_name = escape_html(spec.platform.display_name());
+    format!(
+        r#"<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登入完成 — {platform_name}</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:3rem auto;padding:0 1rem;text-align:center;color:#111}}
+.ok{{color:#047857;font-size:1.25rem;font-weight:600;margin-bottom:.5rem}}
+</style>
+</head>
+<body>
+<div class="ok">✓ {platform_name} 憑證已儲存</div>
+<p>本機臨時橋接服務已關閉，可以關閉此分頁並返回終端機。</p>
+</body>
+</html>"#
+    )
+}
+
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn generate_one_time_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn resolve_bind_addr(override_addr: Option<&str>) -> Result<SocketAddr> {
+    match override_addr {
+        Some(raw) => {
+            if let Ok(addr) = raw.parse::<SocketAddr>() {
+                return Ok(addr);
+            }
+            if let Ok(ip) = raw.parse::<IpAddr>() {
+                return Ok(SocketAddr::new(ip, 0));
+            }
+            Err(Error::Config(format!("無效的監聽位址：{raw}")))
+        }
+        None => Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
+    }
+}
+
+fn advertise_ip(bound: IpAddr) -> IpAddr {
+    if !bound.is_unspecified() {
+        return bound;
+    }
+    detect_lan_ipv4()
+        .map(IpAddr::V4)
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+}
+
+/// Discovers the preferred outbound local IPv4 without sending network traffic.
+fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(8, 8, 8, 8), 80)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mogu::{PlatformId, platform_auth_spec};
+
+    #[tokio::test]
+    async fn bridge_rejects_bad_token_and_accepts_valid_cookie_once() {
+        let spec = platform_auth_spec(PlatformId::Bilibili).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let token = generate_one_time_token();
+        let token_clone = token.clone();
+
+        let server = tokio::spawn(async move {
+            serve_until_cookie(listener, spec, &token_clone, Duration::from_secs(5)).await
+        });
+
+        // Wrong token must return 404 without terminating the server.
+        let mut bad = TcpStream::connect(addr).await.unwrap();
+        bad.write_all(b"GET /auth/wrong HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut bad_resp = String::new();
+        bad.read_to_string(&mut bad_resp).await.unwrap();
+        assert!(bad_resp.starts_with("HTTP/1.1 404"));
+
+        // Valid GET serves the HTML form.
+        let mut get = TcpStream::connect(addr).await.unwrap();
+        get.write_all(format!("GET /auth/{token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut get_resp = String::new();
+        get.read_to_string(&mut get_resp).await.unwrap();
+        assert!(get_resp.starts_with("HTTP/1.1 200"));
+        assert!(get_resp.contains("Cache-Control: no-store"));
+
+        // Incomplete cookie returns 400 and keeps listening.
+        let body = "cookie=bili_jct%3Donly";
+        let mut incomplete = TcpStream::connect(addr).await.unwrap();
+        incomplete
+            .write_all(
+                format!(
+                    "POST /auth/{token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut inc_resp = String::new();
+        incomplete.read_to_string(&mut inc_resp).await.unwrap();
+        assert!(inc_resp.starts_with("HTTP/1.1 400"));
+
+        // Valid POST returns 200 and resolves the credential.
+        let body = "cookie=SESSDATA%3Dsecret_val%3B%20bili_jct%3Dtok";
+        let mut post = TcpStream::connect(addr).await.unwrap();
+        post.write_all(
+            format!(
+                "POST /auth/{token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut post_resp = String::new();
+        post.read_to_string(&mut post_resp).await.unwrap();
+        assert!(post_resp.starts_with("HTTP/1.1 200"));
+
+        let credential = server.await.unwrap().unwrap();
+        assert_eq!(credential.as_str(), "SESSDATA=secret_val; bili_jct=tok");
+    }
+
+    #[test]
+    fn constant_time_comparison_checks_length_and_bytes() {
+        assert!(constant_time_eq(b"abcdef", b"abcdef"));
+        assert!(!constant_time_eq(b"abcdef", b"abcdeg"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+}

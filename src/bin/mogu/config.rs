@@ -1,16 +1,177 @@
-//! Load environment configuration and construct `Mogu`.
+//! Load environment configuration, persistent platform proxy config, and construct `Mogu`.
 
 use std::{
+    collections::BTreeMap,
     env,
     path::{Path, PathBuf},
 };
 
-use mogu::{Error, Mogu, MoguBuilder, Result};
+use mogu::{Error, Mogu, MoguBuilder, PlatformId, Result, platform_auth_spec, validate_proxy_url};
+use serde::{Deserialize, Serialize};
+use url::Url;
 
 const BILIBILI_COOKIE_ENV: &str = "BILIBILI_COOKIE";
 const YUANBAO_COOKIE_ENV: &str = "YUANBAO_COOKIE";
 const ENV_LOCAL_FILE: &str = ".env.local";
 const ENV_FILE: &str = ".env";
+const CONFIG_PATH_ENV: &str = "MOGU_CONFIG_PATH";
+
+/// Target scope for `mogu set proxy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyTarget {
+    Parse,
+    Download,
+    All,
+}
+
+/// Stored proxy settings for one platform.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformProxyConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parse_proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_proxy: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct FileConfig {
+    #[serde(default)]
+    platform: BTreeMap<String, PlatformProxyConfig>,
+}
+
+/// Persistent TOML store for per-platform proxy settings.
+pub struct ProxyStore {
+    path: PathBuf,
+}
+
+impl ProxyStore {
+    pub fn default_store() -> Self {
+        Self {
+            path: default_config_path(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn get_platform(&self, platform: PlatformId) -> Result<PlatformProxyConfig> {
+        let data = self.read()?;
+        Ok(data
+            .platform
+            .get(platform.as_str())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    pub fn set_proxy(&self, platform: PlatformId, proxy: &str, target: ProxyTarget) -> Result<Url> {
+        let validated = validate_proxy_url(proxy)?;
+        let normalized = validated.to_string();
+        let mut data = self.read()?;
+        let entry = data
+            .platform
+            .entry(platform.as_str().to_owned())
+            .or_default();
+        if matches!(target, ProxyTarget::Parse | ProxyTarget::All) {
+            entry.parse_proxy = Some(normalized.clone());
+        }
+        if matches!(target, ProxyTarget::Download | ProxyTarget::All) {
+            entry.download_proxy = Some(normalized);
+        }
+        self.write(&data)?;
+        Ok(validated)
+    }
+
+    pub fn clear_proxy(&self, platform: PlatformId, target: ProxyTarget) -> Result<bool> {
+        let mut data = self.read()?;
+        let key = platform.as_str();
+        let Some(entry) = data.platform.get_mut(key) else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        if matches!(target, ProxyTarget::Parse | ProxyTarget::All)
+            && entry.parse_proxy.take().is_some()
+        {
+            changed = true;
+        }
+        if matches!(target, ProxyTarget::Download | ProxyTarget::All)
+            && entry.download_proxy.take().is_some()
+        {
+            changed = true;
+        }
+        if entry.parse_proxy.is_none() && entry.download_proxy.is_none() {
+            data.platform.remove(key);
+        }
+        if changed {
+            self.write(&data)?;
+        }
+        Ok(changed)
+    }
+
+    fn read(&self) -> Result<FileConfig> {
+        let contents = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(FileConfig::default());
+            }
+            Err(source) => {
+                return Err(Error::Storage {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        };
+        toml::from_str(&contents)
+            .map_err(|_| Error::Config(format!("無法解析代理設定檔：{}", self.path.display())))
+    }
+
+    fn write(&self, data: &FileConfig) -> Result<()> {
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|source| Error::Storage {
+                path: parent.to_owned(),
+                source,
+            })?;
+        }
+        let encoded = toml::to_string_pretty(data)
+            .map_err(|_| Error::Config("無法序列化代理設定檔".into()))?;
+        mogu::write_private_file(&self.path, encoded.as_bytes()).map_err(|source| Error::Storage {
+            path: self.path.clone(),
+            source,
+        })
+    }
+}
+
+/// Returns the default TOML config path (`MOGU_CONFIG_PATH` or OS config dir).
+pub fn default_config_path() -> PathBuf {
+    if let Some(explicit) = env::var_os(CONFIG_PATH_ENV).filter(|v| !v.is_empty()) {
+        return PathBuf::from(explicit);
+    }
+    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(xdg).join("mogu").join("config.toml");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("mogu")
+            .join("config.toml");
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(appdata).join("mogu").join("config.toml");
+    }
+    env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".config")
+        .join("mogu")
+        .join("config.toml")
+}
 
 /// Returns the CLI-managed credential file.
 pub fn env_local_path() -> &'static Path {
@@ -64,8 +225,26 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
 
 /// Builds a resolver set from the credential environment variables.
 pub fn build_kit() -> Result<Mogu> {
+    build_kit_with_cookie_override(None, None)
+}
+
+/// Builds a resolver set, optionally overriding one platform's cookie for a single run.
+pub fn build_kit_with_cookie_override(
+    target_platform: Option<PlatformId>,
+    cookie_override: Option<&str>,
+) -> Result<Mogu> {
+    let cookie_for = |platform: PlatformId, env_key: &str| -> Result<Option<String>> {
+        if target_platform == Some(platform)
+            && let Some(raw) = cookie_override
+        {
+            let normalized = mogu::CookieCredential::parse_flexible(raw)?;
+            return Ok(Some(normalized.as_str().to_owned()));
+        }
+        cookie_from_env(env_key)
+    };
+
     let mut builder = MoguBuilder::new();
-    if let Some(cookie) = cookie_from_env(BILIBILI_COOKIE_ENV)? {
+    if let Some(cookie) = cookie_for(PlatformId::Bilibili, BILIBILI_COOKIE_ENV)? {
         builder = builder.bilibili_with_cookie(cookie)?;
     } else {
         builder = builder.bilibili()?;
@@ -78,11 +257,48 @@ pub fn build_kit() -> Result<Mogu> {
     builder = builder.toutiao()?;
     builder = builder.weibo()?;
     builder = builder.weixin_article()?;
-    if let Some(cookie) = cookie_from_env(YUANBAO_COOKIE_ENV)? {
+    if let Some(cookie) = cookie_for(PlatformId::WeixinChannels, YUANBAO_COOKIE_ENV)? {
         builder = builder.weixin_channels(cookie)?;
     }
     builder = builder.zuiyou()?;
     builder.build()
+}
+
+pub fn load_platform_cookie(platform: PlatformId) -> Result<Option<String>> {
+    let Some(spec) = platform_auth_spec(platform) else {
+        return Ok(None);
+    };
+    cookie_from_env(spec.env_var)
+}
+
+pub fn save_platform_cookie(platform: PlatformId, cookie: &str) -> Result<&'static str> {
+    let spec = platform_auth_spec(platform)
+        .ok_or_else(|| Error::Config(format!("平台 {} 不需要設定登入憑證", platform.as_str())))?;
+    save_cookie_env(spec.env_var, cookie)?;
+    Ok(spec.env_var)
+}
+
+pub fn clear_platform_cookie(platform: PlatformId) -> Result<(&'static str, bool)> {
+    let spec = platform_auth_spec(platform)
+        .ok_or_else(|| Error::Config(format!("平台 {} 不需要設定登入憑證", platform.as_str())))?;
+    let removed = clear_cookie_env(spec.env_var)?;
+    Ok((spec.env_var, removed))
+}
+
+/// Resolves the effective download proxy for a platform (CLI override wins).
+pub fn resolve_download_proxy(
+    platform: PlatformId,
+    cli_override: Option<&str>,
+) -> Result<Option<Url>> {
+    if let Some(raw) = cli_override {
+        return Ok(Some(validate_proxy_url(raw)?));
+    }
+    let stored = ProxyStore::default_store().get_platform(platform)?;
+    stored
+        .download_proxy
+        .as_deref()
+        .map(validate_proxy_url)
+        .transpose()
 }
 
 fn cookie_from_env(key: &str) -> Result<Option<String>> {
@@ -135,7 +351,8 @@ pub fn clear_yuanbao_cookie() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dotenv_error_detail, load_dotenv_file};
+    use super::{ProxyStore, ProxyTarget, dotenv_error_detail, load_dotenv_file};
+    use mogu::PlatformId;
 
     #[test]
     fn dotenv_parse_errors_do_not_expose_secret_lines() {
@@ -170,6 +387,53 @@ mod tests {
         let detail = dotenv_error_detail(error, &path);
         assert_eq!(detail, "格式錯誤（第 4 行）");
         assert!(!detail.contains("secret"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proxy_store_sets_reads_and_clears_per_target() {
+        let dir = std::env::temp_dir().join(format!("mogu-proxy-{}", uuid::Uuid::new_v4()));
+        let store = ProxyStore::at(dir.join("config.toml"));
+
+        assert_eq!(
+            store.get_platform(PlatformId::Bilibili).unwrap(),
+            Default::default()
+        );
+
+        store
+            .set_proxy(
+                PlatformId::Bilibili,
+                "http://127.0.0.1:7890",
+                ProxyTarget::All,
+            )
+            .unwrap();
+        let cfg = store.get_platform(PlatformId::Bilibili).unwrap();
+        assert_eq!(cfg.parse_proxy.as_deref(), Some("http://127.0.0.1:7890/"));
+        assert_eq!(
+            cfg.download_proxy.as_deref(),
+            Some("http://127.0.0.1:7890/")
+        );
+
+        assert!(
+            store
+                .clear_proxy(PlatformId::Bilibili, ProxyTarget::Download)
+                .unwrap()
+        );
+        let cfg = store.get_platform(PlatformId::Bilibili).unwrap();
+        assert!(cfg.parse_proxy.is_some());
+        assert!(cfg.download_proxy.is_none());
+
+        assert!(
+            store
+                .clear_proxy(PlatformId::Bilibili, ProxyTarget::All)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .clear_proxy(PlatformId::Bilibili, ProxyTarget::All)
+                .unwrap()
+        );
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -17,7 +17,10 @@ pub fn source_kind_label(kind: MediaSourceKind) -> &'static str {
 /// True for kinds whose media items are independent files rather than video
 /// variants.
 pub fn is_independent_set(kind: ContentKind) -> bool {
-    matches!(kind, ContentKind::ImageSet | ContentKind::Mixed)
+    matches!(
+        kind,
+        ContentKind::ImageSet | ContentKind::Mixed | ContentKind::RichText
+    )
 }
 
 pub fn requested_source_index(
@@ -72,28 +75,57 @@ pub fn independent_units<'a>(
 ) -> Result<Vec<(u32, DownloadSources<'a>)>> {
     let mut units = Vec::new();
     let mut cursor = 0usize;
-    for (item_index, item) in post.media.iter().enumerate() {
-        let mut sources: DownloadSources<'a> = match item {
-            MediaItem::Video { primary, fallbacks } => {
-                std::iter::once(primary).chain(fallbacks).collect()
+    let mut next_sequence = 0u32;
+    for item in &post.media {
+        match item {
+            MediaItem::LivePhoto { image, video } => {
+                let image_picked = chosen.iter().any(|(index, _)| *index == cursor);
+                let video_picked = chosen.iter().any(|(index, _)| *index == cursor + 1);
+                if image_picked || video_picked {
+                    // Selecting either half downloads the companion pair together.
+                    units.push((next_sequence, vec![image]));
+                    next_sequence = next_sequence
+                        .checked_add(1)
+                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                    units.push((next_sequence, vec![video.as_ref()]));
+                    next_sequence = next_sequence
+                        .checked_add(1)
+                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                } else {
+                    next_sequence = next_sequence
+                        .checked_add(2)
+                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                }
+                cursor += 2;
             }
-            MediaItem::Image { source } | MediaItem::Audio { source } => vec![source],
-        };
-        let picked = chosen
-            .iter()
-            .filter_map(|(index, _)| index.checked_sub(cursor))
-            .filter(|offset| *offset < sources.len())
-            .min();
-        let count = sources.len();
-        if let Some(first) = picked {
-            // The chosen variant leads; the rest keep their fallback order.
-            let chosen_source = sources.remove(first);
-            sources.insert(0, chosen_source);
-            let sequence = u32::try_from(item_index)
-                .map_err(|_| Error::Config("媒體數量超出支援範圍".to_owned()))?;
-            units.push((sequence, sources));
+            _ => {
+                let mut sources: DownloadSources<'a> = match item {
+                    MediaItem::Video { primary, fallbacks } => {
+                        std::iter::once(primary).chain(fallbacks).collect()
+                    }
+                    MediaItem::Image { source }
+                    | MediaItem::Audio { source }
+                    | MediaItem::Animation { source } => vec![source],
+                    MediaItem::LivePhoto { .. } => unreachable!(),
+                };
+                let picked = chosen
+                    .iter()
+                    .filter_map(|(index, _)| index.checked_sub(cursor))
+                    .filter(|offset| *offset < sources.len())
+                    .min();
+                let count = sources.len();
+                if let Some(first) = picked {
+                    // The chosen variant leads; the rest keep their fallback order.
+                    let chosen_source = sources.remove(first);
+                    sources.insert(0, chosen_source);
+                    units.push((next_sequence, sources));
+                }
+                next_sequence = next_sequence
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                cursor += count;
+            }
         }
-        cursor += count;
     }
     if units.is_empty() {
         return Err(Error::MediaUnavailable);
@@ -132,6 +164,8 @@ mod tests {
             decode_key: None,
             label: None,
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         }
     }
 
@@ -379,5 +413,27 @@ mod tests {
             independent_units(&post, &[]),
             Err(Error::MediaUnavailable)
         ));
+    }
+
+    #[test]
+    fn live_photo_downloads_both_image_and_video_companion_files() {
+        let img = source("photo");
+        let vid = source("motion");
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Weibo,
+            "lp1",
+            Url::parse("https://weibo.com/detail/1").unwrap(),
+            None,
+            None,
+            vec![MediaItem::live_photo(img.clone(), vid.clone())],
+        )
+        .unwrap();
+        let chosen = vec![(0, post.media_sources().next().unwrap())];
+        let units = download_plan(&post, &chosen).unwrap();
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[0].0, 0);
+        assert_eq!(units[1].0, 1);
+        assert_eq!(units[0].1[0].url, img.url);
+        assert_eq!(units[1].1[0].url, vid.url);
     }
 }

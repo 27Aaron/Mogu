@@ -29,6 +29,7 @@ pub use jandan::JandanResolver;
 pub use pipix::PipixResolver;
 pub use tieba::TiebaResolver;
 pub use toutiao::ToutiaoResolver;
+pub use util::{ResolverOptions, validate_proxy_url};
 pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;

@@ -1,11 +1,12 @@
 //! Common helpers shared by platform adapters: resolver HTTP plumbing and
 //! small text and URL normalizers.
 
-use std::{future::Future, time::Duration};
+use std::{fmt, future::Future, time::Duration};
 
-use reqwest::{Client, redirect::Policy};
+use reqwest::{Client, Proxy, redirect::Policy};
+use url::Url;
 
-use crate::{Error, Result};
+use crate::{Error, Result, auth::CookieCredential};
 
 pub const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -14,13 +15,88 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
-/// Builds a resolver client with redirects disabled.
+/// Per-platform resolver configuration carrying optional proxy, cookie, and timeout.
+#[derive(Clone, Default)]
+pub struct ResolverOptions {
+    pub proxy: Option<Url>,
+    pub cookie: Option<CookieCredential>,
+    pub timeout: Option<Duration>,
+}
+
+impl ResolverOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
+    pub fn with_cookie(mut self, cookie: Option<CookieCredential>) -> Self {
+        self.cookie = cookie;
+        self
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+}
+
+impl fmt::Debug for ResolverOptions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ResolverOptions")
+            .field("has_proxy", &self.proxy.is_some())
+            .field("has_cookie", &self.cookie.is_some())
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+/// Validates an HTTP(S) or SOCKS proxy URL.
+pub fn validate_proxy_url(raw: &str) -> Result<Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Config("代理位址不可為空".into()));
+    }
+    let url = Url::parse(trimmed).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+    if !matches!(
+        url.scheme(),
+        "http" | "https" | "socks5" | "socks5h" | "socks4"
+    ) || url.host_str().is_none()
+    {
+        return Err(Error::Config(
+            "代理位址必須使用 http、https、socks4 或 socks5 協定並包含主機".into(),
+        ));
+    }
+    Ok(url)
+}
+
+/// Builds a resolver client with redirects disabled and no proxy.
 pub fn resolver_http_client(timeout: Duration, config_error: &str) -> Result<Client> {
-    Client::builder()
+    resolver_http_client_with_proxy(timeout, None, config_error)
+}
+
+/// Builds a resolver client with redirects disabled and an optional proxy.
+pub fn resolver_http_client_with_proxy(
+    timeout: Duration,
+    proxy: Option<&Url>,
+    config_error: &str,
+) -> Result<Client> {
+    let mut builder = Client::builder()
         .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
         .timeout(timeout)
-        .redirect(Policy::none())
-        .no_proxy()
+        .redirect(Policy::none());
+    if let Some(proxy_url) = proxy {
+        let proxy = Proxy::all(proxy_url.as_str())
+            .map_err(|_| Error::Config("代理位址格式無效".to_owned()))?;
+        builder = builder.proxy(proxy);
+    } else {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|_| Error::Config(config_error.to_owned()))
 }

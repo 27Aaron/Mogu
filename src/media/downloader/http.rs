@@ -3,11 +3,12 @@
 use std::{future::Future, net::SocketAddr, time::Duration};
 
 use reqwest::{
-    Client, Response, StatusCode,
+    Client, Proxy, Response, StatusCode,
     header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, HeaderMap},
     redirect::Policy,
 };
 use tracing::warn;
+use url::Url;
 
 use crate::{Error, Result};
 
@@ -62,6 +63,22 @@ pub(super) fn pinned_http_client(
         .resolve_to_addrs(host, addresses)
         .build()
         .map_err(|_| Error::Config("無法初始化媒體 HTTP 用戶端".to_owned()))
+}
+
+/// Builds an HTTPS-only media client routed through an explicit trusted proxy.
+///
+/// Host allowlist and scheme validation still run before every request hop.
+pub(super) fn proxy_http_client(proxy: &Url, request_timeout: Duration) -> Result<Client> {
+    let proxy =
+        Proxy::all(proxy.as_str()).map_err(|_| Error::Config("媒體下載代理位址無效".to_owned()))?;
+    Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(request_timeout)
+        .https_only(true)
+        .proxy(proxy)
+        .build()
+        .map_err(|_| Error::Config("無法初始化媒體代理 HTTP 用戶端".to_owned()))
 }
 
 pub(super) fn check_response_status(status: StatusCode) -> Result<()> {

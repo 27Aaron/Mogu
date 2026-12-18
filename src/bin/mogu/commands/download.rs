@@ -4,23 +4,62 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use mogu::{
-    MediaSource, ResolvedPost, Result,
+    ContentKind, MediaSource, ResolvedPost, Result,
     media::{DownloadedMedia, MediaDownloader},
 };
 use url::Url;
 
 use crate::{
     args::Prefer,
-    config::{self, build_kit},
-    output::{print_post_json, print_post_summary, stream_post_header, stream_post_summary},
+    config::{self, build_kit, build_kit_with_cookie_override, resolve_download_proxy},
+    output::{
+        post_json_value, print_json_value, print_post_json, print_post_summary, stream_post_header,
+        stream_post_summary,
+    },
     select,
     sources::{self, download_plan, is_independent_set, requested_source_index, select_sources},
     ui::{self, Spinner},
 };
 
-pub async fn resolve(input: &str, json: bool) -> Result<()> {
-    let kit = build_kit()?;
-    let spinner = if ui::interactive(json) {
+pub struct ResolveCmdOptions {
+    pub proxy: Option<String>,
+    pub cookie: Option<String>,
+    pub json: bool,
+    pub pretty: bool,
+}
+
+pub struct DownloadCmdOptions {
+    pub output: Option<PathBuf>,
+    pub prefer: Prefer,
+    pub source: Option<usize>,
+    pub first_only: bool,
+    pub force: bool,
+    pub save_metadata: bool,
+    pub proxy: Option<String>,
+    pub parse_proxy: Option<String>,
+    pub cookie: Option<String>,
+    pub connections: usize,
+    pub concurrency: usize,
+    pub quiet: bool,
+    pub no_progress: bool,
+    pub json: bool,
+    pub pretty: bool,
+}
+
+fn build_kit_for_input(input: &str, cookie_override: Option<&str>) -> Result<mogu::Mogu> {
+    if let Some(cookie) = cookie_override {
+        let detected = build_kit()?.matching_platform_id(input).ok();
+        return build_kit_with_cookie_override(detected, Some(cookie));
+    }
+    build_kit()
+}
+
+pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
+    if let Some(raw_proxy) = opts.proxy.as_deref() {
+        let _ = mogu::validate_proxy_url(raw_proxy)?;
+    }
+    let kit = build_kit_for_input(input, opts.cookie.as_deref())?;
+    let spinner = if ui::interactive(opts.json) {
         Some(Spinner::start("Resolving…"))
     } else {
         None
@@ -40,9 +79,9 @@ pub async fn resolve(input: &str, json: bool) -> Result<()> {
         spinner.finish_silent().await;
     }
 
-    if json {
-        print_post_json(&post)?;
-    } else if ui::interactive(json) {
+    if opts.json {
+        print_post_json(&post, opts.pretty)?;
+    } else if ui::interactive(opts.json) {
         stream_post_summary(&post).await;
     } else {
         print_post_summary(&post);
@@ -50,19 +89,20 @@ pub async fn resolve(input: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub async fn download(
-    input: &str,
-    output: Option<PathBuf>,
-    prefer: Prefer,
-    source: Option<usize>,
-    first_only: bool,
-    force: bool,
-    json: bool,
-) -> Result<()> {
-    let kit = build_kit()?;
-    let human = ui::interactive(json);
+pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
+    if opts.connections == 0 || opts.concurrency == 0 {
+        return Err(mogu::Error::Config(
+            "--connections 與 --concurrency 必須大於 0".into(),
+        ));
+    }
+    if let Some(raw_proxy) = opts.parse_proxy.as_deref() {
+        let _ = mogu::validate_proxy_url(raw_proxy)?;
+    }
+    let kit = build_kit_for_input(input, opts.cookie.as_deref())?;
+    let human = !opts.quiet && ui::interactive(opts.json);
+    let show_progress = human && !opts.no_progress;
 
-    let resolve_spin = if human {
+    let resolve_spin = if show_progress {
         Some(Spinner::start("Resolving…"))
     } else {
         None
@@ -84,20 +124,37 @@ pub async fn download(
         stream_post_header(&post).await;
     }
 
-    let dir = output.unwrap_or_else(config::default_output_dir);
-    let mut downloader = kit.media_downloader_for(&post, &dir)?;
-    if force {
+    let dir = opts.output.unwrap_or_else(config::default_output_dir);
+
+    // Pure-text or text-only rich-text posts write Markdown (+ optional metadata) without media fetches.
+    if post.media.is_empty() && matches!(post.kind, ContentKind::Text | ContentKind::RichText) {
+        return finish_with_sidecar(
+            human,
+            opts.json,
+            opts.pretty,
+            opts.quiet,
+            opts.save_metadata,
+            &post,
+            &dir,
+            &[],
+            &[],
+        );
+    }
+
+    let download_proxy = resolve_download_proxy(post.platform, opts.proxy.as_deref())?;
+    let mut downloader = kit.media_downloader_for_with_proxy(&post, &dir, download_proxy)?;
+    if opts.force {
         downloader = downloader.with_skip_existing(false);
     }
 
     let all_sources: Vec<&MediaSource> = post.media_sources().collect();
-    let multi_media = is_independent_set(post.kind) && source.is_none() && !first_only;
+    let multi_media = is_independent_set(post.kind) && opts.source.is_none() && !opts.first_only;
 
     // Prompt only when the source is not pinned and raw input is available.
     let chosen: Vec<(usize, &MediaSource)> = if human
         && select::is_interactive()
-        && source.is_none()
-        && !first_only
+        && opts.source.is_none()
+        && !opts.first_only
         && all_sources.len() > 1
     {
         let table = select::source_option_table(&all_sources);
@@ -112,7 +169,7 @@ pub async fn download(
                 }
             }
         } else {
-            let default = match prefer {
+            let default = match opts.prefer {
                 Prefer::Best => 0,
                 Prefer::Smallest => all_sources.len().saturating_sub(1),
             };
@@ -143,8 +200,8 @@ pub async fn download(
     } else if multi_media {
         all_sources.into_iter().enumerate().collect()
     } else {
-        let selected_index = requested_source_index(post.kind, source, first_only);
-        select_sources(&post, prefer, selected_index)?
+        let selected_index = requested_source_index(post.kind, opts.source, opts.first_only);
+        select_sources(&post, opts.prefer, selected_index)?
     };
 
     if chosen.is_empty() {
@@ -152,51 +209,97 @@ pub async fn download(
     }
 
     let units = download_plan(&post, &chosen)?;
-    download_units(human, &post, &downloader, &units, json, &dir).await
+    download_units(
+        human,
+        show_progress,
+        opts.quiet,
+        opts.save_metadata,
+        &post,
+        &downloader,
+        &units,
+        opts.json,
+        opts.pretty,
+        &dir,
+    )
+    .await
 }
 
-/// Writes the Markdown sidecar, then reports the saved files.
+/// Writes the Markdown sidecar (and optional metadata JSON), then reports the saved files.
 ///
 /// The media are already on disk when the sidecar is attempted, so a sidecar
 /// failure still reports them before surfacing the error: a script must be
 /// able to find what was saved even when the run exits non-zero.
+#[allow(clippy::too_many_arguments)]
 fn finish_with_sidecar(
     human: bool,
     json: bool,
+    pretty: bool,
+    quiet: bool,
+    save_metadata: bool,
     post: &ResolvedPost,
     directory: &Path,
     local_images: &[(&Url, String)],
     files: &[(&Path, u64, bool)],
 ) -> Result<()> {
-    match write_article_markdown(post, directory, local_images) {
-        Ok(text_path) => report_results(human, json, post, files, &text_path),
+    let text_path = match write_article_markdown(post, directory, local_images) {
+        Ok(text_path) => text_path,
         Err(error) => {
-            let _ = report_results(human, json, post, files, &None);
-            Err(error)
+            let _ = report_results(human, json, pretty, quiet, post, files, &None, &None);
+            return Err(error);
         }
-    }
+    };
+    let metadata_path = if save_metadata {
+        match write_metadata_json(post, directory, files, text_path.as_deref()) {
+            Ok(path) => Some(path),
+            Err(error) => {
+                let _ = report_results(human, json, pretty, quiet, post, files, &text_path, &None);
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+    report_results(
+        human,
+        json,
+        pretty,
+        quiet,
+        post,
+        files,
+        &text_path,
+        &metadata_path,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_results(
     human: bool,
     json: bool,
+    pretty: bool,
+    quiet: bool,
     post: &ResolvedPost,
     files: &[(&Path, u64, bool)],
     text_path: &Option<PathBuf>,
+    metadata_path: &Option<PathBuf>,
 ) -> Result<()> {
     if json {
         let files: Vec<(PathBuf, u64, bool)> = files
             .iter()
             .map(|(path, bytes, skipped)| ((*path).to_path_buf(), *bytes, *skipped))
             .collect();
-        print_download_json(post, &files, text_path)
-    } else if !human {
-        print_saved_files(files, text_path);
+        print_download_json(post, &files, text_path, metadata_path, pretty)
+    } else if quiet {
         Ok(())
-    } else if let Some(text_path) = text_path {
-        ui::ok("text", text_path.display().to_string());
+    } else if !human {
+        print_saved_files(files, text_path, metadata_path);
         Ok(())
     } else {
+        if let Some(text_path) = text_path {
+            ui::ok("text", text_path.display().to_string());
+        }
+        if let Some(metadata_path) = metadata_path {
+            ui::ok("metadata", metadata_path.display().to_string());
+        }
         Ok(())
     }
 }
@@ -206,15 +309,25 @@ fn report_results(
 /// The post summary is deliberately left out. Its source rows carry signed
 /// media URLs, which must not end up in redirected output and captured logs;
 /// `mogu resolve` is the command that reports them.
-fn print_saved_files(files: &[(&Path, u64, bool)], text_path: &Option<PathBuf>) {
+fn print_saved_files(
+    files: &[(&Path, u64, bool)],
+    text_path: &Option<PathBuf>,
+    metadata_path: &Option<PathBuf>,
+) {
     let mut stdout = io::stdout().lock();
-    let _ = write_saved_files(&mut stdout, files, text_path.as_deref());
+    let _ = write_saved_files(
+        &mut stdout,
+        files,
+        text_path.as_deref(),
+        metadata_path.as_deref(),
+    );
 }
 
 fn write_saved_files(
     writer: &mut impl io::Write,
     files: &[(&Path, u64, bool)],
     text_path: Option<&Path>,
+    metadata_path: Option<&Path>,
 ) -> io::Result<()> {
     for (path, bytes, skipped) in files {
         let verb = if *skipped { "exists" } else { "saved" };
@@ -223,19 +336,27 @@ fn write_saved_files(
     if let Some(text_path) = text_path {
         writeln!(writer, "text: {}", text_path.display())?;
     }
+    if let Some(metadata_path) = metadata_path {
+        writeln!(writer, "metadata: {}", metadata_path.display())?;
+    }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_units(
     human: bool,
+    show_progress: bool,
+    quiet: bool,
+    save_metadata: bool,
     post: &ResolvedPost,
     downloader: &MediaDownloader,
     units: &[(u32, sources::DownloadSources<'_>)],
     json: bool,
+    pretty: bool,
     directory: &Path,
 ) -> Result<()> {
     let total_files = units.len();
-    let download_spin = if human {
+    let download_spin = if show_progress {
         let initial = if total_files == 1 {
             "Downloading…".to_owned()
         } else {
@@ -347,7 +468,17 @@ async fn download_units(
         .iter()
         .map(|(path, bytes, skipped)| (path.as_path(), *bytes, *skipped))
         .collect();
-    finish_with_sidecar(human, json, post, directory, &local_images, &files)
+    finish_with_sidecar(
+        human,
+        json,
+        pretty,
+        quiet,
+        save_metadata,
+        post,
+        directory,
+        &local_images,
+        &files,
+    )
 }
 
 /// Prints a stable download result with one entry per saved file.
@@ -355,6 +486,8 @@ fn print_download_json(
     post: &ResolvedPost,
     files: &[(PathBuf, u64, bool)],
     content_path: &Option<PathBuf>,
+    metadata_path: &Option<PathBuf>,
+    pretty: bool,
 ) -> Result<()> {
     let value = serde_json::json!({
         "platform": post.platform,
@@ -366,17 +499,51 @@ fn print_download_json(
         "file_stem": post.download_file_stem(),
         "source_count": post.media_sources().count(),
         "content_path": content_path,
+        "metadata_path": metadata_path,
         "files": files.iter().map(|(path, bytes, skipped)| serde_json::json!({
             "path": path,
             "bytes": bytes,
             "skipped": skipped,
         })).collect::<Vec<_>>(),
     });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&value).map_err(mogu::Error::Serialization)?
-    );
-    Ok(())
+    print_json_value(&value, pretty)
+}
+
+/// Writes structured post metadata as a private `0600` JSON file.
+fn write_metadata_json(
+    post: &ResolvedPost,
+    directory: &Path,
+    files: &[(&Path, u64, bool)],
+    content_path: Option<&Path>,
+) -> Result<PathBuf> {
+    std::fs::create_dir_all(directory).map_err(|source| mogu::Error::Storage {
+        path: directory.to_owned(),
+        source,
+    })?;
+    let path = directory.join(format!("{}.metadata.json", post.download_file_stem()));
+    let mut value = post_json_value(post);
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert(
+            "content_path".into(),
+            serde_json::json!(content_path.map(|p| p.display().to_string())),
+        );
+        obj.insert(
+            "files".into(),
+            serde_json::json!(
+                files
+                    .iter()
+                    .map(|(file_path, bytes, skipped)| serde_json::json!({
+                        "path": file_path.display().to_string(),
+                        "bytes": bytes,
+                        "skipped": skipped,
+                    }))
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
+    let encoded = serde_json::to_string_pretty(&value).map_err(mogu::Error::Serialization)?;
+    write_private_file(&path, encoded.as_bytes())?;
+    Ok(path)
 }
 
 /// Writes the article body as a private Markdown sidecar next to the media.
@@ -449,10 +616,16 @@ mod tests {
             (Path::new("/tmp/a.jpg"), 100, false),
             (Path::new("/tmp/b.jpg"), 200, true),
         ];
-        write_saved_files(&mut output, &files, Some(Path::new("/tmp/post.md"))).unwrap();
+        write_saved_files(
+            &mut output,
+            &files,
+            Some(Path::new("/tmp/post.md")),
+            Some(Path::new("/tmp/post.metadata.json")),
+        )
+        .unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            "saved: /tmp/a.jpg (100 bytes)\nexists: /tmp/b.jpg (200 bytes)\ntext: /tmp/post.md\n"
+            "saved: /tmp/a.jpg (100 bytes)\nexists: /tmp/b.jpg (200 bytes)\ntext: /tmp/post.md\nmetadata: /tmp/post.metadata.json\n"
         );
     }
 
@@ -476,6 +649,8 @@ mod tests {
             decode_key: None,
             label: None,
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         };
         let post = ResolvedPost::new_image_set(
             PlatformId::WeixinArticle,

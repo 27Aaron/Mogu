@@ -53,10 +53,11 @@ pub mod zuiyou {
 }
 
 pub use auth::{
-    CookieCredential, CredentialStatus, cookie_value, query_string_to_cookie_header,
-    remove_dotenv_var, upsert_dotenv_var, write_private_file,
+    CookieCredential, CredentialStatus, PLATFORM_AUTH_SPECS, PlatformAuthSpec, QrLoginMode,
+    QrPayload, QrPollStatus, assess_cookie_for_platform, cookie_value, platform_auth_spec,
+    query_string_to_cookie_header, remove_dotenv_var, upsert_dotenv_var, write_private_file,
 };
-pub use error::{Error, Result};
+pub use error::{Error, FallbackAttempt, Result};
 pub use hub::{Mogu, MoguBuilder};
 pub use model::{
     ContentKind, MediaItem, MediaSource, MediaSourceKind, PlatformId, ResolvedPost, VideoCodec,
@@ -74,6 +75,7 @@ pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::zuiyou::REVIEWED_ZUIYOU_MEDIA_HOSTS;
 pub use platforms::{
     BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PLATFORM_SPECS,
-    PipixResolver, Platform, PlatformResolver, PlatformSpec, TiebaResolver, ToutiaoResolver,
-    WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver, ZuiyouResolver, platform_spec,
+    PipixResolver, Platform, PlatformResolver, PlatformSpec, ResolverOptions, TiebaResolver,
+    ToutiaoResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver, ZuiyouResolver,
+    platform_spec, validate_proxy_url,
 };

@@ -520,6 +520,8 @@ fn merge_does_not_overwrite_existing_decode_key() {
         decode_key: Some(111),
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
     let source = MediaSource {
         url: target.url.clone(),
@@ -531,6 +533,8 @@ fn merge_does_not_overwrite_existing_decode_key() {
         decode_key: Some(222),
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
     merge_source_metadata(&mut target, &source, true, true);
     assert_eq!(target.decode_key, Some(111));

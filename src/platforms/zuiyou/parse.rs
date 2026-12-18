@@ -366,6 +366,8 @@ fn video_source(url: Url) -> MediaSource {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 
@@ -380,6 +382,8 @@ fn image_source(url: Url, width: Option<u32>, height: Option<u32>) -> MediaSourc
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 

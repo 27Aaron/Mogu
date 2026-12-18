@@ -12,7 +12,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-use self::args::{BilibiliCmd, Cli, Commands, WeixinCmd};
+use self::args::{AuthCmd, BilibiliCmd, Cli, Commands, SetCmd, WeixinCmd};
+use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
 
 fn main() -> ExitCode {
     reset_sigpipe_to_default();
@@ -36,7 +37,26 @@ fn main() -> ExitCode {
 
     let result = runtime.block_on(async move {
         match cli.command {
-            Commands::Resolve { input, json } => commands::resolve(&input, json).await,
+            Commands::Resolve {
+                input,
+                proxy,
+                cookie,
+                json,
+                pretty,
+                compact,
+            } => {
+                let emit_json = json || pretty || compact;
+                commands::resolve(
+                    &input,
+                    ResolveCmdOptions {
+                        proxy,
+                        cookie,
+                        json: emit_json,
+                        pretty: !compact,
+                    },
+                )
+                .await
+            }
             Commands::Download {
                 input,
                 output,
@@ -44,10 +64,74 @@ fn main() -> ExitCode {
                 source,
                 first_only,
                 force,
+                save_metadata,
+                proxy,
+                parse_proxy,
+                cookie,
+                connections,
+                concurrency,
+                quiet,
+                no_progress,
                 json,
-            } => commands::download(&input, output, prefer, source, first_only, force, json).await,
+                pretty,
+                compact,
+            } => {
+                let emit_json = json || pretty || compact;
+                commands::download(
+                    &input,
+                    DownloadCmdOptions {
+                        output,
+                        prefer,
+                        source,
+                        first_only,
+                        force,
+                        save_metadata,
+                        proxy,
+                        parse_proxy,
+                        cookie,
+                        connections,
+                        concurrency,
+                        quiet,
+                        no_progress,
+                        json: emit_json,
+                        pretty: !compact,
+                    },
+                )
+                .await
+            }
+            Commands::CleanUrl { input, json } => commands::clean_url(&input, json),
             Commands::Platforms { check } => commands::platforms(check),
             Commands::Doctor => commands::doctor(),
+            Commands::Auth { command } => match command {
+                AuthCmd::Login {
+                    platform,
+                    bridge,
+                    bind,
+                } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
+                AuthCmd::Set { platform } => commands::auth_set(&platform),
+                AuthCmd::Logout { platform } => commands::auth_logout(&platform),
+                AuthCmd::Status { platform } => commands::auth_status(platform.as_deref()),
+            },
+            Commands::Set { command } => match command {
+                SetCmd::Proxy {
+                    platform,
+                    proxy,
+                    target,
+                    clear,
+                } => commands::set_proxy(&platform, proxy.as_deref(), target.into(), clear),
+                SetCmd::List {
+                    json,
+                    pretty,
+                    compact,
+                } => commands::set_list(json || pretty || compact, !compact),
+                SetCmd::Show {
+                    platform,
+                    json,
+                    pretty,
+                    compact,
+                } => commands::set_show(&platform, json || pretty || compact, !compact),
+            },
+            Commands::Completions { shell } => commands::completions(shell),
             Commands::Bilibili { command } => match command {
                 BilibiliCmd::Login => commands::bilibili_login().await,
                 BilibiliCmd::Logout => commands::bilibili_logout(),

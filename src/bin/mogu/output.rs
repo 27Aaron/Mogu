@@ -53,14 +53,19 @@ fn summary_rows(post: &ResolvedPost) -> Vec<(String, String)> {
     rows
 }
 
-pub fn print_post_json(post: &ResolvedPost) -> Result<()> {
+pub fn print_post_json(post: &ResolvedPost, pretty: bool) -> Result<()> {
+    let value = post_json_value(post);
+    print_json_value(&value, pretty)
+}
+
+pub fn post_json_value(post: &ResolvedPost) -> serde_json::Value {
     let sources: Vec<_> = post
         .media_sources()
         .enumerate()
         .map(|(index, source)| source_json(index, source))
         .collect();
 
-    let value = serde_json::json!({
+    serde_json::json!({
         "platform": post.platform,
         "post_id": post.post_id,
         "title": post.display_title(),
@@ -72,11 +77,17 @@ pub fn print_post_json(post: &ResolvedPost) -> Result<()> {
         "content": post.content,
         "content_format": post.content.as_ref().map(|_| "markdown"),
         "sources": sources,
-    });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&value).map_err(Error::Serialization)?
-    );
+    })
+}
+
+pub fn print_json_value(value: &serde_json::Value, pretty: bool) -> Result<()> {
+    let encoded = if pretty {
+        serde_json::to_string_pretty(value)
+    } else {
+        serde_json::to_string(value)
+    }
+    .map_err(Error::Serialization)?;
+    println!("{encoded}");
     Ok(())
 }
 
@@ -91,6 +102,7 @@ fn source_json(index: usize, source: &MediaSource) -> serde_json::Value {
         "height": source.height,
         "size_hint": source.size_hint,
         "bitrate_bps": source.bitrate_bps,
+        "duration_secs": source.duration_secs,
         "has_decode_key": source.decode_key.is_some(),
         "url": source.url.as_str(),
         "default": index == 0,

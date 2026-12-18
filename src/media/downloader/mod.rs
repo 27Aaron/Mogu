@@ -35,7 +35,7 @@ use crate::{
 
 use self::http::{
     check_response_status, checked_content_length, map_reqwest_download_error, parse_content_range,
-    pinned_http_client, reject_encoded_response, retry_transient_downloads,
+    pinned_http_client, proxy_http_client, reject_encoded_response, retry_transient_downloads,
 };
 use self::progress::ProgressReporter;
 use self::ssrf::{normalize_allowed_hosts, resolve_public_addresses, validate_media_url};
@@ -228,7 +228,7 @@ impl Drop for DownloadedMedia {
 }
 
 /// Downloads media over HTTPS under explicit network and storage limits.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MediaDownloader {
     workspace_dir: Arc<PathBuf>,
     allowed_hosts: Arc<std::collections::HashSet<String>>,
@@ -238,6 +238,22 @@ pub struct MediaDownloader {
     file_stem: Option<Arc<str>>,
     skip_existing: bool,
     decrypt: Option<DecryptFn>,
+    proxy: Option<Url>,
+}
+
+impl std::fmt::Debug for MediaDownloader {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MediaDownloader")
+            .field("workspace_dir", &self.workspace_dir)
+            .field("allowed_hosts_count", &self.allowed_hosts.len())
+            .field("request_timeout", &self.request_timeout)
+            .field("file_stem", &self.file_stem)
+            .field("skip_existing", &self.skip_existing)
+            .field("has_decryptor", &self.decrypt.is_some())
+            .field("has_proxy", &self.proxy.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -280,6 +296,7 @@ impl MediaDownloader {
             file_stem: None,
             skip_existing: true,
             decrypt: None,
+            proxy: None,
         })
     }
 
@@ -290,6 +307,12 @@ impl MediaDownloader {
     pub fn with_file_stem(mut self, file_stem: impl Into<String>) -> Self {
         let stem = file_stem.into();
         self.file_stem = safe_file_stem(&stem).map(Arc::from);
+        self
+    }
+
+    /// Configures an explicit HTTP(S) or SOCKS proxy for downloads.
+    pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
+        self.proxy = proxy;
         self
     }
 
@@ -327,6 +350,7 @@ impl MediaDownloader {
             file_stem: self.file_stem.clone(),
             skip_existing: self.skip_existing,
             decrypt: self.decrypt,
+            proxy: self.proxy.clone(),
         })
     }
 
@@ -767,20 +791,28 @@ impl MediaDownloader {
     async fn follow_redirects(&self, initial_url: Url, resume_from: u64) -> Result<Response> {
         let mut current = initial_url;
         let mut pinned_clients = HashMap::<String, Client>::new();
+        let proxied_client = match self.proxy.as_ref() {
+            Some(proxy) => Some(proxy_http_client(proxy, self.request_timeout)?),
+            None => None,
+        };
 
         for redirect_count in 0..=MAX_REDIRECTS {
             let host = validate_media_url(&current, &self.allowed_hosts)?.to_ascii_lowercase();
-            let port = current.port_or_known_default().unwrap_or(443);
-            // Pin each host and port independently.
-            let client_key = format!("{host}:{port}");
-            if !pinned_clients.contains_key(&client_key) {
-                let addresses = resolve_public_addresses(&host, port).await?;
-                let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
-                pinned_clients.insert(client_key.clone(), client);
-            }
-            let client = pinned_clients
-                .get(&client_key)
-                .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?;
+            let client = if let Some(client) = proxied_client.as_ref() {
+                client
+            } else {
+                let port = current.port_or_known_default().unwrap_or(443);
+                // Pin each host and port independently.
+                let client_key = format!("{host}:{port}");
+                if !pinned_clients.contains_key(&client_key) {
+                    let addresses = resolve_public_addresses(&host, port).await?;
+                    let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
+                    pinned_clients.insert(client_key.clone(), client);
+                }
+                pinned_clients
+                    .get(&client_key)
+                    .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?
+            };
 
             let response = self
                 .request_with_client(client, &current, resume_from)

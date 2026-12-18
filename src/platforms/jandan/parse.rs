@@ -169,5 +169,7 @@ fn image_source(url: Url) -> MediaSource {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }

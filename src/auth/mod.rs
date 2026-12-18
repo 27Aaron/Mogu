@@ -1,4 +1,10 @@
-//! Validated cookie credentials and private dotenv persistence.
+//! Validated cookie credentials, QR login types, and private dotenv persistence.
+
+mod qr;
+
+pub use qr::{
+    PLATFORM_AUTH_SPECS, PlatformAuthSpec, QrLoginMode, QrPayload, QrPollStatus, platform_auth_spec,
+};
 
 use std::{
     ffi::OsString,
@@ -7,6 +13,8 @@ use std::{
     path::Path,
     sync::Arc,
 };
+
+use crate::{Error, PlatformId, Result};
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -43,9 +51,80 @@ impl CookieCredential {
         })
     }
 
+    /// Normalizes a Cookie header string, `Cookie:`-prefixed string, or JSON object.
+    pub fn parse_flexible(raw: impl AsRef<str>) -> Result<Self> {
+        let trimmed = raw.as_ref().trim();
+        if trimmed.is_empty() {
+            return Err(Error::Config("Cookie 不可為空".into()));
+        }
+
+        if trimmed.starts_with('{') {
+            let value: serde_json::Value = serde_json::from_str(trimmed)
+                .map_err(|_| Error::Config("Cookie JSON 格式無效".into()))?;
+            let object = value
+                .as_object()
+                .ok_or_else(|| Error::Config("Cookie JSON 必須是物件格式".into()))?;
+            let mut pairs = Vec::with_capacity(object.len());
+            for (key, val) in object {
+                let key = key.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                let val_str = match val {
+                    serde_json::Value::Null => String::new(),
+                    serde_json::Value::String(s) => s.trim().to_owned(),
+                    other => other.to_string(),
+                };
+                pairs.push(format!("{key}={val_str}"));
+            }
+            let joined = pairs.join("; ");
+            return Self::new(joined)
+                .ok_or_else(|| Error::Config("Cookie 包含無效字元或為空".into()));
+        }
+
+        let stripped = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("cookie:") {
+            trimmed[7..].trim()
+        } else {
+            trimmed
+        };
+
+        let normalized = stripped
+            .split(';')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ");
+
+        Self::new(normalized).ok_or_else(|| Error::Config("Cookie 包含無效字元或為空".into()))
+    }
+
     /// Returns the raw Cookie header value.
     pub fn as_str(&self) -> &str {
         &self.raw
+    }
+}
+
+/// Evaluates whether a cookie string satisfies the local marker shape for `platform`.
+pub fn assess_cookie_for_platform(platform: PlatformId, cookie: Option<&str>) -> CredentialStatus {
+    let Some(raw) = cookie.map(str::trim).filter(|value| !value.is_empty()) else {
+        return CredentialStatus::Absent;
+    };
+    let Some(spec) = platform_auth_spec(platform) else {
+        return CredentialStatus::Present;
+    };
+    let required_ok = spec
+        .required_cookie_keys
+        .iter()
+        .all(|key| cookie_value(raw, key).is_some_and(|v| !v.is_empty()));
+    let any_ok = spec.any_cookie_keys.is_empty()
+        || spec
+            .any_cookie_keys
+            .iter()
+            .any(|key| cookie_value(raw, key).is_some_and(|v| !v.is_empty()));
+    if required_ok && any_ok {
+        CredentialStatus::Present
+    } else {
+        CredentialStatus::Incomplete
     }
 }
 
@@ -501,5 +580,53 @@ mod tests {
     #[test]
     fn cookie_credential_rejects_header_injection() {
         assert!(CookieCredential::new("SESSDATA=value\r\nX-Evil: injected").is_none());
+    }
+
+    #[test]
+    fn parse_flexible_accepts_header_prefixed_and_json_formats() {
+        let plain = CookieCredential::parse_flexible("a=1; b=2").unwrap();
+        assert_eq!(plain.as_str(), "a=1; b=2");
+
+        let prefixed =
+            CookieCredential::parse_flexible("Cookie: SESSDATA=abc; bili_jct=xyz").unwrap();
+        assert_eq!(prefixed.as_str(), "SESSDATA=abc; bili_jct=xyz");
+
+        let json =
+            CookieCredential::parse_flexible(r#"{"SESSDATA": "abc", "DedeUserID": 42}"#).unwrap();
+        assert_eq!(
+            cookie_value(json.as_str(), "SESSDATA").as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            cookie_value(json.as_str(), "DedeUserID").as_deref(),
+            Some("42")
+        );
+
+        assert!(CookieCredential::parse_flexible("   ").is_err());
+        assert!(CookieCredential::parse_flexible("{invalid").is_err());
+    }
+
+    #[test]
+    fn assess_cookie_for_platform_checks_required_and_any_markers() {
+        assert_eq!(
+            assess_cookie_for_platform(PlatformId::Bilibili, None),
+            CredentialStatus::Absent
+        );
+        assert_eq!(
+            assess_cookie_for_platform(PlatformId::Bilibili, Some("bili_jct=only")),
+            CredentialStatus::Incomplete
+        );
+        assert_eq!(
+            assess_cookie_for_platform(PlatformId::Bilibili, Some("SESSDATA=ok")),
+            CredentialStatus::Present
+        );
+        assert_eq!(
+            assess_cookie_for_platform(PlatformId::WeixinChannels, Some("hy_user=u; hy_token=t")),
+            CredentialStatus::Present
+        );
+        assert_eq!(
+            assess_cookie_for_platform(PlatformId::WeixinChannels, Some("hy_user=u")),
+            CredentialStatus::Incomplete
+        );
     }
 }

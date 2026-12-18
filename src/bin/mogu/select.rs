@@ -529,6 +529,8 @@ mod tests {
             decode_key: None,
             label: Some(label.into()),
             bitrate_bps: bps,
+            duration_secs: None,
+            thumb_url: None,
         }
     }
 

@@ -1,4 +1,34 @@
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf};
+
+/// One failed resolution or download attempt in a fallback chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FallbackAttempt {
+    pub stage: String,
+    pub message: String,
+}
+
+impl FallbackAttempt {
+    pub fn new(stage: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.into(),
+            message: message.into(),
+        }
+    }
+}
+
+fn format_fallback_attempts(attempts: &[FallbackAttempt]) -> String {
+    let mut out = String::new();
+    for attempt in attempts {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("  - ");
+        out.push_str(&attempt.stage);
+        out.push('：');
+        out.push_str(&attempt.message);
+    }
+    out
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -7,6 +37,9 @@ pub enum Error {
 
     #[error("暫不支援這個連結")]
     UnsupportedUrl,
+
+    #[error("不支援的內容類型：{0}")]
+    UnsupportedContent(String),
 
     #[error("平台暫不可用：{0}")]
     PlatformUnavailable(String),
@@ -32,6 +65,15 @@ pub enum Error {
     #[error("下載失敗：{0}")]
     Download(String),
 
+    #[error("找不到外部工具：{tool}")]
+    ExternalToolMissing { tool: &'static str },
+
+    #[error("外部工具執行失敗：{0}")]
+    ExternalToolFailed(String),
+
+    #[error("所有解析途徑皆失敗：\n{}", format_fallback_attempts(.0))]
+    FallbackExhausted(Vec<FallbackAttempt>),
+
     #[error("媒體檔案無效：{0}")]
     InvalidMedia(String),
 
@@ -53,6 +95,12 @@ pub enum Error {
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl fmt::Display for FallbackAttempt {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}：{}", self.stage, self.message)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

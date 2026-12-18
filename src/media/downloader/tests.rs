@@ -430,6 +430,8 @@ async fn reused_download_keeps_competing_calls_serialized() {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
 
     let first = downloader.download(&source).await.unwrap();
@@ -1475,6 +1477,8 @@ fn public_download_futures_stay_send() {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
     assert_send(|| downloader.download(&source));
     assert_send(|| downloader.download_indexed(&source, 1));

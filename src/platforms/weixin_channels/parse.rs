@@ -90,6 +90,8 @@ pub(super) fn build_post(
                 decode_key: candidate.decode_key,
                 label: weixin_channels_quality_label(candidate),
                 bitrate_bps: candidate.bitrate_bps,
+                duration_secs: None,
+                thumb_url: None,
             };
             if !derived_sources
                 .iter()
@@ -193,6 +195,8 @@ pub(super) fn parse_source(
         decode_key: decode_key_at(value)?,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
     source.label = query_value(&source.url, "quality")
         .map(|q| q.to_ascii_uppercase())

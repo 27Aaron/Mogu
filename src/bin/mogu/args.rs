@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+
+use crate::config::ProxyTarget;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -27,17 +30,49 @@ pub enum Prefer {
     Smallest,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ProxyTargetArg {
+    /// Apply only to metadata resolution requests.
+    Parse,
+    /// Apply only to media download requests.
+    Download,
+    /// Apply to both resolution and download requests.
+    All,
+}
+
+impl From<ProxyTargetArg> for ProxyTarget {
+    fn from(value: ProxyTargetArg) -> Self {
+        match value {
+            ProxyTargetArg::Parse => Self::Parse,
+            ProxyTargetArg::Download => Self::Download,
+            ProxyTargetArg::All => Self::All,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Resolve a share URL or pasted share text.
     Resolve {
         /// Share URL or pasted share text.
         input: String,
+        /// Optional proxy URL for this resolve invocation.
+        #[arg(long)]
+        proxy: Option<String>,
+        /// Optional Cookie override for this resolve invocation.
+        #[arg(long)]
+        cookie: Option<String>,
         /// Emit the complete result as JSON.
         #[arg(long)]
         json: bool,
+        /// Format JSON output with indentation (implies `--json`).
+        #[arg(long, conflicts_with = "compact")]
+        pretty: bool,
+        /// Emit compact single-line JSON (implies `--json`).
+        #[arg(long, conflicts_with = "pretty")]
+        compact: bool,
     },
-    /// Resolve and download a playable video or image set.
+    /// Resolve and download a playable video, image set, or text post.
     Download {
         /// Share URL or pasted share text.
         input: String,
@@ -56,6 +91,44 @@ pub enum Commands {
         /// Re-download even when a complete local file already exists.
         #[arg(long)]
         force: bool,
+        /// Save structured post metadata next to the downloaded files.
+        #[arg(short = 'm', long = "save-metadata", alias = "metadata")]
+        save_metadata: bool,
+        /// Optional proxy URL for media downloads.
+        #[arg(long, alias = "download-proxy")]
+        proxy: Option<String>,
+        /// Optional proxy URL for metadata resolution.
+        #[arg(long)]
+        parse_proxy: Option<String>,
+        /// Optional Cookie override for metadata resolution.
+        #[arg(long, alias = "parse-cookie")]
+        cookie: Option<String>,
+        /// Per-file segment connection limit (1 disables segmentation).
+        #[arg(long, default_value_t = 4)]
+        connections: usize,
+        /// Maximum concurrent media file downloads.
+        #[arg(long, default_value_t = 4)]
+        concurrency: usize,
+        /// Suppress status and progress output.
+        #[arg(short = 'q', long)]
+        quiet: bool,
+        /// Disable interactive download progress output.
+        #[arg(long)]
+        no_progress: bool,
+        /// Emit the result as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Format JSON output with indentation (implies `--json`).
+        #[arg(long, conflicts_with = "compact")]
+        pretty: bool,
+        /// Emit compact single-line JSON (implies `--json`).
+        #[arg(long, conflicts_with = "pretty")]
+        compact: bool,
+    },
+    /// Extract and clean the canonical share URL from text or a tracking link.
+    CleanUrl {
+        /// Share URL or pasted share text.
+        input: String,
         /// Emit the result as JSON.
         #[arg(long)]
         json: bool,
@@ -66,9 +139,24 @@ pub enum Commands {
         #[arg(long)]
         check: bool,
     },
-    /// Check local credentials and registered platforms.
+    /// Check local credentials, external tools, and registered platforms.
     Doctor,
-    /// Bilibili account helpers.
+    /// Unified login, cookie, and credential status commands for all platforms.
+    Auth {
+        #[command(subcommand)]
+        command: AuthCmd,
+    },
+    /// Manage per-platform proxy settings and inspect saved configuration.
+    Set {
+        #[command(subcommand)]
+        command: SetCmd,
+    },
+    /// Generate shell completion scripts.
+    Completions {
+        /// Target shell (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
+        shell: Shell,
+    },
+    /// Bilibili account helpers (legacy alias for `mogu auth ... bilibili`).
     Bilibili {
         #[command(subcommand)]
         command: BilibiliCmd,
@@ -80,6 +168,79 @@ pub enum Commands {
     Weixin {
         #[command(subcommand)]
         command: WeixinCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCmd {
+    /// Interactive terminal QR login (native upstream QR or local one-time QR bridge).
+    Login {
+        /// Platform ID (e.g. `bilibili`, `weixin_channels`, `douyin`).
+        platform: String,
+        /// Force using the local one-time LAN QR bridge page.
+        #[arg(long)]
+        bridge: bool,
+        /// Optional bind IP or `IP:PORT` for the local QR bridge listener.
+        #[arg(long)]
+        bind: Option<String>,
+    },
+    /// Save a platform Cookie using hidden terminal input (never recorded in shell history).
+    Set {
+        /// Platform ID.
+        platform: String,
+    },
+    /// Remove the saved Cookie for a platform from `.env.local`.
+    Logout {
+        /// Platform ID.
+        platform: String,
+    },
+    /// Inspect credential status for one platform or all login-capable platforms.
+    Status {
+        /// Optional platform ID; lists all login-capable platforms when omitted.
+        platform: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SetCmd {
+    /// Set or clear the proxy for a platform.
+    Proxy {
+        /// Platform ID.
+        platform: String,
+        /// Proxy URL, e.g. `http://127.0.0.1:7890` or `socks5h://127.0.0.1:1080`.
+        proxy: Option<String>,
+        /// Which stage this proxy applies to.
+        #[arg(long = "for", value_enum, default_value_t = ProxyTargetArg::All)]
+        target: ProxyTargetArg,
+        /// Clear the stored proxy for this target.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// List proxy and cookie status for every platform.
+    List {
+        /// Emit JSON output.
+        #[arg(long)]
+        json: bool,
+        /// Format JSON output with indentation (implies `--json`).
+        #[arg(long, conflicts_with = "compact")]
+        pretty: bool,
+        /// Emit compact single-line JSON (implies `--json`).
+        #[arg(long, conflicts_with = "pretty")]
+        compact: bool,
+    },
+    /// Show saved proxy and cookie status for one platform.
+    Show {
+        /// Platform ID.
+        platform: String,
+        /// Emit JSON output.
+        #[arg(long)]
+        json: bool,
+        /// Format JSON output with indentation (implies `--json`).
+        #[arg(long, conflicts_with = "compact")]
+        pretty: bool,
+        /// Emit compact single-line JSON (implies `--json`).
+        #[arg(long, conflicts_with = "pretty")]
+        compact: bool,
     },
 }
 
@@ -107,7 +268,7 @@ pub enum WeixinCmd {
 mod tests {
     use clap::{Parser, error::ErrorKind};
 
-    use super::Cli;
+    use super::{AuthCmd, Cli, Commands, SetCmd};
 
     #[test]
     fn weixin_login_rejects_manual_cookie_arguments() {
@@ -121,5 +282,33 @@ mod tests {
         let error = Cli::try_parse_from(["mogu", "wechat", "login", "hy_user=manual"])
             .expect_err("legacy alias must reach the same subcommand");
         assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn auth_and_set_subcommands_parse_cleanly() {
+        let cli = Cli::try_parse_from(["mogu", "auth", "login", "bilibili", "--bridge"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Auth {
+                command: AuthCmd::Login { bridge: true, .. }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "mogu",
+            "set",
+            "proxy",
+            "bilibili",
+            "http://127.0.0.1:7890",
+            "--for",
+            "download",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Set {
+                command: SetCmd::Proxy { clear: false, .. }
+            }
+        ));
     }
 }

@@ -257,6 +257,8 @@ fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
             decode_key: None,
             label: crate::model::resolution_tier_label(width, height).map(str::to_owned),
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         });
     }
     (!sources.is_empty()).then_some(sources)
@@ -327,6 +329,8 @@ fn collect_video_sources(video: &Value) -> Result<Vec<MediaSource>> {
                 decode_key: None,
                 label: Some("720p".into()),
                 bitrate_bps: None,
+                duration_secs: None,
+                thumb_url: None,
             },
         ));
     }
@@ -387,6 +391,8 @@ fn play_addr_sources(play_addr: &Value) -> Vec<MediaSource> {
             decode_key: None,
             label: label.clone(),
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         })
         .collect()
 }

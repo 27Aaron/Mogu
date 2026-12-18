@@ -127,6 +127,8 @@ pub(super) fn select_reviewed(play_infos: &[Value]) -> Option<PlayInfo> {
                     decode_key: None,
                     label: None,
                     bitrate_bps: None,
+                    duration_secs: None,
+                    thumb_url: None,
                 },
             });
         }

@@ -354,7 +354,8 @@ fn dimension(value: &Value, key: &str) -> Option<u32> {
 
 fn item_cover(item: &MediaItem) -> Option<Url> {
     match item {
-        MediaItem::Image { source } => Some(source.url.clone()),
+        MediaItem::Image { source } | MediaItem::Animation { source } => Some(source.url.clone()),
+        MediaItem::LivePhoto { image, .. } => Some(image.url.clone()),
         MediaItem::Video { .. } | MediaItem::Audio { .. } => None,
     }
 }
@@ -370,6 +371,8 @@ fn video_source(play_info: &PlayInfo) -> MediaSource {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 
@@ -384,6 +387,8 @@ fn image_source(url: Url, width: Option<u32>, height: Option<u32>) -> MediaSourc
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 

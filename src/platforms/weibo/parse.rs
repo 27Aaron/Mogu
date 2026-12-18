@@ -680,6 +680,8 @@ fn video_source(
         decode_key: None,
         label: None,
         bitrate_bps,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 
@@ -694,6 +696,8 @@ fn image_source(url: Url, width: Option<u32>, height: Option<u32>) -> MediaSourc
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 
@@ -718,8 +722,10 @@ fn pic_image_url(largest: Option<&Pic>, thumbnail: Option<&Pic>, base: &Url) -> 
 fn push_unique(media: &mut Vec<MediaItem>, seen: &mut HashSet<Url>, item: MediaItem) {
     let url = match &item {
         MediaItem::Video { primary, .. } => &primary.url,
-        MediaItem::Image { source } => &source.url,
-        MediaItem::Audio { source } => &source.url,
+        MediaItem::Image { source }
+        | MediaItem::Audio { source }
+        | MediaItem::Animation { source } => &source.url,
+        MediaItem::LivePhoto { image, .. } => &image.url,
     };
     if seen.insert(url.clone()) {
         media.push(item);

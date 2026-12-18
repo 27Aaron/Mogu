@@ -100,6 +100,8 @@ fn build_video_post(
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     };
     Ok(ResolvedPost::new_video(
         PlatformId::Pipix,
@@ -245,5 +247,7 @@ fn image_source(url: Url) -> MediaSource {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }

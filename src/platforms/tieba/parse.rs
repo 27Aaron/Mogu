@@ -134,6 +134,8 @@ pub(super) fn build_post(
             decode_key: None,
             label: None,
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         };
         let post = ResolvedPost::new_video(
             PlatformId::Tieba,
@@ -247,6 +249,8 @@ fn image_source(image: ImageCandidate) -> MediaSource {
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     }
 }
 

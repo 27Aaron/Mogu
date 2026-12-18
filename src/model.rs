@@ -171,6 +171,8 @@ pub enum ContentKind {
     Audio,
     ImageSet,
     Mixed,
+    RichText,
+    Text,
     Unknown,
     Video,
 }
@@ -186,6 +188,13 @@ pub enum MediaItem {
     },
     Audio {
         source: MediaSource,
+    },
+    Animation {
+        source: MediaSource,
+    },
+    LivePhoto {
+        image: MediaSource,
+        video: Box<MediaSource>,
     },
 }
 
@@ -205,11 +214,46 @@ impl fmt::Debug for MediaItem {
                 .debug_struct("Audio")
                 .field("source", source)
                 .finish(),
+            Self::Animation { source } => formatter
+                .debug_struct("Animation")
+                .field("source", source)
+                .finish(),
+            Self::LivePhoto { image, video } => formatter
+                .debug_struct("LivePhoto")
+                .field("image", image)
+                .field("video", video)
+                .finish(),
+        }
+    }
+}
+
+enum MediaItemSources<'a> {
+    Single(Option<&'a MediaSource>),
+    Pair(Option<&'a MediaSource>, Option<&'a MediaSource>),
+    Video(Option<&'a MediaSource>, std::slice::Iter<'a, MediaSource>),
+}
+
+impl<'a> Iterator for MediaItemSources<'a> {
+    type Item = &'a MediaSource;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Single(first) => first.take(),
+            Self::Pair(first, second) => first.take().or_else(|| second.take()),
+            Self::Video(primary, fallbacks) => primary.take().or_else(|| fallbacks.next()),
         }
     }
 }
 
 impl MediaItem {
+    /// Builds a paired Live Photo item holding both still image and motion video.
+    pub fn live_photo(image: MediaSource, video: MediaSource) -> Self {
+        Self::LivePhoto {
+            image,
+            video: Box::new(video),
+        }
+    }
+
     pub fn as_video(&self) -> Option<(&MediaSource, &[MediaSource])> {
         match self {
             Self::Video { primary, fallbacks } => Some((primary, fallbacks.as_slice())),
@@ -221,12 +265,18 @@ impl MediaItem {
         self.iter_sources().collect()
     }
 
-    fn iter_sources(&self) -> impl Iterator<Item = &MediaSource> {
-        let (primary, fallbacks) = match self {
-            Self::Video { primary, fallbacks } => (primary, fallbacks.as_slice()),
-            Self::Image { source } | Self::Audio { source } => (source, &[][..]),
-        };
-        std::iter::once(primary).chain(fallbacks)
+    fn iter_sources(&self) -> MediaItemSources<'_> {
+        match self {
+            Self::Video { primary, fallbacks } => {
+                MediaItemSources::Video(Some(primary), fallbacks.iter())
+            }
+            Self::Image { source } | Self::Audio { source } | Self::Animation { source } => {
+                MediaItemSources::Single(Some(source))
+            }
+            Self::LivePhoto { image, video } => {
+                MediaItemSources::Pair(Some(image), Some(video.as_ref()))
+            }
+        }
     }
 }
 
@@ -246,9 +296,21 @@ impl ResolvedPost {
                     }
                     remaining -= fallbacks.len();
                 }
-                MediaItem::Image { source } | MediaItem::Audio { source } => {
+                MediaItem::Image { source }
+                | MediaItem::Audio { source }
+                | MediaItem::Animation { source } => {
                     if remaining == 0 {
                         return Some(source);
+                    }
+                    remaining -= 1;
+                }
+                MediaItem::LivePhoto { image, video } => {
+                    if remaining == 0 {
+                        return Some(image);
+                    }
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return Some(video.as_mut());
                     }
                     remaining -= 1;
                 }
@@ -271,9 +333,70 @@ pub struct MediaSource {
     pub label: Option<String>,
     /// Approximate bitrate in bits per second.
     pub bitrate_bps: Option<u64>,
+    /// Duration in seconds when known (video, audio, animation, live photo).
+    pub duration_secs: Option<u64>,
+    /// Optional thumbnail or poster image URL.
+    pub thumb_url: Option<Url>,
 }
 
 impl MediaSource {
+    /// Constructs a direct media source with default optional metadata.
+    pub fn new(url: Url) -> Self {
+        Self {
+            url,
+            codec: VideoCodec::Unknown,
+            provenance: MediaSourceKind::Direct,
+            width: None,
+            height: None,
+            size_hint: None,
+            decode_key: None,
+            label: None,
+            bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
+        }
+    }
+
+    pub fn with_dimensions(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
+    pub fn with_duration_secs(mut self, duration_secs: Option<u64>) -> Self {
+        self.duration_secs = duration_secs.filter(|secs| *secs > 0);
+        self
+    }
+
+    pub fn with_thumb_url(mut self, thumb_url: Option<Url>) -> Self {
+        self.thumb_url = thumb_url;
+        self
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn with_codec(mut self, codec: VideoCodec) -> Self {
+        self.codec = codec;
+        self
+    }
+
+    pub fn with_provenance(mut self, provenance: MediaSourceKind) -> Self {
+        self.provenance = provenance;
+        self
+    }
+
+    pub fn with_size_hint(mut self, size_hint: Option<u64>) -> Self {
+        self.size_hint = size_hint;
+        self
+    }
+
+    pub fn with_bitrate_bps(mut self, bitrate_bps: Option<u64>) -> Self {
+        self.bitrate_bps = bitrate_bps;
+        self
+    }
     /// Returns the explicit label or a resolution-derived fallback.
     pub fn quality_label(&self) -> String {
         if let Some(label) = self
@@ -400,6 +523,8 @@ impl fmt::Debug for MediaSource {
             .field("has_decode_key", &self.decode_key.is_some())
             .field("label", &self.label)
             .field("bitrate_bps", &self.bitrate_bps)
+            .field("duration_secs", &self.duration_secs)
+            .field("has_thumb", &self.thumb_url.is_some())
             .finish()
     }
 }
@@ -511,12 +636,122 @@ impl ResolvedPost {
         })
     }
 
+    /// Builds a single audio post.
+    pub fn new_audio(
+        platform: PlatformId,
+        post_id: impl Into<String>,
+        canonical_url: Url,
+        title: Option<String>,
+        cover_url: Option<Url>,
+        audio: MediaSource,
+    ) -> Self {
+        Self {
+            platform,
+            post_id: post_id.into(),
+            canonical_url,
+            title,
+            content: None,
+            cover_url,
+            kind: ContentKind::Audio,
+            media: vec![MediaItem::Audio { source: audio }],
+        }
+    }
+
+    /// Builds a text-only post with no attached media files.
+    pub fn new_text(
+        platform: PlatformId,
+        post_id: impl Into<String>,
+        canonical_url: Url,
+        title: Option<String>,
+        content: Option<String>,
+    ) -> Result<Self> {
+        let content = content
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let title = title
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if title.is_none() && content.is_none() {
+            return Err(Error::MediaUnavailable);
+        }
+        Ok(Self {
+            platform,
+            post_id: post_id.into(),
+            canonical_url,
+            title,
+            content,
+            cover_url: None,
+            kind: ContentKind::Text,
+            media: Vec::new(),
+        })
+    }
+
+    /// Builds a rich-text Markdown post whose attached media list may be empty.
+    pub fn new_rich_text(
+        platform: PlatformId,
+        post_id: impl Into<String>,
+        canonical_url: Url,
+        title: Option<String>,
+        cover_url: Option<Url>,
+        content: Option<String>,
+        media: Vec<MediaItem>,
+    ) -> Result<Self> {
+        let content = content
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let title = title
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if title.is_none() && content.is_none() && media.is_empty() {
+            return Err(Error::MediaUnavailable);
+        }
+        Ok(Self {
+            platform,
+            post_id: post_id.into(),
+            canonical_url,
+            title,
+            content,
+            cover_url,
+            kind: ContentKind::RichText,
+            media,
+        })
+    }
+
     /// Attaches platform-provided article text (Markdown), dropping blanks.
     pub fn with_content(mut self, content: Option<String>) -> Self {
         self.content = content
             .map(|content| content.trim().to_owned())
             .filter(|content| !content.is_empty());
         self
+    }
+
+    /// Returns a best-effort plain-text view of [`Self::content`] with common
+    /// Markdown image/link markers stripped.
+    pub fn plaintext_content(&self) -> Option<String> {
+        let raw = self.content.as_deref()?;
+        let mut out = String::with_capacity(raw.len());
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("![") && trimmed.ends_with(')') {
+                continue;
+            }
+            let cleaned = trimmed
+                .trim_start_matches('#')
+                .trim_start_matches('>')
+                .trim();
+            if cleaned.is_empty() {
+                if !out.is_empty() && !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(cleaned);
+        }
+        let result = out.trim().to_owned();
+        (!result.is_empty()).then_some(result)
     }
 
     /// Iterates primary, fallback, then remaining media sources.
@@ -629,6 +864,8 @@ mod tests {
             decode_key: None,
             label: None,
             bitrate_bps: None,
+            duration_secs: None,
+            thumb_url: None,
         }
     }
 
@@ -652,6 +889,8 @@ mod tests {
             decode_key: None,
             label: Some("1080p".into()),
             bitrate_bps: Some(2_000_000),
+            duration_secs: None,
+            thumb_url: None,
         };
         let summary = source.quality_summary();
         assert!(summary.contains("1080p"));

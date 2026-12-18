@@ -290,5 +290,7 @@ fn https_media_source(
         decode_key: None,
         label: None,
         bitrate_bps: None,
+        duration_secs: None,
+        thumb_url: None,
     })
 }
