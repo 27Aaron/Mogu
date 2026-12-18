@@ -15,19 +15,23 @@ pub mod coolapk;
 pub mod douban;
 pub mod douyin;
 pub mod facebook;
+pub mod instagram;
 pub mod jandan;
 pub mod kuaishou;
+pub mod medium;
 pub mod pipix;
 pub mod snapchat;
 pub mod threads;
 pub mod tieba;
 pub mod tiktok;
+pub(crate) mod tls_client;
 pub mod toutiao;
 pub mod twitter;
 pub(crate) mod util;
 pub mod weibo;
 pub mod weixin_article;
 pub mod weixin_channels;
+pub mod xhs;
 pub mod xiaoheihe;
 pub mod youtube;
 pub mod zhihu;
@@ -39,8 +43,10 @@ pub use coolapk::CoolapkResolver;
 pub use douban::DoubanResolver;
 pub use douyin::DouyinResolver;
 pub use facebook::FacebookResolver;
+pub use instagram::InstagramResolver;
 pub use jandan::JandanResolver;
 pub use kuaishou::KuaishouResolver;
+pub use medium::MediumResolver;
 pub use pipix::PipixResolver;
 pub use snapchat::SnapchatResolver;
 pub use threads::ThreadsResolver;
@@ -52,6 +58,7 @@ pub use util::{ResolverOptions, validate_proxy_url};
 pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
+pub use xhs::XhsResolver;
 pub use xiaoheihe::XiaoheiheResolver;
 pub use youtube::YouTubeResolver;
 pub use zhihu::ZhihuResolver;
@@ -132,8 +139,10 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &douban::SPEC,
     &douyin::SPEC,
     &facebook::SPEC,
+    &instagram::SPEC,
     &jandan::SPEC,
     &kuaishou::SPEC,
+    &medium::SPEC,
     &pipix::SPEC,
     &snapchat::SPEC,
     &threads::SPEC,
@@ -144,6 +153,7 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &weibo::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
+    &xhs::SPEC,
     &xiaoheihe::SPEC,
     &youtube::SPEC,
     &zhihu::SPEC,
@@ -159,8 +169,10 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Douban => &douban::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Facebook => &facebook::SPEC,
+        PlatformId::Instagram => &instagram::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
         PlatformId::Kuaishou => &kuaishou::SPEC,
+        PlatformId::Medium => &medium::SPEC,
         PlatformId::Pipix => &pipix::SPEC,
         PlatformId::Snapchat => &snapchat::SPEC,
         PlatformId::Threads => &threads::SPEC,
@@ -171,6 +183,7 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Weibo => &weibo::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
+        PlatformId::Xhs => &xhs::SPEC,
         PlatformId::Xiaoheihe => &xiaoheihe::SPEC,
         PlatformId::Youtube => &youtube::SPEC,
         PlatformId::Zhihu => &zhihu::SPEC,
@@ -209,8 +222,10 @@ pub enum Platform {
     Douban(DoubanResolver),
     Douyin(DouyinResolver),
     Facebook(FacebookResolver),
+    Instagram(InstagramResolver),
     Jandan(JandanResolver),
     Kuaishou(KuaishouResolver),
+    Medium(MediumResolver),
     Pipix(PipixResolver),
     Snapchat(SnapchatResolver),
     Threads(ThreadsResolver),
@@ -221,6 +236,7 @@ pub enum Platform {
     Weibo(WeiboResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
+    Xhs(XhsResolver),
     Xiaoheihe(XiaoheiheResolver),
     Youtube(YouTubeResolver),
     Zhihu(ZhihuResolver),
@@ -236,8 +252,10 @@ impl Platform {
             Self::Douban(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Facebook(resolver) => resolver.spec(),
+            Self::Instagram(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
             Self::Kuaishou(resolver) => resolver.spec(),
+            Self::Medium(resolver) => resolver.spec(),
             Self::Pipix(resolver) => resolver.spec(),
             Self::Snapchat(resolver) => resolver.spec(),
             Self::Threads(resolver) => resolver.spec(),
@@ -248,6 +266,7 @@ impl Platform {
             Self::Weibo(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
+            Self::Xhs(resolver) => resolver.spec(),
             Self::Xiaoheihe(resolver) => resolver.spec(),
             Self::Youtube(resolver) => resolver.spec(),
             Self::Zhihu(resolver) => resolver.spec(),
@@ -281,8 +300,10 @@ impl Platform {
             Self::Douban(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Facebook(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Instagram(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Kuaishou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Medium(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Snapchat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Threads(resolver) => PlatformResolver::resolve_text(resolver, input).await,
@@ -293,6 +314,7 @@ impl Platform {
             Self::Weibo(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Xhs(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Xiaoheihe(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Youtube(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Zhihu(resolver) => PlatformResolver::resolve_text(resolver, input).await,
@@ -308,8 +330,10 @@ impl Platform {
             Self::Douban(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Facebook(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Instagram(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Kuaishou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Medium(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Snapchat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Threads(resolver) => PlatformResolver::resolve_url(resolver, url).await,
@@ -320,6 +344,7 @@ impl Platform {
             Self::Weibo(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Xhs(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Xiaoheihe(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Youtube(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Zhihu(resolver) => PlatformResolver::resolve_url(resolver, url).await,
@@ -369,6 +394,13 @@ impl Platform {
         }
     }
 
+    pub fn as_instagram(&self) -> Option<&InstagramResolver> {
+        match self {
+            Self::Instagram(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_jandan(&self) -> Option<&JandanResolver> {
         match self {
             Self::Jandan(resolver) => Some(resolver),
@@ -379,6 +411,13 @@ impl Platform {
     pub fn as_kuaishou(&self) -> Option<&KuaishouResolver> {
         match self {
             Self::Kuaishou(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_medium(&self) -> Option<&MediumResolver> {
+        match self {
+            Self::Medium(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -449,6 +488,13 @@ impl Platform {
     pub fn as_weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         match self {
             Self::WeixinChannels(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_xhs(&self) -> Option<&XhsResolver> {
+        match self {
+            Self::Xhs(resolver) => Some(resolver),
             _ => None,
         }
     }

@@ -104,6 +104,14 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         cookie_guide: "從 douyin.com 登入後的瀏覽器 Cookie 取得，建議包含 sessionid 或 ttwid",
     },
     PlatformAuthSpec {
+        platform: PlatformId::Instagram,
+        env_var: "INSTAGRAM_COOKIE",
+        required_cookie_keys: &[],
+        any_cookie_keys: &["sessionid", "ds_user_id", "csrftoken"],
+        qr_mode: QrLoginMode::BridgeOnly,
+        cookie_guide: "可選：從 instagram.com 登入後的瀏覽器 Cookie 取得，建議包含 sessionid",
+    },
+    PlatformAuthSpec {
         platform: PlatformId::Kuaishou,
         env_var: "KUAISHOU_COOKIE",
         required_cookie_keys: &[],
@@ -142,6 +150,14 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         any_cookie_keys: &["hy_token", "token"],
         qr_mode: QrLoginMode::Native,
         cookie_guide: "需使用騰訊元寶（yuanbao.tencent.com）登入後的 Cookie，包含 hy_user 與 hy_token/token",
+    },
+    PlatformAuthSpec {
+        platform: PlatformId::Xhs,
+        env_var: "XHS_COOKIE",
+        required_cookie_keys: &[],
+        any_cookie_keys: &["web_session", "a1"],
+        qr_mode: QrLoginMode::BridgeOnly,
+        cookie_guide: "可選：從 xiaohongshu.com 登入後的瀏覽器 Cookie 取得，建議包含 web_session 或 a1",
     },
     PlatformAuthSpec {
         platform: PlatformId::Youtube,

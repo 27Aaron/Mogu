@@ -22,8 +22,10 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Douban | `douban` | Group topics (video / images / GIF / Markdown) | Rexxar API; optional `DOUBAN_COOKIE` |
 | Douyin | `douyin` | Video / image sets / LivePhoto | Signed mobile API + HTML fallback |
 | Facebook | `facebook` | Video / reels | Via `yt-dlp`; no login |
+| Instagram | `instagram` | Posts / reels / carousels | Browser TLS + multi-stage & `yt-dlp` fallback; optional `INSTAGRAM_COOKIE` |
 | Jandan | `jandan` | Image sets / text + Markdown | Public article page; no login |
 | Kuaishou | `kuaishou` | Short videos / photo atlases | HTML state + GraphQL fallback; optional `KUAISHOU_COOKIE` |
+| Medium | `medium` | Articles + Markdown & images | Browser TLS GraphQL; no login |
 | Pipix | `pipix` | Video / image sets / text | Public page; no login |
 | Snapchat | `snapchat` | Spotlight / user videos | Via `yt-dlp`; no login |
 | Threads | `threads` | Posts / carousels / videos / text | GraphQL API; optional `THREADS_COOKIE` |
@@ -34,17 +36,18 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Weibo | `weibo` | Video / image sets / LivePhoto / GIF / text | Public API; anonymous access |
 | Weixin Official Account articles | `weixin_article` | Articles / image notes / text + Markdown | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` (QR login) |
+| Xiaohongshu | `xhs` | Notes / videos / watermark-free images / LivePhoto | PC/H5/guest fallback; optional `XHS_COOKIE` |
 | Xiaoheihe | `xiaoheihe` | Video / image sets / GIF / articles | Pure-Rust `hkey` & device signing; no login |
 | YouTube | `youtube` | Video / Shorts / Music | Via `yt-dlp`; optional `YOUTUBE_COOKIE` |
 | Zhihu | `zhihu` | QA / Zhuanlan / Pins / Daily | Pure-Rust `x-zse-96` SM4 signer; requires `ZHIHU_COOKIE` (`d_c0`) |
 | Zuiyou | `zuiyou` | Video / image sets / mixed media / text | Public share API; no login |
 
-For `coolapk`, `jandan`, `tieba`, `toutiao`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
+For article and rich-text platforms (`bangumi`, `coolapk`, `douban`, `jandan`, `medium`, `tieba`, `toutiao`, `twitter` X Articles, `weixin_article`, `xiaoheihe`, `zhihu`), `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
 
 ## Requirements
 
 - Nix (recommended) or Rust 1.99.1+
-- `ffprobe` for media probing, provided by `nix develop`
+- `ffprobe` / `ffmpeg` for media probing & remuxing, and `yt-dlp` for adaptive-stream platforms (`facebook`, `snapchat`, `youtube`, and fallback paths), all provided by `nix develop`
 
 ## Quick start
 
@@ -80,12 +83,13 @@ mogu doctor
 
 ## Credentials
 
-QR login stores credentials in `.env.local` with private permissions. You can also set `YUANBAO_COOKIE` / `BILIBILI_COOKIE` directly:
+Terminal QR login works for all 12 login-capable platforms (`bilibili`, `douban`, `douyin`, `instagram`, `kuaishou`, `threads`, `tiktok`, `twitter`, `weixin_channels`, `xhs`, `youtube`, `zhihu`) and stores credentials in `.env.local` with private `0600` permissions:
 
 ```bash
-mogu bilibili login            # QR scan -> BILIBILI_COOKIE
-mogu weixin login              # QR scan -> YUANBAO_COOKIE
-mogu bilibili status && mogu weixin status
+mogu auth login <platform>     # terminal QR login (native QR or local LAN QR bridge)
+mogu auth status               # inspect credential status across platforms
+mogu bilibili login            # shorthand for Bilibili native QR -> BILIBILI_COOKIE
+mogu weixin login              # shorthand for Weixin Channels native QR -> YUANBAO_COOKIE
 ```
 
 ## Development

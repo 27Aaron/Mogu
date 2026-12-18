@@ -22,8 +22,10 @@
 | 豆瓣 | `douban` | 小組話題（影片 / 圖片 / 動圖 / Markdown） | Rexxar API；可選 `DOUBAN_COOKIE` |
 | 抖音 | `douyin` | 影片 / 圖片集 / 實況照片 | 簽名行動端 API + 網頁回退 |
 | Facebook | `facebook` | 影片 / Reels | 透過 `yt-dlp` 解析與下載；無需登入 |
+| Instagram | `instagram` | 貼文 / Reels / 輪播 | 瀏覽器 TLS + 多階段與 `yt-dlp` 回退；可選 `INSTAGRAM_COOKIE` |
 | 煎蛋 | `jandan` | 圖片集 / 純文字 + Markdown | 公開文章頁，無需登入 |
 | 快手 | `kuaishou` | 短影片 / 圖集 | 網頁狀態 + GraphQL 回退；可選 `KUAISHOU_COOKIE` |
+| Medium | `medium` | 文章 + Markdown 與圖片 | 瀏覽器 TLS GraphQL；無需登入 |
 | 皮皮蝦 | `pipix` | 影片 / 圖片集 / 純文字 | 公開頁面，無需登入 |
 | Snapchat | `snapchat` | Spotlight / 使用者影片 | 透過 `yt-dlp` 解析與下載；無需登入 |
 | Threads | `threads` | 貼文 / 輪播圖影 / 純文字 | GraphQL API；可選 `THREADS_COOKIE` |
@@ -34,17 +36,18 @@
 | 微博 | `weibo` | 影片 / 圖片集 / 實況照片 / GIF / 純文字 | 公開 API，匿名存取 |
 | 微信公眾號文章 | `weixin_article` | 文章 / 圖文（小綠書）/ 純文字 + Markdown | 公開文章頁，無需登入 |
 | 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE`（支援 QR 碼登入） |
+| 小紅書 | `xhs` | 筆記 / 影片 / 無浮水印圖片 / 實況照片 | PC / H5 / 訪客多階段回退；可選 `XHS_COOKIE` |
 | 小黑盒 | `xiaoheihe` | 影片 / 圖片集 / GIF / 文章 | 純 Rust `hkey` 與裝置指紋簽名；無需登入 |
 | YouTube | `youtube` | 影片 / Shorts / Music | 透過 `yt-dlp` 解析與下載；可選 `YOUTUBE_COOKIE` |
 | 知乎 | `zhihu` | 問答 / 專欄 / 想法 / 日報 | 純 Rust `x-zse-96` SM4 簽名；需 `ZHIHU_COOKIE`（含 `d_c0`） |
 | 最右 | `zuiyou` | 影片 / 圖片集 / 混合媒體 / 純文字 | 公開分享 API，無需登入 |
 
-對於 `coolapk`、`jandan`、`tieba`、`toutiao` 與 `weixin_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
+對於文章與富文本平台（`bangumi`、`coolapk`、`douban`、`jandan`、`medium`、`tieba`、`toutiao`、`twitter` X 長文、`weixin_article`、`xiaoheihe`、`zhihu`），`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
 
 ## 環境需求
 
 - Nix（推薦）或 Rust 1.99.1+
-- 媒體探測需要 `ffprobe`，`nix develop` 已提供
+- 媒體探測與封裝需要 `ffprobe` / `ffmpeg`，外部串流平台（`facebook`、`snapchat`、`youtube` 與回退路徑）需要 `yt-dlp`，`nix develop` 均已提供
 
 ## 快速開始
 
@@ -80,12 +83,13 @@ mogu doctor
 
 ## 憑證
 
-掃描 QR Code 登入會把憑證儲存到權限受限的 `.env.local`。也可以直接設定 `YUANBAO_COOKIE` / `BILIBILI_COOKIE`：
+所有 12 個支援登入的平台（`bilibili`、`douban`、`douyin`、`instagram`、`kuaishou`、`threads`、`tiktok`、`twitter`、`weixin_channels`、`xhs`、`youtube`、`zhihu`）均支援終端機 QR Code 登入，並將憑證以 `0600` 權限儲存到 `.env.local`：
 
 ```bash
-mogu bilibili login            # 掃描 -> BILIBILI_COOKIE
-mogu weixin login              # 掃描 -> YUANBAO_COOKIE
-mogu bilibili status && mogu weixin status
+mogu auth login <platform>     # 終端機 QR Code 登入（原生 QR 或本機區網 QR 橋接）
+mogu auth status               # 查看各平台憑證狀態
+mogu bilibili login            # 嗶哩嗶哩原生 QR 快捷登入 -> BILIBILI_COOKIE
+mogu weixin login              # 微信視頻號原生 QR 快捷登入 -> YUANBAO_COOKIE
 ```
 
 ## 開發

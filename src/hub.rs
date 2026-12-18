@@ -8,10 +8,11 @@ use crate::{
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
         self, BangumiResolver, BilibiliResolver, CoolapkResolver, DoubanResolver, DouyinResolver,
-        FacebookResolver, JandanResolver, KuaishouResolver, PipixResolver, Platform,
-        SnapchatResolver, ThreadsResolver, TiebaResolver, TikTokResolver, ToutiaoResolver,
-        TwitterResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver,
-        XiaoheiheResolver, YouTubeResolver, ZhihuResolver, ZuiyouResolver,
+        FacebookResolver, InstagramResolver, JandanResolver, KuaishouResolver, MediumResolver,
+        PipixResolver, Platform, SnapchatResolver, ThreadsResolver, TiebaResolver, TikTokResolver,
+        ToutiaoResolver, TwitterResolver, WeiboResolver, WeixinArticleResolver,
+        WeixinChannelsResolver, XhsResolver, XiaoheiheResolver, YouTubeResolver, ZhihuResolver,
+        ZuiyouResolver,
     },
 };
 
@@ -80,6 +81,20 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Instagram resolution.
+    pub fn instagram(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Instagram(InstagramResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers Instagram resolution with a Cookie header.
+    pub fn instagram_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
+        self.platforms
+            .push(Platform::Instagram(InstagramResolver::with_cookie(cookie)?));
+        Ok(self)
+    }
+
     /// Registers anonymous Jandan resolution.
     pub fn jandan(mut self) -> Result<Self> {
         self.platforms
@@ -91,6 +106,13 @@ impl MoguBuilder {
     pub fn kuaishou(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Kuaishou(KuaishouResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers anonymous Medium article resolution.
+    pub fn medium(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Medium(MediumResolver::new()?));
         Ok(self)
     }
 
@@ -167,6 +189,19 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Xiaohongshu resolution.
+    pub fn xhs(mut self) -> Result<Self> {
+        self.platforms.push(Platform::Xhs(XhsResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers Xiaohongshu resolution with a Cookie header.
+    pub fn xhs_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
+        self.platforms
+            .push(Platform::Xhs(XhsResolver::with_cookie(cookie)?));
+        Ok(self)
+    }
+
     /// Registers anonymous Xiaoheihe resolution.
     pub fn xiaoheihe(mut self) -> Result<Self> {
         self.platforms
@@ -219,9 +254,7 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers Bilibili, Coolapk, Douyin, Jandan, Pipix, Tieba, Toutiao,
-    /// Weibo, Weixin Official Account articles, Weixin Channels, and Zuiyou
-    /// resolution in default order.
+    /// Registers all 25 supported platforms in default alphabetical order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bangumi()?
@@ -230,8 +263,10 @@ impl Mogu {
             .douban()?
             .douyin()?
             .facebook()?
+            .instagram()?
             .jandan()?
             .kuaishou()?
+            .medium()?
             .pipix()?
             .snapchat()?
             .threads()?
@@ -242,6 +277,7 @@ impl Mogu {
             .weibo()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
+            .xhs()?
             .xiaoheihe()?
             .youtube()?
             .zhihu()?
@@ -349,12 +385,20 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_facebook)
     }
 
+    pub fn instagram(&self) -> Option<&InstagramResolver> {
+        self.platforms.iter().find_map(Platform::as_instagram)
+    }
+
     pub fn jandan(&self) -> Option<&JandanResolver> {
         self.platforms.iter().find_map(Platform::as_jandan)
     }
 
     pub fn kuaishou(&self) -> Option<&KuaishouResolver> {
         self.platforms.iter().find_map(Platform::as_kuaishou)
+    }
+
+    pub fn medium(&self) -> Option<&MediumResolver> {
+        self.platforms.iter().find_map(Platform::as_medium)
     }
 
     pub fn pipix(&self) -> Option<&PipixResolver> {
@@ -395,6 +439,10 @@ impl Mogu {
 
     pub fn weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         self.platforms.iter().find_map(Platform::as_weixin_channels)
+    }
+
+    pub fn xhs(&self) -> Option<&XhsResolver> {
+        self.platforms.iter().find_map(Platform::as_xhs)
     }
 
     pub fn xiaoheihe(&self) -> Option<&XiaoheiheResolver> {
@@ -473,8 +521,10 @@ mod tests {
         assert!(hub.douban().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.facebook().is_some());
+        assert!(hub.instagram().is_some());
         assert!(hub.jandan().is_some());
         assert!(hub.kuaishou().is_some());
+        assert!(hub.medium().is_some());
         assert!(hub.pipix().is_some());
         assert!(hub.snapchat().is_some());
         assert!(hub.threads().is_some());
@@ -485,6 +535,7 @@ mod tests {
         assert!(hub.weibo().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
+        assert!(hub.xhs().is_some());
         assert!(hub.xiaoheihe().is_some());
         assert!(hub.youtube().is_some());
         assert!(hub.zhihu().is_some());

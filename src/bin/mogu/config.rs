@@ -285,6 +285,12 @@ pub fn build_kit_with_overrides(
     builder = builder.platform(mogu::Platform::Facebook(
         mogu::FacebookResolver::with_options(options_for(PlatformId::Facebook, None)?)?,
     ));
+    builder = builder.platform(mogu::Platform::Instagram(
+        mogu::InstagramResolver::with_options(options_for(
+            PlatformId::Instagram,
+            Some("INSTAGRAM_COOKIE"),
+        )?)?,
+    ));
     builder = builder.platform(mogu::Platform::Jandan(mogu::JandanResolver::with_options(
         options_for(PlatformId::Jandan, None)?,
     )?));
@@ -294,6 +300,9 @@ pub fn build_kit_with_overrides(
             Some("KUAISHOU_COOKIE"),
         )?)?,
     ));
+    builder = builder.platform(mogu::Platform::Medium(mogu::MediumResolver::with_options(
+        options_for(PlatformId::Medium, None)?,
+    )?));
     builder = builder.platform(mogu::Platform::Pipix(mogu::PipixResolver::with_options(
         options_for(PlatformId::Pipix, None)?,
     )?));
@@ -333,6 +342,9 @@ pub fn build_kit_with_overrides(
             mogu::WeixinChannelsResolver::with_options(wx_opts)?,
         ));
     }
+    builder = builder.platform(mogu::Platform::Xhs(mogu::XhsResolver::with_options(
+        options_for(PlatformId::Xhs, Some("XHS_COOKIE"))?,
+    )?));
     builder = builder.platform(mogu::Platform::Xiaoheihe(
         mogu::XiaoheiheResolver::with_options(options_for(PlatformId::Xiaoheihe, None)?)?,
     ));

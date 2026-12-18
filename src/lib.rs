@@ -33,12 +33,20 @@ pub mod facebook {
     pub use crate::platforms::facebook::*;
 }
 
+pub mod instagram {
+    pub use crate::platforms::instagram::*;
+}
+
 pub mod jandan {
     pub use crate::platforms::jandan::*;
 }
 
 pub mod kuaishou {
     pub use crate::platforms::kuaishou::*;
+}
+
+pub mod medium {
+    pub use crate::platforms::medium::*;
 }
 
 pub mod pipix {
@@ -81,6 +89,10 @@ pub mod weixin_channels {
     pub use crate::platforms::weixin_channels::*;
 }
 
+pub mod xhs {
+    pub use crate::platforms::xhs::*;
+}
+
 pub mod xiaoheihe {
     pub use crate::platforms::xiaoheihe::*;
 }
@@ -121,9 +133,10 @@ pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::zuiyou::REVIEWED_ZUIYOU_MEDIA_HOSTS;
 pub use platforms::{
     BangumiResolver, BilibiliResolver, CoolapkResolver, DoubanResolver, DouyinResolver,
-    FacebookResolver, JandanResolver, KuaishouResolver, PLATFORM_SPECS, PipixResolver, Platform,
-    PlatformResolver, PlatformSpec, ResolverOptions, SnapchatResolver, ThreadsResolver,
-    TiebaResolver, TikTokResolver, ToutiaoResolver, TwitterResolver, WeiboResolver,
-    WeixinArticleResolver, WeixinChannelsResolver, XiaoheiheResolver, YouTubeResolver,
-    ZhihuResolver, ZuiyouResolver, platform_spec, validate_proxy_url,
+    FacebookResolver, InstagramResolver, JandanResolver, KuaishouResolver, MediumResolver,
+    PLATFORM_SPECS, PipixResolver, Platform, PlatformResolver, PlatformSpec, ResolverOptions,
+    SnapchatResolver, ThreadsResolver, TiebaResolver, TikTokResolver, ToutiaoResolver,
+    TwitterResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver, XhsResolver,
+    XiaoheiheResolver, YouTubeResolver, ZhihuResolver, ZuiyouResolver, platform_spec,
+    validate_proxy_url,
 };

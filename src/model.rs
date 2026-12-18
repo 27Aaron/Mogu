@@ -31,10 +31,14 @@ pub enum PlatformId {
     Douyin,
     #[serde(rename = "facebook")]
     Facebook,
+    #[serde(rename = "instagram")]
+    Instagram,
     #[serde(rename = "jandan")]
     Jandan,
     #[serde(rename = "kuaishou")]
     Kuaishou,
+    #[serde(rename = "medium")]
+    Medium,
     #[serde(rename = "pipix")]
     Pipix,
     #[serde(rename = "snapchat")]
@@ -55,6 +59,8 @@ pub enum PlatformId {
     WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
     WeixinChannels,
+    #[serde(rename = "xhs", alias = "xiaohongshu")]
+    Xhs,
     #[serde(rename = "xiaoheihe")]
     Xiaoheihe,
     #[serde(rename = "youtube")]
@@ -66,15 +72,17 @@ pub enum PlatformId {
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 25] = [
         Self::Bangumi,
         Self::Bilibili,
         Self::Coolapk,
         Self::Douban,
         Self::Douyin,
         Self::Facebook,
+        Self::Instagram,
         Self::Jandan,
         Self::Kuaishou,
+        Self::Medium,
         Self::Pipix,
         Self::Snapchat,
         Self::Threads,
@@ -85,6 +93,7 @@ impl PlatformId {
         Self::Weibo,
         Self::WeixinArticle,
         Self::WeixinChannels,
+        Self::Xhs,
         Self::Xiaoheihe,
         Self::Youtube,
         Self::Zhihu,
@@ -99,8 +108,10 @@ impl PlatformId {
             Self::Douban => "douban",
             Self::Douyin => "douyin",
             Self::Facebook => "facebook",
+            Self::Instagram => "instagram",
             Self::Jandan => "jandan",
             Self::Kuaishou => "kuaishou",
+            Self::Medium => "medium",
             Self::Pipix => "pipix",
             Self::Snapchat => "snapchat",
             Self::Threads => "threads",
@@ -111,6 +122,7 @@ impl PlatformId {
             Self::Weibo => "weibo",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
+            Self::Xhs => "xhs",
             Self::Xiaoheihe => "xiaoheihe",
             Self::Youtube => "youtube",
             Self::Zhihu => "zhihu",
@@ -127,8 +139,10 @@ impl PlatformId {
             Self::Douban => "Douban",
             Self::Douyin => "Douyin",
             Self::Facebook => "Facebook",
+            Self::Instagram => "Instagram",
             Self::Jandan => "Jandan",
             Self::Kuaishou => "Kuaishou",
+            Self::Medium => "Medium",
             Self::Pipix => "Pipix",
             Self::Snapchat => "Snapchat",
             Self::Threads => "Threads",
@@ -139,6 +153,7 @@ impl PlatformId {
             Self::Weibo => "Weibo",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
+            Self::Xhs => "Xhs",
             Self::Xiaoheihe => "Xiaoheihe",
             Self::Youtube => "YouTube",
             Self::Zhihu => "Zhihu",
@@ -154,8 +169,10 @@ impl PlatformId {
             Self::Douban => "豆瓣",
             Self::Douyin => "抖音",
             Self::Facebook => "Facebook",
+            Self::Instagram => "Instagram",
             Self::Jandan => "煎蛋",
             Self::Kuaishou => "快手",
+            Self::Medium => "Medium",
             Self::Pipix => "皮皮蝦",
             Self::Snapchat => "Snapchat",
             Self::Threads => "Threads",
@@ -166,6 +183,7 @@ impl PlatformId {
             Self::Weibo => "微博",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
+            Self::Xhs => "小紅書",
             Self::Xiaoheihe => "小黑盒",
             Self::Youtube => "YouTube",
             Self::Zhihu => "知乎",
@@ -181,8 +199,10 @@ impl PlatformId {
             Self::Douban => "豆瓣話題",
             Self::Douyin => "抖音影片",
             Self::Facebook => "Facebook 影片",
+            Self::Instagram => "Instagram 貼文",
             Self::Jandan => "煎蛋文章",
             Self::Kuaishou => "快手作品",
+            Self::Medium => "Medium 文章",
             Self::Pipix => "皮皮蝦影片",
             Self::Snapchat => "Snapchat 影片",
             Self::Threads => "Threads 貼文",
@@ -193,6 +213,7 @@ impl PlatformId {
             Self::Weibo => "微博動態",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
+            Self::Xhs => "小紅書筆記",
             Self::Xiaoheihe => "小黑盒帖子",
             Self::Youtube => "YouTube 影片",
             Self::Zhihu => "知乎內容",
@@ -208,8 +229,10 @@ impl PlatformId {
             "douban" => Some(Self::Douban),
             "douyin" => Some(Self::Douyin),
             "facebook" | "fb" => Some(Self::Facebook),
+            "instagram" | "ins" | "ig" => Some(Self::Instagram),
             "jandan" => Some(Self::Jandan),
             "kuaishou" | "ks" => Some(Self::Kuaishou),
+            "medium" => Some(Self::Medium),
             "pipix" => Some(Self::Pipix),
             "snapchat" => Some(Self::Snapchat),
             "threads" => Some(Self::Threads),
@@ -220,6 +243,7 @@ impl PlatformId {
             "weibo" => Some(Self::Weibo),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
+            "xhs" | "xiaohongshu" | "rednote" => Some(Self::Xhs),
             "xiaoheihe" | "heybox" | "xhh" => Some(Self::Xiaoheihe),
             "youtube" | "ytb" | "yt" => Some(Self::Youtube),
             "zhihu" => Some(Self::Zhihu),
