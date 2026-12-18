@@ -15,6 +15,7 @@ use url::Url;
 use crate::{
     Error, Result,
     auth::{CookieCredential, CredentialStatus, cookie_value},
+    media::{YtDlpConfig, ytdlp},
     model::{MediaSource, ResolvedPost},
     platforms::{
         PlatformResolver, PlatformSpec,
@@ -29,8 +30,14 @@ use crate::{
 use super::{
     SPEC, extract_share_url,
     hosts::USER_AGENT_VALUE,
-    parse::{build_post_from_view, collect_play_sources},
-    share::{VideoId, is_b23_host, page_from_url, parse_video_id, short_link_hop},
+    parse::{
+        build_post_from_view, build_post_from_ytdlp, collect_play_sources, parse_audio_post,
+        parse_dynamic_post,
+    },
+    share::{
+        BiliTarget, VideoId, is_short_link_host, page_from_url, parse_target, short_link_hop,
+        ytdlp_url,
+    },
 };
 
 const RESOLVE_TIMEOUT: Duration = DEFAULT_RESOLVE_TIMEOUT;
@@ -39,6 +46,9 @@ const MAX_SHORTLINK_REDIRECTS: usize = 8;
 const VIEW_API: &str = "https://api.bilibili.com/x/web-interface/view";
 const PLAYURL_API: &str = "https://api.bilibili.com/x/player/playurl";
 const BUVID_API: &str = "https://api.bilibili.com/x/frontend/finger/spi";
+const DYNAMIC_DETAIL_API: &str = "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail";
+const AUDIO_INFO_API: &str = "https://www.bilibili.com/audio/music-service-c/web/song/info";
+const AUDIO_URL_API: &str = "https://www.bilibili.com/audio/music-service-c/web/url";
 
 /// Only muxed progressive responses are playable without a separate audio merge step.
 const ANON_PLAY_ATTEMPTS: &[(u32, u32)] = &[(1, 80), (1, 64), (1, 32)];
@@ -54,6 +64,7 @@ struct Buvid {
 pub struct BilibiliResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
     buvid: Arc<Mutex<Option<Buvid>>>,
 }
@@ -63,6 +74,7 @@ impl std::fmt::Debug for BilibiliResolver {
         formatter
             .debug_struct("BilibiliResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("cookie", &self.cookie.as_ref().map(|_| "<redacted>"))
             .finish_non_exhaustive()
     }
@@ -93,6 +105,7 @@ impl BilibiliResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
             buvid: Arc::new(Mutex::new(None)),
         })
@@ -180,13 +193,103 @@ impl BilibiliResolver {
 
     async fn resolve_normalized(&self, url: &Url) -> Result<ResolvedPost> {
         let mut current = clean_tracking_params(url, CleanPolicy::SHARE_PAGE);
-        if is_b23_host(&current) {
+        if is_short_link_host(&current) {
             current = self.expand_short_link(current).await?;
         }
-        let id = parse_video_id(&current)?;
-        let page = page_from_url(&current)?;
-        let view = self.request_view(&id).await?;
-        build_post_from_view(&id, &view, page, self).await
+        match parse_target(&current)? {
+            BiliTarget::Video(id) => {
+                let page = page_from_url(&current)?;
+                match self.resolve_video_api(&id, page).await {
+                    Ok(post) => Ok(post),
+                    Err(primary_error) => {
+                        if matches!(
+                            primary_error,
+                            Error::NotFound
+                                | Error::UnsupportedUrl
+                                | Error::UnsupportedContent(_)
+                                | Error::RateLimited
+                        ) {
+                            return Err(primary_error);
+                        }
+                        let target = ytdlp_url(&current);
+                        self.resolve_via_ytdlp(&target)
+                            .await
+                            .map_err(|_| primary_error)
+                    }
+                }
+            }
+            BiliTarget::Dynamic(dyn_id) => self.resolve_dynamic(&dyn_id).await,
+            BiliTarget::Audio(sid) => self.resolve_audio(sid).await,
+            BiliTarget::International(intl_url) => self.resolve_via_ytdlp(&intl_url).await,
+        }
+    }
+
+    async fn resolve_video_api(&self, id: &VideoId, page: Option<usize>) -> Result<ResolvedPost> {
+        let view = self.request_view(id).await?;
+        build_post_from_view(id, &view, page, self).await
+    }
+
+    async fn resolve_dynamic(&self, dyn_id: &str) -> Result<ResolvedPost> {
+        let mut endpoint = Url::parse(DYNAMIC_DETAIL_API)
+            .map_err(|_| Error::Config("嗶哩嗶哩動態 API 位址無效".into()))?;
+        endpoint
+            .query_pairs_mut()
+            .append_pair("timezone_offset", "-480")
+            .append_pair("id", dyn_id)
+            .append_pair("features", "itemOpusStyle");
+        // Fresh buvid prevents stale-fingerprint -352 risk control on dynamic endpoints.
+        let fresh_buvid = self.fetch_buvid().await;
+        let referer = format!("https://t.bilibili.com/{dyn_id}");
+        let mut request = self
+            .client
+            .get(endpoint)
+            .header(ACCEPT, "application/json")
+            .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9,en;q=0.8")
+            .header(REFERER, referer)
+            .header(USER_AGENT, USER_AGENT_VALUE);
+        if let Some(cookie_header) = cookie_header_with_fresh_buvid(
+            self.cookie.as_ref().map(CookieCredential::as_str),
+            fresh_buvid.as_ref(),
+        ) {
+            request = request.header(COOKIE, cookie_header);
+        }
+        let response = request.send().await.map_err(|error| {
+            map_network_error(&error, "嗶哩嗶哩動態請求逾時", "嗶哩嗶哩動態請求失敗")
+        })?;
+        map_status(response.status())?;
+        let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
+            map_network_error(error, "嗶哩嗶哩動態讀取逾時", "讀取嗶哩嗶哩動態失敗")
+        })
+        .await?;
+        let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
+        parse_dynamic_post(dyn_id, &payload)
+    }
+
+    async fn resolve_audio(&self, sid: u64) -> Result<ResolvedPost> {
+        let mut info_url = Url::parse(AUDIO_INFO_API)
+            .map_err(|_| Error::Config("嗶哩嗶哩音訊資訊 API 位址無效".into()))?;
+        info_url
+            .query_pairs_mut()
+            .append_pair("sid", &sid.to_string());
+        let info_payload = self.request_api(info_url).await?;
+
+        let mut play_url = Url::parse(AUDIO_URL_API)
+            .map_err(|_| Error::Config("嗶哩嗶哩音訊播放 API 位址無效".into()))?;
+        play_url
+            .query_pairs_mut()
+            .append_pair("sid", &sid.to_string());
+        let play_payload = self.request_api(play_url).await?;
+        parse_audio_post(sid, &info_payload, &play_payload)
+    }
+
+    async fn resolve_via_ytdlp(&self, target: &Url) -> Result<ResolvedPost> {
+        let domain = target.host_str().unwrap_or("bilibili.com");
+        let cfg = YtDlpConfig::new()
+            .with_metadata_timeout(self.timeout)
+            .with_proxy(self.proxy.clone())
+            .with_cookie_header(self.cookie.as_ref().map(CookieCredential::as_str), domain);
+        let info = ytdlp::fetch_info(target, &cfg).await?;
+        build_post_from_ytdlp(target, info)
     }
 
     async fn expand_short_link(&self, mut current: Url) -> Result<Url> {
@@ -428,6 +531,30 @@ fn cookie_header_with_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Opti
         header.push_str(&buvid.b4);
     }
     (!header.is_empty()).then_some(header)
+}
+
+/// Replaces any existing `buvid3`/`buvid4` with freshly fetched values while preserving other cookies.
+fn cookie_header_with_fresh_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(raw) = cookie {
+        for pair in raw.split(';') {
+            let trimmed = pair.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((name, _)) = trimmed.split_once('=')
+                && matches!(name.trim(), "buvid3" | "buvid4")
+            {
+                continue;
+            }
+            parts.push(trimmed.to_owned());
+        }
+    }
+    if let Some(buvid) = buvid {
+        parts.push(format!("buvid3={}", buvid.b3));
+        parts.push(format!("buvid4={}", buvid.b4));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 #[cfg(test)]

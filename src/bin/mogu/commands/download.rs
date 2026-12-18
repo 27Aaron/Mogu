@@ -4,8 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use mogu::{
-    ContentKind, MediaSource, ResolvedPost, Result,
-    media::{DownloadedMedia, MediaDownloader},
+    ContentKind, MediaSource, MediaSourceKind, PlatformId, ResolvedPost, Result,
+    media::{DownloadedMedia, MediaDownloader, YtDlpConfig, ytdlp},
 };
 use url::Url;
 
@@ -146,7 +146,8 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     }
 
     let download_proxy = resolve_download_proxy(post.platform, opts.proxy.as_deref())?;
-    let mut downloader = kit.media_downloader_for_with_proxy(&post, &dir, download_proxy)?;
+    let mut downloader =
+        kit.media_downloader_for_with_proxy(&post, &dir, download_proxy.clone())?;
     if opts.force {
         downloader = downloader.with_skip_existing(false);
     }
@@ -213,6 +214,15 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     }
 
     let units = download_plan(&post, &chosen)?;
+    let external_cookie = if let Some(raw) = opts.cookie.as_deref() {
+        Some(
+            mogu::CookieCredential::parse_flexible(raw)?
+                .as_str()
+                .to_owned(),
+        )
+    } else {
+        config::load_platform_cookie(post.platform)?
+    };
     download_units(
         human,
         show_progress,
@@ -220,6 +230,8 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
         opts.save_metadata,
         &post,
         &downloader,
+        download_proxy.as_ref(),
+        external_cookie.as_deref(),
         &units,
         opts.json,
         opts.pretty,
@@ -354,6 +366,8 @@ async fn download_units(
     save_metadata: bool,
     post: &ResolvedPost,
     downloader: &MediaDownloader,
+    download_proxy: Option<&Url>,
+    external_cookie: Option<&str>,
     units: &[(u32, sources::DownloadSources<'_>)],
     json: bool,
     pretty: bool,
@@ -371,7 +385,8 @@ async fn download_units(
         None
     };
 
-    let mut downloads = Vec::with_capacity(total_files);
+    let mut downloads: Vec<DownloadedMedia> = Vec::with_capacity(total_files);
+    let mut external_files: Vec<(PathBuf, u64, bool)> = Vec::new();
     for (file_index, (sequence, sources)) in units.iter().enumerate() {
         let file_no = file_index + 1;
         let label_prefix = if total_files == 1 {
@@ -386,6 +401,56 @@ async fn download_units(
             }
             label
         });
+
+        if let Some(external_src) = sources
+            .first()
+            .copied()
+            .filter(|src| src.provenance == MediaSourceKind::External)
+        {
+            let stem = if total_files == 1 {
+                post.download_file_stem()
+            } else {
+                format!("{}_{sequence}", post.download_file_stem())
+            };
+            let domain = external_src.url.host_str().unwrap_or("youtube.com");
+            let mut ytdlp_cfg = YtDlpConfig::new()
+                .with_proxy(download_proxy.cloned())
+                .with_cookie_header(external_cookie, domain);
+            if post.platform == PlatformId::Youtube {
+                ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
+            }
+            let result = ytdlp::download_media(
+                &external_src.url,
+                directory,
+                &stem,
+                &ytdlp_cfg,
+                move |progress| {
+                    if let Some(label) = &label {
+                        label.set(ui::download_progress_label(
+                            &label_prefix,
+                            progress.percent,
+                            progress.downloaded_bytes,
+                            progress.total_bytes,
+                        ));
+                    }
+                },
+            )
+            .await;
+            match result {
+                Ok(saved) => {
+                    external_files.push((saved.path, saved.bytes, false));
+                }
+                Err(error) => {
+                    if let Some(spinner) = download_spin {
+                        spinner.finish_err("Failed", "download").await;
+                    }
+                    cleanup_new_downloads(&mut downloads).await;
+                    return Err(error);
+                }
+            }
+            continue;
+        }
+
         let media_result = downloader
             .download_playable_indexed_with_progress(
                 sources.iter().copied(),
@@ -415,7 +480,7 @@ async fn download_units(
         downloads.push(media);
     }
 
-    let paths: Vec<(PathBuf, u64, bool)> = downloads
+    let mut paths: Vec<(PathBuf, u64, bool)> = downloads
         .into_iter()
         .map(|media| {
             let bytes = media.bytes;
@@ -423,6 +488,7 @@ async fn download_units(
             (media.keep(), bytes, was_skipped)
         })
         .collect();
+    paths.extend(external_files);
 
     if let Some(spinner) = download_spin {
         let (action, detail) = if let [(path, bytes, skipped)] = paths.as_slice() {

@@ -8,6 +8,7 @@ pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
     ".bilivideo.cn",
     ".bilivideo.com",
+    ".bstarstatic.com",
     ".hdslb.com",
     "upos-hz-mirrorakam.akamaized.net",
     "upos-sz-estgcos.bilivideo.com",

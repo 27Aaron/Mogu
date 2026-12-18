@@ -324,3 +324,144 @@ fn requested_bvid_wins_when_the_response_carries_another() {
     );
     assert_eq!(by_aid.post_id, "170001");
 }
+
+#[test]
+fn extracts_bare_bvid_locale_prefix_dynamics_audio_and_international_urls() {
+    use super::share::{BiliTarget, parse_target};
+
+    let bare = extract_share_url("BV1GJ411x7h7").unwrap();
+    assert_eq!(bare.as_str(), "https://www.bilibili.com/video/BV1GJ411x7h7");
+
+    let locale = extract_share_url("https://www.bilibili.com/en/video/BV1GJ411x7h7?p=2").unwrap();
+    assert!(matches!(
+        parse_target(&locale).unwrap(),
+        BiliTarget::Video(VideoId::Bvid(ref id)) if id == "BV1GJ411x7h7"
+    ));
+
+    let opus = extract_share_url("https://www.bilibili.com/opus/987654321012345678").unwrap();
+    assert_eq!(
+        parse_target(&opus).unwrap(),
+        BiliTarget::Dynamic("987654321012345678".into())
+    );
+
+    let t_dyn = extract_share_url("https://t.bilibili.com/9876543210123456789").unwrap();
+    assert_eq!(
+        parse_target(&t_dyn).unwrap(),
+        BiliTarget::Dynamic("9876543210123456789".into())
+    );
+
+    let audio = extract_share_url("https://www.bilibili.com/audio/au123456").unwrap();
+    assert_eq!(parse_target(&audio).unwrap(), BiliTarget::Audio(123456));
+
+    let intl = extract_share_url("https://m.bilibili.tv/en/video/4788888888").unwrap();
+    assert_eq!(intl.host_str(), Some("www.bilibili.tv"));
+    assert!(matches!(
+        parse_target(&intl).unwrap(),
+        BiliTarget::International(_)
+    ));
+
+    let short2 = extract_share_url("https://bili2233.cn/AbCdEf").unwrap();
+    assert_eq!(short2.host_str(), Some("bili2233.cn"));
+
+    assert!(matches!(
+        parse_target(&Url::parse("https://mall.bilibili.com/detail.html").unwrap()),
+        Err(Error::UnsupportedContent(_))
+    ));
+    assert!(matches!(
+        parse_target(&Url::parse("https://www.bilibili.com/bangumi/play/ep12345").unwrap()),
+        Err(Error::UnsupportedContent(_))
+    ));
+}
+
+#[test]
+fn parses_dynamic_opus_with_live_photo_and_pure_text() {
+    use super::parse::parse_dynamic_post;
+    use crate::{ContentKind, MediaItem};
+
+    let payload = serde_json::json!({
+        "code": 0,
+        "data": {
+            "item": {
+                "modules": {
+                    "module_dynamic": {
+                        "major": {
+                            "type": "MAJOR_TYPE_OPUS",
+                            "opus": {
+                                "title": "動態標題",
+                                "summary": { "text": "動態正文內容" },
+                                "pics": [
+                                    {
+                                        "url": "https://i0.hdslb.com/bfs/new_dyn/pic1.jpg",
+                                        "width": 1080,
+                                        "height": 1440,
+                                        "live_url": "https://i0.hdslb.com/bfs/new_dyn/live1.mp4"
+                                    },
+                                    {
+                                        "url": "https://i0.hdslb.com/bfs/new_dyn/pic2.jpg",
+                                        "width": 800,
+                                        "height": 600
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let post = parse_dynamic_post("987654321012345678", &payload).unwrap();
+    assert_eq!(post.kind, ContentKind::Mixed);
+    assert_eq!(post.title.as_deref(), Some("動態標題"));
+    assert_eq!(post.content.as_deref(), Some("動態正文內容"));
+    assert_eq!(post.media.len(), 2);
+    assert!(matches!(post.media[0], MediaItem::LivePhoto { .. }));
+    assert!(matches!(post.media[1], MediaItem::Image { .. }));
+
+    let text_only = serde_json::json!({
+        "code": 0,
+        "data": {
+            "item": {
+                "modules": {
+                    "module_dynamic": {
+                        "desc": { "text": "純文字轉發動態" }
+                    }
+                }
+            }
+        }
+    });
+    let text_post = parse_dynamic_post("987654321012345678", &text_only).unwrap();
+    assert_eq!(text_post.kind, ContentKind::Text);
+    assert_eq!(text_post.content.as_deref(), Some("純文字轉發動態"));
+}
+
+#[test]
+fn parses_audio_payload_into_audio_post() {
+    use super::parse::parse_audio_post;
+    use crate::ContentKind;
+
+    let info = serde_json::json!({
+        "code": 0,
+        "data": {
+            "id": 123456,
+            "title": "測試音訊",
+            "intro": "音訊簡介",
+            "cover": "https://i0.hdslb.com/bfs/music/cover.jpg",
+            "duration": 185
+        }
+    });
+    let play = serde_json::json!({
+        "code": 0,
+        "data": {
+            "cdns": ["https://upos-sz-mirrorcos.bilivideo.com/audio/123456.m4a"]
+        }
+    });
+    let post = parse_audio_post(123456, &info, &play).unwrap();
+    assert_eq!(post.kind, ContentKind::Audio);
+    assert_eq!(post.post_id, "au123456");
+    assert_eq!(post.title.as_deref(), Some("測試音訊"));
+    assert_eq!(post.content.as_deref(), Some("音訊簡介"));
+    assert_eq!(
+        post.media_sources().next().unwrap().duration_secs,
+        Some(185)
+    );
+}

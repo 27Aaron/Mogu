@@ -7,8 +7,8 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
-    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    media::{YtDlpInfo, host::is_reviewed_https_url},
+    model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
 };
 
 use super::{
@@ -29,7 +29,19 @@ pub(super) async fn build_post_from_view(
     let cid = cid_from_view(view, page)?;
 
     let sources = resolver.request_play_sources(&bvid, cid).await?;
-    build_post_from_data(&bvid, aid, title, cover_url, page, sources)
+    let mut post = build_post_from_data(&bvid, aid, title, cover_url, page, sources)?;
+    post.content = desc_from_view(view);
+    if let Some(duration) = duration_from_view(view, page) {
+        for item in &mut post.media {
+            if let MediaItem::Video { primary, fallbacks } = item {
+                primary.duration_secs = Some(duration);
+                for fb in fallbacks {
+                    fb.duration_secs = Some(duration);
+                }
+            }
+        }
+    }
+    Ok(post)
 }
 
 /// Returns the Bvid that names the post and requests its media.
@@ -84,8 +96,39 @@ fn title_from_view(view: &Value) -> Option<String> {
 fn cover_from_view(view: &Value) -> Option<Url> {
     view.get("pic")
         .and_then(Value::as_str)
-        .and_then(|raw| Url::parse(raw).ok())
-        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS))
+        .and_then(parse_reviewed_https)
+}
+
+fn desc_from_view(view: &Value) -> Option<String> {
+    view.get("desc")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "-")
+        .map(str::to_owned)
+}
+
+fn duration_from_view(view: &Value, page: Option<usize>) -> Option<u64> {
+    if let Some(page) = page
+        && let Some(duration) = page
+            .checked_sub(1)
+            .and_then(|index| view.get("pages")?.as_array()?.get(index))
+            .and_then(|entry| entry.get("duration"))
+            .and_then(Value::as_u64)
+            .filter(|secs| *secs > 0)
+    {
+        return Some(duration);
+    }
+    view.get("duration")
+        .and_then(Value::as_u64)
+        .filter(|secs| *secs > 0)
+}
+
+fn parse_reviewed_https(raw: &str) -> Option<Url> {
+    let mut url = Url::parse(raw.trim()).ok()?;
+    if url.scheme() == "http" {
+        let _ = url.set_scheme("https");
+    }
+    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
 }
 
 fn build_post_from_data(
@@ -293,4 +336,340 @@ fn https_media_source(
         duration_secs: None,
         thumb_url: None,
     })
+}
+
+/// Maps a Bilibili dynamic detail payload (`/x/polymer/web-dynamic/v1/detail`) into a post.
+pub(super) fn parse_dynamic_post(dyn_id: &str, payload: &Value) -> Result<ResolvedPost> {
+    let code = payload.get("code").and_then(Value::as_i64).unwrap_or(-1);
+    if code != 0 {
+        return Err(match code {
+            -352 | -412 => Error::RateLimited,
+            4101152 | -404 => Error::NotFound,
+            -101 => Error::LoginRequired,
+            _ => Error::UpstreamChanged,
+        });
+    }
+    let module_dynamic = payload
+        .pointer("/data/item/modules/module_dynamic")
+        .ok_or(Error::UpstreamChanged)?;
+    let desc_text = module_dynamic
+        .pointer("/desc/text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let mut title: Option<String> = None;
+    let mut content: Option<String> = desc_text.clone();
+    let mut items: Vec<MediaItem> = Vec::new();
+
+    if let Some(major) = module_dynamic.get("major").filter(|v| !v.is_null()) {
+        let major_type = major
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match major_type {
+            "MAJOR_TYPE_OPUS" => {
+                if let Some(opus) = major.get("opus") {
+                    title = opus
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    let opus_text = opus
+                        .pointer("/summary/text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    if opus_text.is_some() {
+                        content = opus_text;
+                    }
+                    if let Some(pics) = opus.get("pics").and_then(Value::as_array) {
+                        for pic in pics {
+                            let Some(img_raw) = pic.get("url").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            let Some(img_url) = parse_reviewed_https(img_raw) else {
+                                continue;
+                            };
+                            let width = pic
+                                .get("width")
+                                .and_then(Value::as_u64)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .filter(|v| *v > 0);
+                            let height = pic
+                                .get("height")
+                                .and_then(Value::as_u64)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .filter(|v| *v > 0);
+                            let image_src = MediaSource::new(img_url)
+                                .with_provenance(MediaSourceKind::Direct)
+                                .with_dimensions(width, height);
+                            let live_url = pic
+                                .get("live_url")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .and_then(parse_reviewed_https);
+                            if let Some(video_url) = live_url {
+                                let video_src = MediaSource::new(video_url)
+                                    .with_provenance(MediaSourceKind::Direct)
+                                    .with_dimensions(width, height)
+                                    .with_thumb_url(Some(image_src.url.clone()));
+                                items.push(MediaItem::live_photo(image_src, video_src));
+                            } else {
+                                items.push(MediaItem::Image { source: image_src });
+                            }
+                        }
+                    }
+                }
+            }
+            "MAJOR_TYPE_DRAW" => {
+                if let Some(draw_items) = major.pointer("/draw/items").and_then(Value::as_array) {
+                    for pic in draw_items {
+                        if let Some(url) = pic
+                            .get("src")
+                            .and_then(Value::as_str)
+                            .and_then(parse_reviewed_https)
+                        {
+                            let width = pic
+                                .get("width")
+                                .and_then(Value::as_u64)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .filter(|v| *v > 0);
+                            let height = pic
+                                .get("height")
+                                .and_then(Value::as_u64)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .filter(|v| *v > 0);
+                            items.push(MediaItem::Image {
+                                source: MediaSource::new(url)
+                                    .with_provenance(MediaSourceKind::Direct)
+                                    .with_dimensions(width, height),
+                            });
+                        }
+                    }
+                }
+            }
+            "MAJOR_TYPE_ARCHIVE"
+            | "MAJOR_TYPE_PGC"
+            | "MAJOR_TYPE_MUSIC"
+            | "MAJOR_TYPE_COMMON"
+            | "MAJOR_TYPE_LIVE"
+            | "MAJOR_TYPE_MEDIALIST"
+            | "MAJOR_TYPE_COURSES"
+            | "MAJOR_TYPE_UGC_SEASON"
+            | "MAJOR_TYPE_UPOWER_COMMON" => {
+                let sub_key = match major_type {
+                    "MAJOR_TYPE_ARCHIVE" => "archive",
+                    "MAJOR_TYPE_PGC" => "pgc",
+                    "MAJOR_TYPE_MUSIC" => "music",
+                    "MAJOR_TYPE_COMMON" => "common",
+                    "MAJOR_TYPE_LIVE" => "live",
+                    "MAJOR_TYPE_MEDIALIST" => "medialist",
+                    "MAJOR_TYPE_COURSES" => "courses",
+                    "MAJOR_TYPE_UGC_SEASON" => "ugc_season",
+                    _ => "upower_common",
+                };
+                if let Some(sub) = major.get(sub_key) {
+                    if title.is_none() {
+                        title = sub
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                    }
+                    if content.is_none() {
+                        content = sub
+                            .get("desc")
+                            .or_else(|| sub.get("sub_title"))
+                            .or_else(|| sub.get("desc_first"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                    }
+                    if let Some(cover) = sub
+                        .get("cover")
+                        .and_then(Value::as_str)
+                        .and_then(parse_reviewed_https)
+                    {
+                        items.push(MediaItem::Image {
+                            source: MediaSource::new(cover)
+                                .with_provenance(MediaSourceKind::Direct),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let canonical_url = Url::parse(&format!("https://www.bilibili.com/opus/{dyn_id}"))
+        .map_err(|_| Error::UpstreamChanged)?;
+    let cover_url = items.iter().find_map(|item| match item {
+        MediaItem::Image { source } | MediaItem::Animation { source } => Some(source.url.clone()),
+        MediaItem::LivePhoto { image, .. } => Some(image.url.clone()),
+        _ => None,
+    });
+
+    if items.is_empty() {
+        let text = content
+            .clone()
+            .or_else(|| title.clone())
+            .ok_or(Error::MediaUnavailable)?;
+        return ResolvedPost::new_text(
+            PlatformId::Bilibili,
+            dyn_id,
+            canonical_url,
+            title,
+            Some(text),
+        );
+    }
+
+    let all_images = items
+        .iter()
+        .all(|item| matches!(item, MediaItem::Image { .. }));
+    let mut post = if all_images {
+        let images = items
+            .into_iter()
+            .filter_map(|item| match item {
+                MediaItem::Image { source } => Some(source),
+                _ => None,
+            })
+            .collect();
+        ResolvedPost::new_image_set(
+            PlatformId::Bilibili,
+            dyn_id,
+            canonical_url,
+            title,
+            cover_url,
+            images,
+        )?
+    } else {
+        ResolvedPost::new_mixed(
+            PlatformId::Bilibili,
+            dyn_id,
+            canonical_url,
+            title,
+            cover_url,
+            items,
+        )?
+    };
+    post.content = content;
+    Ok(post)
+}
+
+/// Maps Bilibili audio song info and play URL responses into an audio post.
+pub(super) fn parse_audio_post(
+    sid: u64,
+    info_payload: &Value,
+    play_payload: &Value,
+) -> Result<ResolvedPost> {
+    let info_code = info_payload
+        .get("code")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1);
+    if info_code != 0 {
+        return Err(match info_code {
+            4511001 | -404 => Error::NotFound,
+            -352 | -412 => Error::RateLimited,
+            _ => Error::UpstreamChanged,
+        });
+    }
+    let info = info_payload
+        .get("data")
+        .filter(|v| !v.is_null())
+        .ok_or(Error::NotFound)?;
+    let cdns = play_payload
+        .pointer("/data/cdns")
+        .and_then(Value::as_array)
+        .ok_or(Error::MediaUnavailable)?;
+    let audio_url = cdns
+        .iter()
+        .filter_map(Value::as_str)
+        .find_map(parse_reviewed_https)
+        .ok_or(Error::MediaUnavailable)?;
+
+    let title = info
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let intro = info
+        .get("intro")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let cover_url = info
+        .get("cover")
+        .and_then(Value::as_str)
+        .and_then(parse_reviewed_https);
+    let duration_secs = info
+        .get("duration")
+        .and_then(Value::as_u64)
+        .filter(|secs| *secs > 0);
+
+    let source = MediaSource::new(audio_url)
+        .with_provenance(MediaSourceKind::Direct)
+        .with_duration_secs(duration_secs)
+        .with_thumb_url(cover_url.clone())
+        .with_label("audio");
+    let canonical_url = Url::parse(&format!("https://www.bilibili.com/audio/au{sid}"))
+        .map_err(|_| Error::UpstreamChanged)?;
+
+    let mut post = ResolvedPost::new_audio(
+        PlatformId::Bilibili,
+        format!("au{sid}"),
+        canonical_url,
+        title,
+        cover_url,
+        source,
+    );
+    post.content = intro;
+    Ok(post)
+}
+
+/// Maps `yt-dlp` metadata into a Bilibili post (used for `bilibili.tv` and fallback).
+pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
+    if info.is_live {
+        return Err(Error::UnsupportedContent("不支援直播串流".into()));
+    }
+    let canonical_url = info.webpage_url.unwrap_or_else(|| requested_url.clone());
+    let cover_url = info
+        .thumbnail_url
+        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));
+    let source = MediaSource::new(canonical_url.clone())
+        .with_provenance(MediaSourceKind::External)
+        .with_codec(info.codec)
+        .with_dimensions(info.width, info.height)
+        .with_size_hint(info.size_hint)
+        .with_duration_secs(info.duration_secs)
+        .with_thumb_url(cover_url.clone());
+    let mut post = if info.is_audio_only {
+        ResolvedPost::new_audio(
+            PlatformId::Bilibili,
+            info.id,
+            canonical_url,
+            info.title,
+            cover_url,
+            source,
+        )
+    } else {
+        ResolvedPost::new_video(
+            PlatformId::Bilibili,
+            info.id,
+            canonical_url,
+            info.title,
+            cover_url,
+            source,
+            Vec::new(),
+        )
+    };
+    post.content = info.description;
+    Ok(post)
 }

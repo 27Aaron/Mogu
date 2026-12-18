@@ -238,6 +238,7 @@ fn weixin_channels_quality_label(source: &MediaSource) -> Option<String> {
         VideoCodec::Unknown => match source.provenance {
             MediaSourceKind::Direct => "direct".into(),
             MediaSourceKind::Derived => "derived".into(),
+            MediaSourceKind::External => "yt-dlp".into(),
             MediaSourceKind::H264 => "H264".into(),
             MediaSourceKind::H265 => "H265".into(),
             MediaSourceKind::Generic => "generic".into(),

@@ -16,17 +16,20 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 
 | Platform | ID | Content | Notes |
 | --- | --- | --- | --- |
-| Bilibili | `bilibili` | Video | A login cookie unlocks higher quality |
-| Coolapk | `coolapk` | Image sets + Markdown text | Public web page; some posts need `shareKey` |
-| Douyin | `douyin` | Video / image sets | Signed mobile API; may break when upstream changes |
-| Jandan | `jandan` | Image sets + Markdown text | Public article page; no login |
-| Pipix | `pipix` | Video / image sets | Public page; no login |
-| Tieba | `tieba` | Video / image sets + Markdown text | Public thread page; no login |
+| Bilibili | `bilibili` | Video / dynamics / audio / bilibili.tv | QR login unlocks higher quality |
+| Coolapk | `coolapk` | Image sets / text + Markdown | Public web page; some posts need `shareKey` |
+| Douyin | `douyin` | Video / image sets / LivePhoto | Signed mobile API + HTML fallback |
+| Facebook | `facebook` | Video / reels | Via `yt-dlp`; no login |
+| Jandan | `jandan` | Image sets / text + Markdown | Public article page; no login |
+| Pipix | `pipix` | Video / image sets / text | Public page; no login |
+| Snapchat | `snapchat` | Spotlight / user videos | Via `yt-dlp`; no login |
+| Tieba | `tieba` | Video / image sets / text + Markdown | Public thread page; no login |
 | Toutiao | `toutiao` | Articles / video / micro-posts | Public page; no login |
-| Weibo | `weibo` | Video / image sets / mixed media | Public API; anonymous access |
-| Weixin Official Account articles | `weixin_article` | Image sets + Markdown text | Public article page; no login |
-| Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` |
-| Zuiyou | `zuiyou` | Video / image sets / mixed media | Public share API; no login |
+| Weibo | `weibo` | Video / image sets / LivePhoto / GIF / text | Public API; anonymous access |
+| Weixin Official Account articles | `weixin_article` | Articles / image notes / text + Markdown | Public article page; no login |
+| Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` (QR login) |
+| YouTube | `youtube` | Video / Shorts / Music | Via `yt-dlp`; optional `YOUTUBE_COOKIE` |
+| Zuiyou | `zuiyou` | Video / image sets / mixed media / text | Public share API; no login |
 
 For `coolapk`, `jandan`, `tieba`, `toutiao`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.
 

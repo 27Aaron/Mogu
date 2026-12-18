@@ -4,6 +4,7 @@ pub mod bmff;
 pub mod downloader;
 pub(crate) mod host;
 pub mod probe;
+pub mod ytdlp;
 
 pub use bmff::{file_prefix_looks_like_bmff, looks_like_bmff, prefix_looks_like_bmff};
 pub use downloader::{
@@ -11,3 +12,4 @@ pub use downloader::{
     MediaDownloader, enrich_missing_size_hints,
 };
 pub use probe::{MediaProbe, probe_media};
+pub use ytdlp::{YtDlpConfig, YtDlpDownloadResult, YtDlpInfo};

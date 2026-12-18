@@ -8,6 +8,7 @@ pub fn source_kind_label(kind: MediaSourceKind) -> &'static str {
     match kind {
         MediaSourceKind::Direct => "origin",
         MediaSourceKind::Derived => "derived",
+        MediaSourceKind::External => "yt-dlp",
         MediaSourceKind::H264 => "h264",
         MediaSourceKind::H265 => "h265",
         MediaSourceKind::Generic => "generic",

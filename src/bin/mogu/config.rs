@@ -276,12 +276,18 @@ pub fn build_kit_with_overrides(
     builder = builder.platform(mogu::Platform::Douyin(mogu::DouyinResolver::with_options(
         options_for(PlatformId::Douyin, Some("DOUYIN_COOKIE"))?,
     )?));
+    builder = builder.platform(mogu::Platform::Facebook(
+        mogu::FacebookResolver::with_options(options_for(PlatformId::Facebook, None)?)?,
+    ));
     builder = builder.platform(mogu::Platform::Jandan(mogu::JandanResolver::with_options(
         options_for(PlatformId::Jandan, None)?,
     )?));
     builder = builder.platform(mogu::Platform::Pipix(mogu::PipixResolver::with_options(
         options_for(PlatformId::Pipix, None)?,
     )?));
+    builder = builder.platform(mogu::Platform::Snapchat(
+        mogu::SnapchatResolver::with_options(options_for(PlatformId::Snapchat, None)?)?,
+    ));
     builder = builder.platform(mogu::Platform::Tieba(mogu::TiebaResolver::with_options(
         options_for(PlatformId::Tieba, None)?,
     )?));
@@ -300,6 +306,12 @@ pub fn build_kit_with_overrides(
             mogu::WeixinChannelsResolver::with_options(wx_opts)?,
         ));
     }
+    builder = builder.platform(mogu::Platform::Youtube(
+        mogu::YouTubeResolver::with_options(options_for(
+            PlatformId::Youtube,
+            Some("YOUTUBE_COOKIE"),
+        )?)?,
+    ));
     builder = builder.platform(mogu::Platform::Zuiyou(mogu::ZuiyouResolver::with_options(
         options_for(PlatformId::Zuiyou, None)?,
     )?));

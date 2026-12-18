@@ -22,7 +22,7 @@ pub use share::extract_share_url;
 /// Static Bilibili adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Bilibili,
-    "public video page (login unlocks higher quality)",
+    "video, dynamic/opus, audio, and international bilibili.tv (QR login unlocks higher quality)",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

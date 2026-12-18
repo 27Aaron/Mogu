@@ -12,27 +12,33 @@ use crate::{
 pub mod bilibili;
 pub mod coolapk;
 pub mod douyin;
+pub mod facebook;
 pub mod jandan;
 pub mod pipix;
+pub mod snapchat;
 pub mod tieba;
 pub mod toutiao;
 pub(crate) mod util;
 pub mod weibo;
 pub mod weixin_article;
 pub mod weixin_channels;
+pub mod youtube;
 pub mod zuiyou;
 
 pub use bilibili::BilibiliResolver;
 pub use coolapk::CoolapkResolver;
 pub use douyin::DouyinResolver;
+pub use facebook::FacebookResolver;
 pub use jandan::JandanResolver;
 pub use pipix::PipixResolver;
+pub use snapchat::SnapchatResolver;
 pub use tieba::TiebaResolver;
 pub use toutiao::ToutiaoResolver;
 pub use util::{ResolverOptions, validate_proxy_url};
 pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
+pub use youtube::YouTubeResolver;
 pub use zuiyou::ZuiyouResolver;
 
 /// Static routing and download policy for one platform.
@@ -107,13 +113,16 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &bilibili::SPEC,
     &coolapk::SPEC,
     &douyin::SPEC,
+    &facebook::SPEC,
     &jandan::SPEC,
     &pipix::SPEC,
+    &snapchat::SPEC,
     &tieba::SPEC,
     &toutiao::SPEC,
     &weibo::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
+    &youtube::SPEC,
     &zuiyou::SPEC,
 ];
 
@@ -123,13 +132,16 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Bilibili => &bilibili::SPEC,
         PlatformId::Coolapk => &coolapk::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
+        PlatformId::Facebook => &facebook::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
         PlatformId::Pipix => &pipix::SPEC,
+        PlatformId::Snapchat => &snapchat::SPEC,
         PlatformId::Tieba => &tieba::SPEC,
         PlatformId::Toutiao => &toutiao::SPEC,
         PlatformId::Weibo => &weibo::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
+        PlatformId::Youtube => &youtube::SPEC,
         PlatformId::Zuiyou => &zuiyou::SPEC,
     }
 }
@@ -162,13 +174,16 @@ pub enum Platform {
     Bilibili(BilibiliResolver),
     Coolapk(CoolapkResolver),
     Douyin(DouyinResolver),
+    Facebook(FacebookResolver),
     Jandan(JandanResolver),
     Pipix(PipixResolver),
+    Snapchat(SnapchatResolver),
     Tieba(TiebaResolver),
     Toutiao(ToutiaoResolver),
     Weibo(WeiboResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
+    Youtube(YouTubeResolver),
     Zuiyou(ZuiyouResolver),
 }
 
@@ -178,13 +193,16 @@ impl Platform {
             Self::Bilibili(resolver) => resolver.spec(),
             Self::Coolapk(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
+            Self::Facebook(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
             Self::Pipix(resolver) => resolver.spec(),
+            Self::Snapchat(resolver) => resolver.spec(),
             Self::Tieba(resolver) => resolver.spec(),
             Self::Toutiao(resolver) => resolver.spec(),
             Self::Weibo(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
+            Self::Youtube(resolver) => resolver.spec(),
             Self::Zuiyou(resolver) => resolver.spec(),
         }
     }
@@ -212,13 +230,16 @@ impl Platform {
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Coolapk(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Facebook(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Snapchat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Toutiao(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Weibo(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Youtube(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
@@ -228,13 +249,16 @@ impl Platform {
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Coolapk(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Facebook(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Snapchat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Toutiao(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Weibo(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Youtube(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
@@ -260,6 +284,13 @@ impl Platform {
         }
     }
 
+    pub fn as_facebook(&self) -> Option<&FacebookResolver> {
+        match self {
+            Self::Facebook(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_jandan(&self) -> Option<&JandanResolver> {
         match self {
             Self::Jandan(resolver) => Some(resolver),
@@ -270,6 +301,13 @@ impl Platform {
     pub fn as_pipix(&self) -> Option<&PipixResolver> {
         match self {
             Self::Pipix(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_snapchat(&self) -> Option<&SnapchatResolver> {
+        match self {
+            Self::Snapchat(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -305,6 +343,13 @@ impl Platform {
     pub fn as_weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         match self {
             Self::WeixinChannels(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_youtube(&self) -> Option<&YouTubeResolver> {
+        match self {
+            Self::Youtube(resolver) => Some(resolver),
             _ => None,
         }
     }

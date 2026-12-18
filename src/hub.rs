@@ -7,9 +7,9 @@ use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
-        self, BilibiliResolver, CoolapkResolver, DouyinResolver, JandanResolver, PipixResolver,
-        Platform, TiebaResolver, ToutiaoResolver, WeiboResolver, WeixinArticleResolver,
-        WeixinChannelsResolver, ZuiyouResolver,
+        self, BilibiliResolver, CoolapkResolver, DouyinResolver, FacebookResolver, JandanResolver,
+        PipixResolver, Platform, SnapchatResolver, TiebaResolver, ToutiaoResolver, WeiboResolver,
+        WeixinArticleResolver, WeixinChannelsResolver, YouTubeResolver, ZuiyouResolver,
     },
 };
 
@@ -57,6 +57,13 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers Facebook video resolution via `yt-dlp`.
+    pub fn facebook(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Facebook(FacebookResolver::new()?));
+        Ok(self)
+    }
+
     /// Registers anonymous Jandan resolution.
     pub fn jandan(mut self) -> Result<Self> {
         self.platforms
@@ -67,6 +74,13 @@ impl MoguBuilder {
     /// Registers anonymous Pipix resolution.
     pub fn pipix(mut self) -> Result<Self> {
         self.platforms.push(Platform::Pipix(PipixResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers Snapchat video resolution via `yt-dlp`.
+    pub fn snapchat(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Snapchat(SnapchatResolver::new()?));
         Ok(self)
     }
 
@@ -109,6 +123,20 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers YouTube resolution via `yt-dlp`.
+    pub fn youtube(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Youtube(YouTubeResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers YouTube resolution with an optional Cookie header.
+    pub fn youtube_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
+        self.platforms
+            .push(Platform::Youtube(YouTubeResolver::with_cookie(cookie)?));
+        Ok(self)
+    }
+
     /// Registers anonymous Zuiyou resolution.
     pub fn zuiyou(mut self) -> Result<Self> {
         self.platforms
@@ -135,13 +163,16 @@ impl Mogu {
             .bilibili()?
             .coolapk()?
             .douyin()?
+            .facebook()?
             .jandan()?
             .pipix()?
+            .snapchat()?
             .tieba()?
             .toutiao()?
             .weibo()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
+            .youtube()?
             .zuiyou()?
             .build()
     }
@@ -234,12 +265,20 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_douyin)
     }
 
+    pub fn facebook(&self) -> Option<&FacebookResolver> {
+        self.platforms.iter().find_map(Platform::as_facebook)
+    }
+
     pub fn jandan(&self) -> Option<&JandanResolver> {
         self.platforms.iter().find_map(Platform::as_jandan)
     }
 
     pub fn pipix(&self) -> Option<&PipixResolver> {
         self.platforms.iter().find_map(Platform::as_pipix)
+    }
+
+    pub fn snapchat(&self) -> Option<&SnapchatResolver> {
+        self.platforms.iter().find_map(Platform::as_snapchat)
     }
 
     pub fn tieba(&self) -> Option<&TiebaResolver> {
@@ -260,6 +299,10 @@ impl Mogu {
 
     pub fn weixin_channels(&self) -> Option<&WeixinChannelsResolver> {
         self.platforms.iter().find_map(Platform::as_weixin_channels)
+    }
+
+    pub fn youtube(&self) -> Option<&YouTubeResolver> {
+        self.platforms.iter().find_map(Platform::as_youtube)
     }
 
     pub fn zuiyou(&self) -> Option<&ZuiyouResolver> {
@@ -323,32 +366,23 @@ mod tests {
         assert!(hub.bilibili().is_some());
         assert!(hub.coolapk().is_some());
         assert!(hub.douyin().is_some());
+        assert!(hub.facebook().is_some());
         assert!(hub.jandan().is_some());
         assert!(hub.pipix().is_some());
+        assert!(hub.snapchat().is_some());
         assert!(hub.tieba().is_some());
         assert!(hub.toutiao().is_some());
         assert!(hub.weibo().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
+        assert!(hub.youtube().is_some());
         assert!(hub.zuiyou().is_some());
         assert_eq!(
             hub.platforms()
                 .iter()
                 .map(Platform::platform_id)
                 .collect::<Vec<_>>(),
-            [
-                crate::PlatformId::Bilibili,
-                crate::PlatformId::Coolapk,
-                crate::PlatformId::Douyin,
-                crate::PlatformId::Jandan,
-                crate::PlatformId::Pipix,
-                crate::PlatformId::Tieba,
-                crate::PlatformId::Toutiao,
-                crate::PlatformId::Weibo,
-                crate::PlatformId::WeixinArticle,
-                crate::PlatformId::WeixinChannels,
-                crate::PlatformId::Zuiyou,
-            ]
+            crate::PlatformId::ALL
         );
     }
 

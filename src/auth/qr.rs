@@ -103,6 +103,14 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         qr_mode: QrLoginMode::Native,
         cookie_guide: "需使用騰訊元寶（yuanbao.tencent.com）登入後的 Cookie，包含 hy_user 與 hy_token/token",
     },
+    PlatformAuthSpec {
+        platform: PlatformId::Youtube,
+        env_var: "YOUTUBE_COOKIE",
+        required_cookie_keys: &[],
+        any_cookie_keys: &["SID", "HSID", "SAPISID", "__Secure-3PSID"],
+        qr_mode: QrLoginMode::BridgeOnly,
+        cookie_guide: "可選：從 youtube.com 登入後的瀏覽器 Cookie 取得，用於年齡限制或會員影片",
+    },
 ];
 
 /// Returns the authentication specification for a platform, if it supports login credentials.

@@ -16,17 +16,20 @@
 
 | 平台 | ID | 內容 | 說明 |
 | --- | --- | --- | --- |
-| 嗶哩嗶哩 | `bilibili` | 影片 | 登入 Cookie 可解鎖更高畫質 |
-| 酷安 | `coolapk` | 圖片集 + Markdown 正文 | 公開網頁；部分動態需要 `shareKey` |
-| 抖音 | `douyin` | 影片 / 圖片集 | 簽名行動端 API，上游變更時可能失效 |
-| 煎蛋 | `jandan` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
-| 皮皮蝦 | `pipix` | 影片 / 圖片集 | 公開頁面，無需登入 |
-| 貼吧 | `tieba` | 影片 / 圖片集 + Markdown 正文 | 公開帖子頁，無需登入 |
+| 嗶哩嗶哩 | `bilibili` | 影片 / 動態 / 音訊 / 國際版 | QR 碼登入可解鎖更高畫質 |
+| 酷安 | `coolapk` | 圖片集 / 純文字 + Markdown | 公開網頁；部分動態需要 `shareKey` |
+| 抖音 | `douyin` | 影片 / 圖片集 / 實況照片 | 簽名行動端 API + 網頁回退 |
+| Facebook | `facebook` | 影片 / Reels | 透過 `yt-dlp` 解析與下載；無需登入 |
+| 煎蛋 | `jandan` | 圖片集 / 純文字 + Markdown | 公開文章頁，無需登入 |
+| 皮皮蝦 | `pipix` | 影片 / 圖片集 / 純文字 | 公開頁面，無需登入 |
+| Snapchat | `snapchat` | Spotlight / 使用者影片 | 透過 `yt-dlp` 解析與下載；無需登入 |
+| 貼吧 | `tieba` | 影片 / 圖片集 / 純文字 + Markdown | 公開帖子頁，無需登入 |
 | 今日頭條 | `toutiao` | 文章 / 影片 / 微頭條 | 公開頁面，無需登入 |
-| 微博 | `weibo` | 影片 / 圖片集 / 混合媒體 | 公開 API，匿名存取 |
-| 微信公眾號文章 | `weixin_article` | 圖片集 + Markdown 正文 | 公開文章頁，無需登入 |
-| 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE` |
-| 最右 | `zuiyou` | 影片 / 圖片集 / 混合媒體 | 公開分享 API，無需登入 |
+| 微博 | `weibo` | 影片 / 圖片集 / 實況照片 / GIF / 純文字 | 公開 API，匿名存取 |
+| 微信公眾號文章 | `weixin_article` | 文章 / 圖文（小綠書）/ 純文字 + Markdown | 公開文章頁，無需登入 |
+| 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE`（支援 QR 碼登入） |
+| YouTube | `youtube` | 影片 / Shorts / Music | 透過 `yt-dlp` 解析與下載；可選 `YOUTUBE_COOKIE` |
+| 最右 | `zuiyou` | 影片 / 圖片集 / 混合媒體 / 純文字 | 公開分享 API，無需登入 |
 
 對於 `coolapk`、`jandan`、`tieba`、`toutiao` 與 `weixin_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。
 
