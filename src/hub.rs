@@ -7,9 +7,11 @@ use crate::{
     Error, ResolvedPost, Result,
     media::{DEFAULT_REQUEST_TIMEOUT, MediaDownloader},
     platforms::{
-        self, BilibiliResolver, CoolapkResolver, DouyinResolver, FacebookResolver, JandanResolver,
-        PipixResolver, Platform, SnapchatResolver, TiebaResolver, ToutiaoResolver, WeiboResolver,
-        WeixinArticleResolver, WeixinChannelsResolver, YouTubeResolver, ZuiyouResolver,
+        self, BangumiResolver, BilibiliResolver, CoolapkResolver, DoubanResolver, DouyinResolver,
+        FacebookResolver, JandanResolver, KuaishouResolver, PipixResolver, Platform,
+        SnapchatResolver, ThreadsResolver, TiebaResolver, TikTokResolver, ToutiaoResolver,
+        TwitterResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver,
+        YouTubeResolver, ZuiyouResolver,
     },
 };
 
@@ -28,6 +30,13 @@ pub struct MoguBuilder {
 impl MoguBuilder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Registers anonymous Bangumi resolution.
+    pub fn bangumi(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Bangumi(BangumiResolver::new()?));
+        Ok(self)
     }
 
     /// Registers anonymous Bilibili resolution.
@@ -51,6 +60,13 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Douban resolution.
+    pub fn douban(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Douban(DoubanResolver::new()?));
+        Ok(self)
+    }
+
     pub fn douyin(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Douyin(DouyinResolver::new()?));
@@ -71,6 +87,13 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Kuaishou resolution.
+    pub fn kuaishou(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Kuaishou(KuaishouResolver::new()?));
+        Ok(self)
+    }
+
     /// Registers anonymous Pipix resolution.
     pub fn pipix(mut self) -> Result<Self> {
         self.platforms.push(Platform::Pipix(PipixResolver::new()?));
@@ -84,9 +107,23 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Threads resolution.
+    pub fn threads(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Threads(ThreadsResolver::new()?));
+        Ok(self)
+    }
+
     /// Registers anonymous Tieba resolution.
     pub fn tieba(mut self) -> Result<Self> {
         self.platforms.push(Platform::Tieba(TiebaResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers anonymous TikTok resolution.
+    pub fn tiktok(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Tiktok(TikTokResolver::new()?));
         Ok(self)
     }
 
@@ -99,6 +136,13 @@ impl MoguBuilder {
     pub fn toutiao(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Toutiao(ToutiaoResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers anonymous Twitter / X resolution.
+    pub fn twitter(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Twitter(TwitterResolver::new()?));
         Ok(self)
     }
 
@@ -160,15 +204,21 @@ impl Mogu {
     /// resolution in default order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
+            .bangumi()?
             .bilibili()?
             .coolapk()?
+            .douban()?
             .douyin()?
             .facebook()?
             .jandan()?
+            .kuaishou()?
             .pipix()?
             .snapchat()?
+            .threads()?
             .tieba()?
+            .tiktok()?
             .toutiao()?
+            .twitter()?
             .weibo()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
@@ -253,12 +303,20 @@ impl Mogu {
         Err(Error::UnsupportedUrl)
     }
 
+    pub fn bangumi(&self) -> Option<&BangumiResolver> {
+        self.platforms.iter().find_map(Platform::as_bangumi)
+    }
+
     pub fn bilibili(&self) -> Option<&BilibiliResolver> {
         self.platforms.iter().find_map(Platform::as_bilibili)
     }
 
     pub fn coolapk(&self) -> Option<&CoolapkResolver> {
         self.platforms.iter().find_map(Platform::as_coolapk)
+    }
+
+    pub fn douban(&self) -> Option<&DoubanResolver> {
+        self.platforms.iter().find_map(Platform::as_douban)
     }
 
     pub fn douyin(&self) -> Option<&DouyinResolver> {
@@ -273,6 +331,10 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_jandan)
     }
 
+    pub fn kuaishou(&self) -> Option<&KuaishouResolver> {
+        self.platforms.iter().find_map(Platform::as_kuaishou)
+    }
+
     pub fn pipix(&self) -> Option<&PipixResolver> {
         self.platforms.iter().find_map(Platform::as_pipix)
     }
@@ -281,12 +343,24 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_snapchat)
     }
 
+    pub fn threads(&self) -> Option<&ThreadsResolver> {
+        self.platforms.iter().find_map(Platform::as_threads)
+    }
+
     pub fn tieba(&self) -> Option<&TiebaResolver> {
         self.platforms.iter().find_map(Platform::as_tieba)
     }
 
+    pub fn tiktok(&self) -> Option<&TikTokResolver> {
+        self.platforms.iter().find_map(Platform::as_tiktok)
+    }
+
     pub fn toutiao(&self) -> Option<&ToutiaoResolver> {
         self.platforms.iter().find_map(Platform::as_toutiao)
+    }
+
+    pub fn twitter(&self) -> Option<&TwitterResolver> {
+        self.platforms.iter().find_map(Platform::as_twitter)
     }
 
     pub fn weibo(&self) -> Option<&WeiboResolver> {
@@ -363,15 +437,21 @@ mod tests {
     #[test]
     fn new_registers_every_default_platform_in_order() {
         let hub = Mogu::new("hy_user=test; token=test").unwrap();
+        assert!(hub.bangumi().is_some());
         assert!(hub.bilibili().is_some());
         assert!(hub.coolapk().is_some());
+        assert!(hub.douban().is_some());
         assert!(hub.douyin().is_some());
         assert!(hub.facebook().is_some());
         assert!(hub.jandan().is_some());
+        assert!(hub.kuaishou().is_some());
         assert!(hub.pipix().is_some());
         assert!(hub.snapchat().is_some());
+        assert!(hub.threads().is_some());
         assert!(hub.tieba().is_some());
+        assert!(hub.tiktok().is_some());
         assert!(hub.toutiao().is_some());
+        assert!(hub.twitter().is_some());
         assert!(hub.weibo().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());

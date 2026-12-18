@@ -8,12 +8,20 @@ pub mod model;
 pub mod platforms;
 pub mod url;
 
+pub mod bangumi {
+    pub use crate::platforms::bangumi::*;
+}
+
 pub mod bilibili {
     pub use crate::platforms::bilibili::*;
 }
 
 pub mod coolapk {
     pub use crate::platforms::coolapk::*;
+}
+
+pub mod douban {
+    pub use crate::platforms::douban::*;
 }
 
 pub mod douyin {
@@ -28,6 +36,10 @@ pub mod jandan {
     pub use crate::platforms::jandan::*;
 }
 
+pub mod kuaishou {
+    pub use crate::platforms::kuaishou::*;
+}
+
 pub mod pipix {
     pub use crate::platforms::pipix::*;
 }
@@ -36,12 +48,24 @@ pub mod snapchat {
     pub use crate::platforms::snapchat::*;
 }
 
+pub mod threads {
+    pub use crate::platforms::threads::*;
+}
+
 pub mod tieba {
     pub use crate::platforms::tieba::*;
 }
 
+pub mod tiktok {
+    pub use crate::platforms::tiktok::*;
+}
+
 pub mod toutiao {
     pub use crate::platforms::toutiao::*;
+}
+
+pub mod twitter {
+    pub use crate::platforms::twitter::*;
 }
 
 pub mod weibo {
@@ -86,8 +110,10 @@ pub use platforms::weixin_article::REVIEWED_WEIXIN_ARTICLE_MEDIA_HOSTS;
 pub use platforms::weixin_channels::REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS;
 pub use platforms::zuiyou::REVIEWED_ZUIYOU_MEDIA_HOSTS;
 pub use platforms::{
-    BilibiliResolver, CoolapkResolver, DouyinResolver, FacebookResolver, JandanResolver,
-    PLATFORM_SPECS, PipixResolver, Platform, PlatformResolver, PlatformSpec, ResolverOptions,
-    SnapchatResolver, TiebaResolver, ToutiaoResolver, WeiboResolver, WeixinArticleResolver,
-    WeixinChannelsResolver, YouTubeResolver, ZuiyouResolver, platform_spec, validate_proxy_url,
+    BangumiResolver, BilibiliResolver, CoolapkResolver, DoubanResolver, DouyinResolver,
+    FacebookResolver, JandanResolver, KuaishouResolver, PLATFORM_SPECS, PipixResolver, Platform,
+    PlatformResolver, PlatformSpec, ResolverOptions, SnapchatResolver, ThreadsResolver,
+    TiebaResolver, TikTokResolver, ToutiaoResolver, TwitterResolver, WeiboResolver,
+    WeixinArticleResolver, WeixinChannelsResolver, YouTubeResolver, ZuiyouResolver, platform_spec,
+    validate_proxy_url,
 };

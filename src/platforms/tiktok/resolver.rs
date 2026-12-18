@@ -1,0 +1,216 @@
+//! Network orchestration for TikTok videos and photo slideshows.
+
+use std::{fmt, time::Duration};
+
+use reqwest::{
+    Client, StatusCode,
+    header::{ACCEPT, ACCEPT_LANGUAGE, COOKIE, LOCATION, REFERER, USER_AGENT},
+};
+use url::Url;
+
+use crate::{
+    Error, PlatformId, ResolvedPost, Result,
+    auth::{CookieCredential, CredentialStatus, assess_cookie_for_platform},
+    media::{YtDlpConfig, ytdlp},
+    platforms::{
+        PlatformResolver, PlatformSpec,
+        util::{
+            DEFAULT_RESOLVE_TIMEOUT, ResolverOptions, map_network_error, read_body_limited,
+            resolve_with_timeout, resolver_http_client_with_proxy,
+        },
+    },
+};
+
+use super::{
+    SPEC, extract_share_url,
+    hosts::USER_AGENT_VALUE,
+    parse::{build_post_from_universal, build_post_from_ytdlp, extract_universal_data},
+    share::{extract_item_id, is_allowed_tiktok_host, is_short_link},
+};
+
+const MAX_HTML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 8;
+
+#[derive(Clone)]
+pub struct TikTokResolver {
+    client: Client,
+    timeout: Duration,
+    proxy: Option<Url>,
+    cookie: Option<CookieCredential>,
+}
+
+impl fmt::Debug for TikTokResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TikTokResolver")
+            .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
+            .field("has_cookie", &self.cookie.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl TikTokResolver {
+    pub fn new() -> Result<Self> {
+        Self::with_options(ResolverOptions::default())
+    }
+
+    pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
+        let cred = CookieCredential::new(cookie)
+            .ok_or_else(|| Error::Config("TIKTOK_COOKIE 不能為空".into()))?;
+        Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
+    }
+
+    pub fn with_options(options: ResolverOptions) -> Result<Self> {
+        let timeout = options.timeout.unwrap_or(DEFAULT_RESOLVE_TIMEOUT);
+        let client = resolver_http_client_with_proxy(
+            timeout,
+            options.proxy.as_ref(),
+            "無法初始化 TikTok HTTP 用戶端",
+        )?;
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+            cookie: options.cookie,
+        })
+    }
+
+    pub fn credential_status(&self) -> CredentialStatus {
+        assess_cookie_for_platform(
+            PlatformId::Tiktok,
+            self.cookie.as_ref().map(CookieCredential::as_str),
+        )
+    }
+
+    pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
+        let url = extract_share_url(input)?;
+        self.resolve_url(&url).await
+    }
+
+    pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        let url = extract_share_url(url.as_str())?;
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_normalized(&url),
+            "TikTok 解析逾時",
+        )
+        .await
+    }
+
+    async fn resolve_normalized(&self, url: &Url) -> Result<ResolvedPost> {
+        let resolved = if is_short_link(url) {
+            self.expand_short_link(url).await?
+        } else {
+            url.clone()
+        };
+        let aweme_id = extract_item_id(&resolved).ok_or(Error::UnsupportedUrl)?;
+
+        match self.resolve_from_html(&aweme_id).await {
+            Ok(post) => Ok(post),
+            Err(primary_error) => {
+                if matches!(primary_error, Error::NotFound | Error::LoginRequired) {
+                    return Err(primary_error);
+                }
+                let config = YtDlpConfig::new()
+                    .with_metadata_timeout(self.timeout)
+                    .with_proxy(self.proxy.clone())
+                    .with_cookie_header(
+                        self.cookie.as_ref().map(CookieCredential::as_str),
+                        "tiktok.com",
+                    );
+                let info = ytdlp::fetch_info(&resolved, &config)
+                    .await
+                    .map_err(|_| primary_error)?;
+                build_post_from_ytdlp(&resolved, info)
+            }
+        }
+    }
+
+    async fn resolve_from_html(&self, aweme_id: &str) -> Result<ResolvedPost> {
+        // Photo posts also expose webapp.video-detail on the `/video/` route.
+        let page_url = Url::parse(&format!("https://www.tiktok.com/@_/video/{aweme_id}"))
+            .map_err(|_| Error::UpstreamChanged)?;
+        let mut req = self
+            .client
+            .get(page_url)
+            .header(USER_AGENT, USER_AGENT_VALUE)
+            .header(
+                ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header(ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(REFERER, "https://www.tiktok.com/");
+        if let Some(cookie) = &self.cookie {
+            req = req.header(COOKIE, cookie.as_str());
+        }
+        let response = req.send().await.map_err(|error| {
+            map_network_error(&error, "TikTok 頁面請求逾時", "TikTok 頁面請求失敗")
+        })?;
+        if response.url().path() == "/login" {
+            return Err(Error::LoginRequired);
+        }
+        match response.status() {
+            StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
+            StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
+            status if !status.is_success() => {
+                return Err(Error::Network(format!(
+                    "TikTok 頁面 HTTP {}",
+                    status.as_u16()
+                )));
+            }
+            _ => {}
+        }
+        let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
+            map_network_error(error, "讀取 TikTok 頁面逾時", "讀取 TikTok 頁面失敗")
+        })
+        .await?;
+        let html = String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged)?;
+        let scope = extract_universal_data(&html).ok_or(Error::UpstreamChanged)?;
+        build_post_from_universal(aweme_id, &scope)
+    }
+
+    async fn expand_short_link(&self, url: &Url) -> Result<Url> {
+        let mut current = url.clone();
+        for _ in 0..MAX_REDIRECTS {
+            if !is_allowed_tiktok_host(&current) {
+                return Err(Error::Network("TikTok 短網址重新導向至未允許的主機".into()));
+            }
+            let response = self
+                .client
+                .get(current.clone())
+                .header(USER_AGENT, USER_AGENT_VALUE)
+                .send()
+                .await
+                .map_err(|error| {
+                    map_network_error(&error, "TikTok 短網址請求逾時", "TikTok 短網址請求失敗")
+                })?;
+            if !response.status().is_redirection() {
+                return Ok(response.url().clone());
+            }
+            let location = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or(Error::UpstreamChanged)?;
+            current = current.join(location).map_err(|_| Error::UpstreamChanged)?;
+            if current.scheme() == "http" {
+                let _ = current.set_scheme("https");
+            }
+            if extract_item_id(&current).is_some() {
+                return Ok(current);
+            }
+        }
+        Err(Error::Network("TikTok 短網址重新導向次數過多".into()))
+    }
+}
+
+impl PlatformResolver for TikTokResolver {
+    fn spec(&self) -> &'static PlatformSpec {
+        &SPEC
+    }
+
+    async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        Self::resolve_url(self, url).await
+    }
+}

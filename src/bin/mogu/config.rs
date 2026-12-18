@@ -264,6 +264,9 @@ pub fn build_kit_with_overrides(
         };
 
     let mut builder = MoguBuilder::new();
+    builder = builder.platform(mogu::Platform::Bangumi(
+        mogu::BangumiResolver::with_options(options_for(PlatformId::Bangumi, None)?)?,
+    ));
     builder = builder.platform(mogu::Platform::Bilibili(
         mogu::BilibiliResolver::with_options(options_for(
             PlatformId::Bilibili,
@@ -273,6 +276,9 @@ pub fn build_kit_with_overrides(
     builder = builder.platform(mogu::Platform::Coolapk(
         mogu::CoolapkResolver::with_options(options_for(PlatformId::Coolapk, None)?)?,
     ));
+    builder = builder.platform(mogu::Platform::Douban(mogu::DoubanResolver::with_options(
+        options_for(PlatformId::Douban, Some("DOUBAN_COOKIE"))?,
+    )?));
     builder = builder.platform(mogu::Platform::Douyin(mogu::DouyinResolver::with_options(
         options_for(PlatformId::Douyin, Some("DOUYIN_COOKIE"))?,
     )?));
@@ -282,17 +288,38 @@ pub fn build_kit_with_overrides(
     builder = builder.platform(mogu::Platform::Jandan(mogu::JandanResolver::with_options(
         options_for(PlatformId::Jandan, None)?,
     )?));
+    builder = builder.platform(mogu::Platform::Kuaishou(
+        mogu::KuaishouResolver::with_options(options_for(
+            PlatformId::Kuaishou,
+            Some("KUAISHOU_COOKIE"),
+        )?)?,
+    ));
     builder = builder.platform(mogu::Platform::Pipix(mogu::PipixResolver::with_options(
         options_for(PlatformId::Pipix, None)?,
     )?));
     builder = builder.platform(mogu::Platform::Snapchat(
         mogu::SnapchatResolver::with_options(options_for(PlatformId::Snapchat, None)?)?,
     ));
+    builder = builder.platform(mogu::Platform::Threads(
+        mogu::ThreadsResolver::with_options(options_for(
+            PlatformId::Threads,
+            Some("THREADS_COOKIE"),
+        )?)?,
+    ));
     builder = builder.platform(mogu::Platform::Tieba(mogu::TiebaResolver::with_options(
         options_for(PlatformId::Tieba, None)?,
     )?));
+    builder = builder.platform(mogu::Platform::Tiktok(mogu::TikTokResolver::with_options(
+        options_for(PlatformId::Tiktok, Some("TIKTOK_COOKIE"))?,
+    )?));
     builder = builder.platform(mogu::Platform::Toutiao(
         mogu::ToutiaoResolver::with_options(options_for(PlatformId::Toutiao, None)?)?,
+    ));
+    builder = builder.platform(mogu::Platform::Twitter(
+        mogu::TwitterResolver::with_options(options_for(
+            PlatformId::Twitter,
+            Some("TWITTER_COOKIE"),
+        )?)?,
     ));
     builder = builder.platform(mogu::Platform::Weibo(mogu::WeiboResolver::with_options(
         options_for(PlatformId::Weibo, None)?,

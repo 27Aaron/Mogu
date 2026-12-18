@@ -9,15 +9,21 @@ use crate::{
     media::{DecryptFn, DownloadRequestIdentity},
 };
 
+pub mod bangumi;
 pub mod bilibili;
 pub mod coolapk;
+pub mod douban;
 pub mod douyin;
 pub mod facebook;
 pub mod jandan;
+pub mod kuaishou;
 pub mod pipix;
 pub mod snapchat;
+pub mod threads;
 pub mod tieba;
+pub mod tiktok;
 pub mod toutiao;
+pub mod twitter;
 pub(crate) mod util;
 pub mod weibo;
 pub mod weixin_article;
@@ -25,15 +31,21 @@ pub mod weixin_channels;
 pub mod youtube;
 pub mod zuiyou;
 
+pub use bangumi::BangumiResolver;
 pub use bilibili::BilibiliResolver;
 pub use coolapk::CoolapkResolver;
+pub use douban::DoubanResolver;
 pub use douyin::DouyinResolver;
 pub use facebook::FacebookResolver;
 pub use jandan::JandanResolver;
+pub use kuaishou::KuaishouResolver;
 pub use pipix::PipixResolver;
 pub use snapchat::SnapchatResolver;
+pub use threads::ThreadsResolver;
 pub use tieba::TiebaResolver;
+pub use tiktok::TikTokResolver;
 pub use toutiao::ToutiaoResolver;
+pub use twitter::TwitterResolver;
 pub use util::{ResolverOptions, validate_proxy_url};
 pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
@@ -110,15 +122,21 @@ impl std::fmt::Debug for PlatformSpec {
 
 /// Registration order used for share-text matching.
 pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
+    &bangumi::SPEC,
     &bilibili::SPEC,
     &coolapk::SPEC,
+    &douban::SPEC,
     &douyin::SPEC,
     &facebook::SPEC,
     &jandan::SPEC,
+    &kuaishou::SPEC,
     &pipix::SPEC,
     &snapchat::SPEC,
+    &threads::SPEC,
     &tieba::SPEC,
+    &tiktok::SPEC,
     &toutiao::SPEC,
+    &twitter::SPEC,
     &weibo::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
@@ -129,15 +147,21 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
 /// Returns the registered spec for a stable platform id.
 pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
     match id {
+        PlatformId::Bangumi => &bangumi::SPEC,
         PlatformId::Bilibili => &bilibili::SPEC,
         PlatformId::Coolapk => &coolapk::SPEC,
+        PlatformId::Douban => &douban::SPEC,
         PlatformId::Douyin => &douyin::SPEC,
         PlatformId::Facebook => &facebook::SPEC,
         PlatformId::Jandan => &jandan::SPEC,
+        PlatformId::Kuaishou => &kuaishou::SPEC,
         PlatformId::Pipix => &pipix::SPEC,
         PlatformId::Snapchat => &snapchat::SPEC,
+        PlatformId::Threads => &threads::SPEC,
         PlatformId::Tieba => &tieba::SPEC,
+        PlatformId::Tiktok => &tiktok::SPEC,
         PlatformId::Toutiao => &toutiao::SPEC,
+        PlatformId::Twitter => &twitter::SPEC,
         PlatformId::Weibo => &weibo::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
@@ -171,15 +195,21 @@ pub trait PlatformResolver: Sync {
 
 #[derive(Debug, Clone)]
 pub enum Platform {
+    Bangumi(BangumiResolver),
     Bilibili(BilibiliResolver),
     Coolapk(CoolapkResolver),
+    Douban(DoubanResolver),
     Douyin(DouyinResolver),
     Facebook(FacebookResolver),
     Jandan(JandanResolver),
+    Kuaishou(KuaishouResolver),
     Pipix(PipixResolver),
     Snapchat(SnapchatResolver),
+    Threads(ThreadsResolver),
     Tieba(TiebaResolver),
+    Tiktok(TikTokResolver),
     Toutiao(ToutiaoResolver),
+    Twitter(TwitterResolver),
     Weibo(WeiboResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
@@ -190,15 +220,21 @@ pub enum Platform {
 impl Platform {
     pub fn spec(&self) -> &'static PlatformSpec {
         match self {
+            Self::Bangumi(resolver) => resolver.spec(),
             Self::Bilibili(resolver) => resolver.spec(),
             Self::Coolapk(resolver) => resolver.spec(),
+            Self::Douban(resolver) => resolver.spec(),
             Self::Douyin(resolver) => resolver.spec(),
             Self::Facebook(resolver) => resolver.spec(),
             Self::Jandan(resolver) => resolver.spec(),
+            Self::Kuaishou(resolver) => resolver.spec(),
             Self::Pipix(resolver) => resolver.spec(),
             Self::Snapchat(resolver) => resolver.spec(),
+            Self::Threads(resolver) => resolver.spec(),
             Self::Tieba(resolver) => resolver.spec(),
+            Self::Tiktok(resolver) => resolver.spec(),
             Self::Toutiao(resolver) => resolver.spec(),
+            Self::Twitter(resolver) => resolver.spec(),
             Self::Weibo(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
@@ -227,15 +263,21 @@ impl Platform {
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
         match self {
+            Self::Bangumi(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Coolapk(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Douban(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Facebook(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Kuaishou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Snapchat(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Threads(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Tiktok(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Toutiao(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Twitter(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Weibo(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
@@ -246,20 +288,33 @@ impl Platform {
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         match self {
+            Self::Bangumi(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Bilibili(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Coolapk(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Douban(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Douyin(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Facebook(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Jandan(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Kuaishou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Pipix(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Snapchat(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Threads(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Tieba(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Tiktok(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Toutiao(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Twitter(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Weibo(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Youtube(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+        }
+    }
+
+    pub fn as_bangumi(&self) -> Option<&BangumiResolver> {
+        match self {
+            Self::Bangumi(resolver) => Some(resolver),
+            _ => None,
         }
     }
 
@@ -273,6 +328,13 @@ impl Platform {
     pub fn as_coolapk(&self) -> Option<&CoolapkResolver> {
         match self {
             Self::Coolapk(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_douban(&self) -> Option<&DoubanResolver> {
+        match self {
+            Self::Douban(resolver) => Some(resolver),
             _ => None,
         }
     }
@@ -298,6 +360,13 @@ impl Platform {
         }
     }
 
+    pub fn as_kuaishou(&self) -> Option<&KuaishouResolver> {
+        match self {
+            Self::Kuaishou(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_pipix(&self) -> Option<&PipixResolver> {
         match self {
             Self::Pipix(resolver) => Some(resolver),
@@ -312,6 +381,13 @@ impl Platform {
         }
     }
 
+    pub fn as_threads(&self) -> Option<&ThreadsResolver> {
+        match self {
+            Self::Threads(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_tieba(&self) -> Option<&TiebaResolver> {
         match self {
             Self::Tieba(resolver) => Some(resolver),
@@ -319,9 +395,23 @@ impl Platform {
         }
     }
 
+    pub fn as_tiktok(&self) -> Option<&TikTokResolver> {
+        match self {
+            Self::Tiktok(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_toutiao(&self) -> Option<&ToutiaoResolver> {
         match self {
             Self::Toutiao(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_twitter(&self) -> Option<&TwitterResolver> {
+        match self {
+            Self::Twitter(resolver) => Some(resolver),
             _ => None,
         }
     }

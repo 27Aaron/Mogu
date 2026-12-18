@@ -16,15 +16,21 @@
 
 | 平台 | ID | 內容 | 說明 |
 | --- | --- | --- | --- |
+| Bangumi | `bangumi` | 討論 / 日誌 + Markdown | 公開 API（`next.bgm.tv`），支援 BBCode 轉換 |
 | 嗶哩嗶哩 | `bilibili` | 影片 / 動態 / 音訊 / 國際版 | QR 碼登入可解鎖更高畫質 |
 | 酷安 | `coolapk` | 圖片集 / 純文字 + Markdown | 公開網頁；部分動態需要 `shareKey` |
+| 豆瓣 | `douban` | 小組話題（影片 / 圖片 / 動圖 / Markdown） | Rexxar API；可選 `DOUBAN_COOKIE` |
 | 抖音 | `douyin` | 影片 / 圖片集 / 實況照片 | 簽名行動端 API + 網頁回退 |
 | Facebook | `facebook` | 影片 / Reels | 透過 `yt-dlp` 解析與下載；無需登入 |
 | 煎蛋 | `jandan` | 圖片集 / 純文字 + Markdown | 公開文章頁，無需登入 |
+| 快手 | `kuaishou` | 短影片 / 圖集 | 網頁狀態 + GraphQL 回退；可選 `KUAISHOU_COOKIE` |
 | 皮皮蝦 | `pipix` | 影片 / 圖片集 / 純文字 | 公開頁面，無需登入 |
 | Snapchat | `snapchat` | Spotlight / 使用者影片 | 透過 `yt-dlp` 解析與下載；無需登入 |
+| Threads | `threads` | 貼文 / 輪播圖影 / 純文字 | GraphQL API；可選 `THREADS_COOKIE` |
 | 貼吧 | `tieba` | 影片 / 圖片集 / 純文字 + Markdown | 公開帖子頁，無需登入 |
+| TikTok | `tiktok` | 影片 / 圖集輪播 | 網頁解析 + `yt-dlp` 回退；可選 `TIKTOK_COOKIE` |
 | 今日頭條 | `toutiao` | 文章 / 影片 / 微頭條 | 公開頁面，無需登入 |
+| X (Twitter) | `twitter` | 推文 / 影片 / GIF / X 長文 | GraphQL API；可選 `TWITTER_COOKIE` |
 | 微博 | `weibo` | 影片 / 圖片集 / 實況照片 / GIF / 純文字 | 公開 API，匿名存取 |
 | 微信公眾號文章 | `weixin_article` | 文章 / 圖文（小綠書）/ 純文字 + Markdown | 公開文章頁，無需登入 |
 | 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE`（支援 QR 碼登入） |

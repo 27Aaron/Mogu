@@ -19,24 +19,36 @@ pub(crate) fn format_title(title: Option<&str>, fallback: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlatformId {
+    #[serde(rename = "bangumi")]
+    Bangumi,
     #[serde(rename = "bilibili")]
     Bilibili,
     #[serde(rename = "coolapk")]
     Coolapk,
+    #[serde(rename = "douban")]
+    Douban,
     #[serde(rename = "douyin")]
     Douyin,
     #[serde(rename = "facebook")]
     Facebook,
     #[serde(rename = "jandan")]
     Jandan,
+    #[serde(rename = "kuaishou")]
+    Kuaishou,
     #[serde(rename = "pipix")]
     Pipix,
     #[serde(rename = "snapchat")]
     Snapchat,
+    #[serde(rename = "threads")]
+    Threads,
     #[serde(rename = "tieba")]
     Tieba,
+    #[serde(rename = "tiktok")]
+    Tiktok,
     #[serde(rename = "toutiao")]
     Toutiao,
+    #[serde(rename = "twitter")]
+    Twitter,
     #[serde(rename = "weibo")]
     Weibo,
     #[serde(rename = "weixin_article", alias = "wechat_article")]
@@ -50,16 +62,22 @@ pub enum PlatformId {
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 20] = [
+        Self::Bangumi,
         Self::Bilibili,
         Self::Coolapk,
+        Self::Douban,
         Self::Douyin,
         Self::Facebook,
         Self::Jandan,
+        Self::Kuaishou,
         Self::Pipix,
         Self::Snapchat,
+        Self::Threads,
         Self::Tieba,
+        Self::Tiktok,
         Self::Toutiao,
+        Self::Twitter,
         Self::Weibo,
         Self::WeixinArticle,
         Self::WeixinChannels,
@@ -69,15 +87,21 @@ impl PlatformId {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Bangumi => "bangumi",
             Self::Bilibili => "bilibili",
             Self::Coolapk => "coolapk",
+            Self::Douban => "douban",
             Self::Douyin => "douyin",
             Self::Facebook => "facebook",
             Self::Jandan => "jandan",
+            Self::Kuaishou => "kuaishou",
             Self::Pipix => "pipix",
             Self::Snapchat => "snapchat",
+            Self::Threads => "threads",
             Self::Tieba => "tieba",
+            Self::Tiktok => "tiktok",
             Self::Toutiao => "toutiao",
+            Self::Twitter => "twitter",
             Self::Weibo => "weibo",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
@@ -89,15 +113,21 @@ impl PlatformId {
     /// Filename prefix such as `WeixinChannels` or `Douyin`.
     pub const fn file_prefix(self) -> &'static str {
         match self {
+            Self::Bangumi => "Bangumi",
             Self::Bilibili => "Bilibili",
             Self::Coolapk => "Coolapk",
+            Self::Douban => "Douban",
             Self::Douyin => "Douyin",
             Self::Facebook => "Facebook",
             Self::Jandan => "Jandan",
+            Self::Kuaishou => "Kuaishou",
             Self::Pipix => "Pipix",
             Self::Snapchat => "Snapchat",
+            Self::Threads => "Threads",
             Self::Tieba => "Tieba",
+            Self::Tiktok => "TikTok",
             Self::Toutiao => "Toutiao",
+            Self::Twitter => "Twitter",
             Self::Weibo => "Weibo",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
@@ -108,15 +138,21 @@ impl PlatformId {
 
     pub const fn display_name(self) -> &'static str {
         match self {
+            Self::Bangumi => "Bangumi",
             Self::Bilibili => "嗶哩嗶哩",
             Self::Coolapk => "酷安",
+            Self::Douban => "豆瓣",
             Self::Douyin => "抖音",
             Self::Facebook => "Facebook",
             Self::Jandan => "煎蛋",
+            Self::Kuaishou => "快手",
             Self::Pipix => "皮皮蝦",
             Self::Snapchat => "Snapchat",
+            Self::Threads => "Threads",
             Self::Tieba => "貼吧",
+            Self::Tiktok => "TikTok",
             Self::Toutiao => "今日頭條",
+            Self::Twitter => "X (Twitter)",
             Self::Weibo => "微博",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
@@ -127,15 +163,21 @@ impl PlatformId {
 
     pub const fn default_title(self) -> &'static str {
         match self {
+            Self::Bangumi => "Bangumi 內容",
             Self::Bilibili => "嗶哩嗶哩影片",
             Self::Coolapk => "酷安動態",
+            Self::Douban => "豆瓣話題",
             Self::Douyin => "抖音影片",
             Self::Facebook => "Facebook 影片",
             Self::Jandan => "煎蛋文章",
+            Self::Kuaishou => "快手作品",
             Self::Pipix => "皮皮蝦影片",
             Self::Snapchat => "Snapchat 影片",
+            Self::Threads => "Threads 貼文",
             Self::Tieba => "貼吧帖子",
+            Self::Tiktok => "TikTok 影片",
             Self::Toutiao => "今日頭條內容",
+            Self::Twitter => "X 貼文",
             Self::Weibo => "微博動態",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
@@ -146,15 +188,21 @@ impl PlatformId {
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "bangumi" | "bgm" => Some(Self::Bangumi),
             "bilibili" => Some(Self::Bilibili),
             "coolapk" => Some(Self::Coolapk),
+            "douban" => Some(Self::Douban),
             "douyin" => Some(Self::Douyin),
             "facebook" | "fb" => Some(Self::Facebook),
             "jandan" => Some(Self::Jandan),
+            "kuaishou" | "ks" => Some(Self::Kuaishou),
             "pipix" => Some(Self::Pipix),
             "snapchat" => Some(Self::Snapchat),
+            "threads" => Some(Self::Threads),
             "tieba" => Some(Self::Tieba),
+            "tiktok" => Some(Self::Tiktok),
             "toutiao" => Some(Self::Toutiao),
+            "twitter" | "x" => Some(Self::Twitter),
             "weibo" => Some(Self::Weibo),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),

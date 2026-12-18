@@ -16,15 +16,21 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 
 | Platform | ID | Content | Notes |
 | --- | --- | --- | --- |
+| Bangumi | `bangumi` | Topics / blogs + Markdown | Public API (`next.bgm.tv`); BBCode conversion |
 | Bilibili | `bilibili` | Video / dynamics / audio / bilibili.tv | QR login unlocks higher quality |
 | Coolapk | `coolapk` | Image sets / text + Markdown | Public web page; some posts need `shareKey` |
+| Douban | `douban` | Group topics (video / images / GIF / Markdown) | Rexxar API; optional `DOUBAN_COOKIE` |
 | Douyin | `douyin` | Video / image sets / LivePhoto | Signed mobile API + HTML fallback |
 | Facebook | `facebook` | Video / reels | Via `yt-dlp`; no login |
 | Jandan | `jandan` | Image sets / text + Markdown | Public article page; no login |
+| Kuaishou | `kuaishou` | Short videos / photo atlases | HTML state + GraphQL fallback; optional `KUAISHOU_COOKIE` |
 | Pipix | `pipix` | Video / image sets / text | Public page; no login |
 | Snapchat | `snapchat` | Spotlight / user videos | Via `yt-dlp`; no login |
+| Threads | `threads` | Posts / carousels / videos / text | GraphQL API; optional `THREADS_COOKIE` |
 | Tieba | `tieba` | Video / image sets / text + Markdown | Public thread page; no login |
+| TikTok | `tiktok` | Videos / photo slideshows | HTML rehydration + `yt-dlp` fallback; optional `TIKTOK_COOKIE` |
 | Toutiao | `toutiao` | Articles / video / micro-posts | Public page; no login |
+| X (Twitter) | `twitter` | Tweets / videos / GIFs / X Articles | GraphQL API; optional `TWITTER_COOKIE` |
 | Weibo | `weibo` | Video / image sets / LivePhoto / GIF / text | Public API; anonymous access |
 | Weixin Official Account articles | `weixin_article` | Articles / image notes / text + Markdown | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` (QR login) |
