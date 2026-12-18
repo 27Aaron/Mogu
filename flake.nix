@@ -40,8 +40,9 @@
                 cmake
                 pkg-config
 
-                # Media probing used by the library and live tests.
+                # External media tools used for probing, extraction, and remuxing.
                 ffmpeg-headless
+                yt-dlp
 
                 # TLS roots for cargo and the CLI.
                 cacert
