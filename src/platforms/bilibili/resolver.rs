@@ -19,8 +19,8 @@ use crate::{
     platforms::{
         PlatformResolver, PlatformSpec,
         util::{
-            DEFAULT_RESOLVE_TIMEOUT, map_network_error, read_body_limited, resolve_with_timeout,
-            resolver_http_client,
+            DEFAULT_RESOLVE_TIMEOUT, ResolverOptions, map_network_error, read_body_limited,
+            resolve_with_timeout, resolver_http_client_with_proxy,
         },
     },
     url::{CleanPolicy, clean_tracking_params},
@@ -71,7 +71,7 @@ impl std::fmt::Debug for BilibiliResolver {
 impl BilibiliResolver {
     /// Creates an anonymous resolver with public quality limits.
     pub fn new() -> Result<Self> {
-        Self::with_cookie_opt(None)
+        Self::with_options(ResolverOptions::default())
     }
 
     /// Creates a resolver with an optional Cookie header.
@@ -79,16 +79,21 @@ impl BilibiliResolver {
         let cookie = cookie.into();
         let cred = CookieCredential::new(cookie)
             .ok_or_else(|| Error::Config("BILIBILI_COOKIE 不能為空".into()))?;
-        Self::with_cookie_opt(Some(cred))
+        Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
-    fn with_cookie_opt(cookie: Option<CookieCredential>) -> Result<Self> {
-        let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "無法初始化嗶哩嗶哩 HTTP 用戶端")?;
+    /// Creates a resolver configured with optional proxy, cookie, and timeout.
+    pub fn with_options(options: ResolverOptions) -> Result<Self> {
+        let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
+        let client = resolver_http_client_with_proxy(
+            timeout,
+            options.proxy.as_ref(),
+            "無法初始化嗶哩嗶哩 HTTP 用戶端",
+        )?;
         Ok(Self {
             client,
             timeout,
-            cookie,
+            cookie: options.cookie,
             buvid: Arc::new(Mutex::new(None)),
         })
     }

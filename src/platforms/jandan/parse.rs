@@ -12,7 +12,7 @@ use url::Url;
 use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
-    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
     platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
@@ -27,10 +27,44 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
     let title = article_title(&document, container);
     let (content, image_urls) = article_body(container, &canonical_url);
     if image_urls.is_empty() {
-        return Err(Error::MediaUnavailable);
+        return ResolvedPost::new_rich_text(
+            PlatformId::Jandan,
+            post_id,
+            canonical_url,
+            title,
+            None,
+            content,
+            Vec::new(),
+        );
     }
 
     let cover_url = image_urls.first().cloned();
+    let has_gif = image_urls
+        .iter()
+        .any(|url| url.path().to_ascii_lowercase().ends_with(".gif"));
+    if has_gif {
+        let items = image_urls
+            .into_iter()
+            .map(|url| {
+                let is_gif = url.path().to_ascii_lowercase().ends_with(".gif");
+                let source = image_source(url);
+                if is_gif {
+                    MediaItem::Animation { source }
+                } else {
+                    MediaItem::Image { source }
+                }
+            })
+            .collect();
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Jandan,
+            post_id,
+            canonical_url,
+            title,
+            cover_url,
+            items,
+        )?;
+        return Ok(post.with_content(content));
+    }
     let images = image_urls.into_iter().map(image_source).collect::<Vec<_>>();
     let post = ResolvedPost::new_image_set(
         PlatformId::Jandan,

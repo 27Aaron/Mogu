@@ -144,6 +144,12 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
     if post.imgs.is_none() && videos.is_none() {
         return Err(Error::UpstreamChanged);
     }
+    let full_content = post
+        .content
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
     let title = post.content.as_deref().and_then(normalize_whitespace);
 
     let mut media = Vec::<MediaItem>::new();
@@ -221,7 +227,17 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
             });
         }
     }
+    let had_raw_media = !imgs.is_empty() || videos.is_some_and(|v| v.iter().next().is_some());
     if media.is_empty() {
+        if !malformed && !had_raw_media && full_content.is_some() {
+            return ResolvedPost::new_text(
+                PlatformId::Zuiyou,
+                pid,
+                canonical_url,
+                title,
+                full_content,
+            );
+        }
         return Err(if malformed {
             Error::UpstreamChanged
         } else {
@@ -281,7 +297,7 @@ pub(super) fn build_post(payload: &[u8], canonical_url: Url, pid: String) -> Res
         }
         (false, false) => return Err(Error::MediaUnavailable),
     };
-    Ok(post)
+    Ok(post.with_content(full_content))
 }
 
 fn image_url_from_urls(urls: Option<&Value>) -> Option<&str> {

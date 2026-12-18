@@ -6,7 +6,9 @@ use htmd::{
     HtmlToMarkdown,
     element_handler::{Element, HandlerResult, Handlers},
 };
+use regex::Regex;
 use scraper::{ElementRef, Html, Selector};
+use serde_json::{Map, Value};
 use url::Url;
 
 use crate::{
@@ -26,6 +28,8 @@ static TITLE_SELECTOR: LazyLock<Selector> = LazyLock::new(|| {
 });
 static META_SELECTOR: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("meta").expect("constant meta selector must compile"));
+static SCRIPT_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("script").expect("constant script selector must compile"));
 static CONTENT_SELECTORS: [LazyLock<Selector>; 2] = [
     LazyLock::new(|| {
         Selector::parse("#js_content").expect("constant content selector must compile")
@@ -34,6 +38,14 @@ static CONTENT_SELECTORS: [LazyLock<Selector>; 2] = [
         Selector::parse(".rich_media_content").expect("constant content selector must compile")
     }),
 ];
+static HTML_TAG_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"</?[a-zA-Z][^>]*>").expect("constant tag regex"));
+static HTML_BR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").expect("constant br regex"));
+
+const CGI_DATA_MARKER: &str = "cgiDataNew";
+const MAX_JS_PARSE_DEPTH: usize = 64;
+const MAX_JS_PARSE_BYTES: usize = 1024 * 1024;
 
 // Upstream Weixin renders these notices in Simplified Chinese. The literals
 // below are matched verbatim against live pages, so they must not be
@@ -61,6 +73,14 @@ const UNAVAILABLE_MARKERS: &[&str] = &[
 pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Result<ResolvedPost> {
     let document = Html::parse_document(html);
 
+    // Check `window.cgiDataNew` for non-article formats (image notes `item_show_type = 8`
+    // and pure-text posts `item_show_type = 10`) before falling back to article DOM.
+    if let Some(cgi_data) = extract_cgi_data(&document)
+        && let Some(post) = build_from_cgi_data(&cgi_data, &canonical_url, &post_id)?
+    {
+        return Ok(post);
+    }
+
     // A missing content container means the page is not a normal article. Check
     // explicit upstream messages before reporting a structural change.
     let Some(container) = find_content_container(&document) else {
@@ -85,6 +105,17 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
         // Some pages keep an empty content container next to an explicit
         // upstream notice; the notice is the more accurate answer.
         check_page_state(html)?;
+        if content.is_some() {
+            return ResolvedPost::new_rich_text(
+                PlatformId::WeixinArticle,
+                post_id,
+                canonical_url,
+                title,
+                cover_url,
+                content,
+                Vec::new(),
+            );
+        }
         return Err(Error::MediaUnavailable);
     }
 
@@ -97,6 +128,360 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
         images,
     )?;
     Ok(post.with_content(content))
+}
+
+fn build_from_cgi_data(
+    data: &Value,
+    canonical_url: &Url,
+    post_id: &str,
+) -> Result<Option<ResolvedPost>> {
+    let show_type = data.get("item_show_type").and_then(value_as_i64);
+    match show_type {
+        // Image note ("small green book" / picture message).
+        Some(8) => {
+            let title = data
+                .get("title")
+                .and_then(Value::as_str)
+                .and_then(normalize_whitespace);
+            let text = data
+                .get("content_noencode")
+                .and_then(Value::as_str)
+                .and_then(clean_inline_html_text);
+            let mut photos = Vec::new();
+            if let Some(entries) = data.get("picture_page_info_list").and_then(Value::as_array) {
+                for entry in entries {
+                    let raw = entry
+                        .pointer("/watermark_info/cdn_url")
+                        .and_then(Value::as_str)
+                        .or_else(|| entry.get("cdn_url").and_then(Value::as_str));
+                    if let Some(url) = raw.and_then(reviewed_media_url)
+                        && !photos.iter().any(|existing: &Url| existing == &url)
+                    {
+                        photos.push(url);
+                    }
+                }
+            }
+            if photos.is_empty() {
+                return Ok(Some(ResolvedPost::new_text(
+                    PlatformId::WeixinArticle,
+                    post_id,
+                    canonical_url.clone(),
+                    title,
+                    text,
+                )?));
+            }
+            let cover_url = photos.first().cloned();
+            let sources = photos.into_iter().map(image_source).collect::<Vec<_>>();
+            let post = ResolvedPost::new_image_set(
+                PlatformId::WeixinArticle,
+                post_id,
+                canonical_url.clone(),
+                title,
+                cover_url,
+                sources,
+            )?;
+            Ok(Some(post.with_content(text)))
+        }
+        // Pure-text post.
+        Some(10) => {
+            let text = data
+                .pointer("/text_page_info/content_noencode")
+                .and_then(Value::as_str)
+                .or_else(|| data.get("content_noencode").and_then(Value::as_str))
+                .and_then(clean_inline_html_text);
+            let title = data
+                .get("title")
+                .and_then(Value::as_str)
+                .and_then(normalize_whitespace);
+            Ok(Some(ResolvedPost::new_text(
+                PlatformId::WeixinArticle,
+                post_id,
+                canonical_url.clone(),
+                title,
+                text,
+            )?))
+        }
+        // Standard article (`0`) or unknown: defer to the DOM parser.
+        _ => Ok(None),
+    }
+}
+
+fn value_as_i64(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn clean_inline_html_text(raw: &str) -> Option<String> {
+    let decoded = decode_basic_html_entities(raw);
+    let with_newlines = HTML_BR_RE.replace_all(&decoded, "\n");
+    let stripped = HTML_TAG_RE.replace_all(&with_newlines, "");
+    let decoded_again = decode_basic_html_entities(&stripped);
+    let trimmed = decoded_again.trim().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn decode_basic_html_entities(input: &str) -> String {
+    input
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn extract_cgi_data(document: &Html) -> Option<Value> {
+    for script in document.select(&SCRIPT_SELECTOR) {
+        let text = script.text().collect::<String>();
+        let Some(pos) = text.find(CGI_DATA_MARKER) else {
+            continue;
+        };
+        let rest = &text[pos + CGI_DATA_MARKER.len()..];
+        let Some(brace_idx) = rest.find('{') else {
+            continue;
+        };
+        let slice = &rest[brace_idx..];
+        if slice.len() > MAX_JS_PARSE_BYTES {
+            continue;
+        }
+        let mut parser = JsObjectParser::new(slice);
+        if let Some(value) = parser.parse_value(0) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Minimal bounded parser for Weixin's inline JS object literal (`window.cgiDataNew`),
+/// supporting unquoted keys, single-quoted strings, trailing commas, and `'8' * 1` coercions.
+struct JsObjectParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsObjectParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws_and_comments(&mut self) {
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b.is_ascii_whitespace() {
+                self.pos += 1;
+            } else if b == b'/' && self.bytes.get(self.pos + 1) == Some(&b'/') {
+                self.pos += 2;
+                while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+                    self.pos += 1;
+                }
+            } else if b == b'/' && self.bytes.get(self.pos + 1) == Some(&b'*') {
+                self.pos += 2;
+                while self.pos + 1 < self.bytes.len()
+                    && !(self.bytes[self.pos] == b'*' && self.bytes[self.pos + 1] == b'/')
+                {
+                    self.pos += 1;
+                }
+                self.pos = (self.pos + 2).min(self.bytes.len());
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Option<Value> {
+        if depth > MAX_JS_PARSE_DEPTH {
+            return None;
+        }
+        self.skip_ws_and_comments();
+        let value = match self.peek()? {
+            b'{' => self.parse_object(depth + 1)?,
+            b'[' => self.parse_array(depth + 1)?,
+            b'\'' | b'"' => Value::String(self.parse_string()?),
+            b'-' | b'0'..=b'9' => self.parse_number()?,
+            _ => self.parse_keyword()?,
+        };
+        // Handle JS implicit integer coercion such as `'8' * 1`.
+        let saved = self.pos;
+        self.skip_ws_and_comments();
+        if self.peek() == Some(b'*') {
+            self.pos += 1;
+            self.skip_ws_and_comments();
+            if self.peek() == Some(b'1')
+                && !self
+                    .bytes
+                    .get(self.pos + 1)
+                    .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
+            {
+                self.pos += 1;
+                if let Some(n) = value_as_i64(&value) {
+                    return Some(Value::Number(n.into()));
+                }
+                return Some(value);
+            }
+            self.pos = saved;
+        }
+        Some(value)
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Option<Value> {
+        self.pos += 1; // '{'
+        let mut map = Map::new();
+        loop {
+            self.skip_ws_and_comments();
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Some(Value::Object(map));
+            }
+            let key = match self.peek()? {
+                b'\'' | b'"' => self.parse_string()?,
+                _ => self.parse_ident()?,
+            };
+            self.skip_ws_and_comments();
+            if self.peek() != Some(b':') {
+                return None;
+            }
+            self.pos += 1;
+            let val = self.parse_value(depth)?;
+            map.insert(key, val);
+            self.skip_ws_and_comments();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Some(Value::Object(map));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Option<Value> {
+        self.pos += 1; // '['
+        let mut items = Vec::new();
+        loop {
+            self.skip_ws_and_comments();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Some(Value::Array(items));
+            }
+            items.push(self.parse_value(depth)?);
+            self.skip_ws_and_comments();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Some(Value::Array(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_ident(&mut self) -> Option<String> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return None;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()
+            .map(str::to_owned)
+    }
+
+    fn parse_string(&mut self) -> Option<String> {
+        let quote = self.peek()?;
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == quote {
+                self.pos += 1;
+                return Some(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self.bytes.get(self.pos)?;
+                self.pos += 1;
+                match esc {
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'\\' => out.push('\\'),
+                    b'\'' => out.push('\''),
+                    b'"' => out.push('"'),
+                    b'/' => out.push('/'),
+                    b'x' => {
+                        let hex =
+                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 2)?).ok()?;
+                        let code = u8::from_str_radix(hex, 16).ok()?;
+                        self.pos += 2;
+                        out.push(char::from(code));
+                    }
+                    b'u' => {
+                        let hex =
+                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
+                        let code = u32::from_str_radix(hex, 16).ok()?;
+                        self.pos += 4;
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                    other => out.push(char::from(other)),
+                }
+                continue;
+            }
+            let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
+            let ch = rest.chars().next()?;
+            out.push(ch);
+            self.pos += ch.len_utf8();
+        }
+        None
+    }
+
+    fn parse_number(&mut self) -> Option<Value> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        let raw = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+        if let Ok(i) = raw.parse::<i64>() {
+            return Some(Value::Number(i.into()));
+        }
+        let f = raw.parse::<f64>().ok()?;
+        serde_json::Number::from_f64(f).map(Value::Number)
+    }
+
+    fn parse_keyword(&mut self) -> Option<Value> {
+        let word = self.parse_ident()?;
+        match word.as_str() {
+            "true" => Some(Value::Bool(true)),
+            "false" => Some(Value::Bool(false)),
+            "null" | "undefined" => Some(Value::Null),
+            _ => None,
+        }
+    }
 }
 
 /// Rejects pages that render an explicit unavailable or rate-limit message.

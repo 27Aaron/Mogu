@@ -90,6 +90,11 @@ fn build_video_post(
         return Err(Error::MediaUnavailable);
     };
     let cover_url = video_cover(video_download, item, &canonical_url);
+    let duration_secs = video_download
+        .get("duration")
+        .and_then(Value::as_f64)
+        .filter(|secs| *secs > 0.0)
+        .map(|secs| secs.round() as u64);
     let source = |url: &Url| MediaSource {
         url: url.clone(),
         codec: VideoCodec::Unknown,
@@ -100,17 +105,19 @@ fn build_video_post(
         decode_key: None,
         label: None,
         bitrate_bps: None,
-        duration_secs: None,
-        thumb_url: None,
+        duration_secs,
+        thumb_url: cover_url.clone(),
     };
+    let primary_src = source(primary);
+    let fallback_srcs = mirrors.iter().map(source).collect();
     Ok(ResolvedPost::new_video(
         PlatformId::Pipix,
         post_id,
         canonical_url,
         title,
         cover_url,
-        source(primary),
-        mirrors.iter().map(source).collect(),
+        primary_src,
+        fallback_srcs,
     ))
 }
 

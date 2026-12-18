@@ -90,7 +90,8 @@ fn derives_numeric_post_id_and_rejects_unsafe_or_malformed_urls() {
 fn parses_ordered_deduplicated_images_and_content() {
     let post = build(POST_FIXTURE, POST_URL, "124561").expect("post fixture");
     assert_eq!(post.platform, PlatformId::Jandan);
-    assert_eq!(post.kind, ContentKind::ImageSet);
+    // Fixture includes `three.gif`, classified as Animation -> Mixed.
+    assert_eq!(post.kind, ContentKind::Mixed);
     assert_eq!(post.title.as_deref(), Some("示例煎蛋文章"));
 
     let urls = post
@@ -136,10 +137,12 @@ fn replaces_a_post_number_heading_with_the_first_line() {
 }
 
 #[test]
-fn returns_media_unavailable_for_text_only_posts() {
-    let error =
-        build(TEXT_ONLY_FIXTURE, POST_URL, "124561").expect_err("text-only post has no images");
-    assert!(matches!(error, Error::MediaUnavailable));
+fn parses_text_only_posts_as_rich_text() {
+    let post = build(TEXT_ONLY_FIXTURE, POST_URL, "124561").expect("text-only post should resolve");
+    assert_eq!(post.kind, ContentKind::RichText);
+    assert!(post.media.is_empty());
+    assert_eq!(post.title.as_deref(), Some("只有文字"));
+    assert!(post.content.as_deref().unwrap().contains("沒有任何圖片"));
 }
 
 #[test]

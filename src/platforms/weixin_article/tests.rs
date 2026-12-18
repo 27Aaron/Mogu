@@ -166,10 +166,67 @@ fn uses_the_page_cover_when_the_body_has_no_reviewed_images() {
 }
 
 #[test]
-fn returns_media_unavailable_without_any_reviewed_image() {
-    let error = build(NO_IMAGE_FIXTURE, ARTICLE_URL, "AbCdEf123456")
-        .expect_err("no image should be unavailable");
-    assert!(matches!(error, Error::MediaUnavailable));
+fn parses_text_only_article_without_images_as_rich_text() {
+    let post = build(NO_IMAGE_FIXTURE, ARTICLE_URL, "AbCdEf123456")
+        .expect("text-only article should resolve");
+    assert_eq!(post.kind, ContentKind::RichText);
+    assert_eq!(post.title.as_deref(), Some("沒有圖片的文章"));
+    assert_eq!(post.content.as_deref(), Some("只有文字。"));
+    assert!(post.media.is_empty());
+}
+
+#[test]
+fn parses_cgi_data_image_note_and_pure_text_messages() {
+    let image_note_html = r#"
+        <html><body><script>
+        window.cgiDataNew = {
+            item_show_type: '8' * 1,
+            title: '小綠書圖文',
+            content_noencode: '第一行<br/>第二行',
+            picture_page_info_list: [
+                {
+                    cdn_url: 'https://mmbiz.qpic.cn/mmbiz_jpg/fallback/0?wx_fmt=jpeg',
+                    watermark_info: {
+                        cdn_url: 'https://mmbiz.qpic.cn/mmbiz_jpg/origin/0?wx_fmt=jpeg',
+                    },
+                },
+                {
+                    cdn_url: 'https://mmbiz.qpic.cn/mmbiz_png/second/0?wx_fmt=png',
+                },
+            ],
+        };
+        </script></body></html>
+    "#;
+    let post = build(image_note_html, ARTICLE_URL, "ImgNote1").expect("image note");
+    assert_eq!(post.kind, ContentKind::ImageSet);
+    assert_eq!(post.title.as_deref(), Some("小綠書圖文"));
+    assert_eq!(post.content.as_deref(), Some("第一行\n第二行"));
+    let urls = post
+        .media_sources()
+        .map(|s| s.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        urls,
+        [
+            "https://mmbiz.qpic.cn/mmbiz_jpg/origin/0?wx_fmt=jpeg",
+            "https://mmbiz.qpic.cn/mmbiz_png/second/0?wx_fmt=png",
+        ]
+    );
+
+    let text_msg_html = r#"
+        <html><body><script>
+        window.cgiDataNew = {
+            item_show_type: '10' * 1,
+            text_page_info: {
+                content_noencode: '純文字消息&amp;測試<br>第二段',
+            },
+        };
+        </script></body></html>
+    "#;
+    let post = build(text_msg_html, ARTICLE_URL, "TextMsg1").expect("pure text message");
+    assert_eq!(post.kind, ContentKind::Text);
+    assert_eq!(post.content.as_deref(), Some("純文字消息&測試\n第二段"));
+    assert!(post.media.is_empty());
 }
 
 #[test]

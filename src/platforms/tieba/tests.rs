@@ -161,10 +161,12 @@ fn falls_back_to_images_when_the_video_url_is_unreviewed() {
 }
 
 #[test]
-fn returns_media_unavailable_for_text_only_threads() {
-    let error = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
-        .expect_err("text-only thread has no media");
-    assert!(matches!(error, Error::MediaUnavailable));
+fn parses_text_only_threads_as_text_posts() {
+    let post = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
+        .expect("text-only thread should resolve");
+    assert_eq!(post.kind, ContentKind::Text);
+    assert!(post.media.is_empty());
+    assert_eq!(post.title.as_deref(), Some("只有文字的貼文"));
 }
 
 #[test]
@@ -175,13 +177,14 @@ fn explicit_null_arrays_behave_like_empty_ones() {
     assert!(post.content.is_none(), "null content has no text");
     assert_eq!(post.media_sources().count(), 1);
 
-    // A null `media` list is simply "no images", not a malformed payload.
-    let error = build(NULL_MEDIA_TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
-        .expect_err("text-only thread has no media");
-    assert!(matches!(error, Error::MediaUnavailable));
-    let error = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
-        .expect_err("text-only thread has no media");
-    assert!(matches!(error, Error::MediaUnavailable));
+    // A null `media` list is simply "no images", resolving as a text-only post.
+    let null_post = build(NULL_MEDIA_TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
+        .expect("null-media text-only thread should resolve");
+    assert_eq!(null_post.kind, ContentKind::Text);
+    assert!(null_post.media.is_empty());
+    let text_post = build(TEXT_ONLY_FIXTURE, THREAD_URL, "9939510114")
+        .expect("text-only thread should resolve");
+    assert_eq!(text_post.kind, ContentKind::Text);
 }
 
 #[test]

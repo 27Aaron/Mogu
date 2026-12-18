@@ -15,7 +15,10 @@ use crate::{
     auth::{CookieCredential, CredentialStatus},
     platforms::{
         PlatformResolver, PlatformSpec,
-        util::{DEFAULT_RESOLVE_TIMEOUT, resolve_with_timeout, resolver_http_client},
+        util::{
+            DEFAULT_RESOLVE_TIMEOUT, ResolverOptions, resolve_with_timeout,
+            resolver_http_client_with_proxy,
+        },
     },
 };
 
@@ -63,6 +66,12 @@ pub type WeixinChannelsCredentialStatus = CredentialStatus;
 
 impl WeixinChannelsResolver {
     pub fn new(cookie: impl Into<String>) -> Result<Self> {
+        let cookie = CookieCredential::new(cookie)
+            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
+        Self::with_options(ResolverOptions::default().with_cookie(Some(cookie)))
+    }
+
+    pub fn with_options(options: ResolverOptions) -> Result<Self> {
         let parse_endpoint =
             Url::parse(PARSE_ENDPOINT).expect("constant parse endpoint must be valid");
         let feed_endpoint =
@@ -75,10 +84,15 @@ impl WeixinChannelsResolver {
             }
         }
 
-        let timeout = RESOLVE_TIMEOUT;
-        let cookie = CookieCredential::new(cookie)
+        let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
+        let cookie = options
+            .cookie
             .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
-        let client = resolver_http_client(timeout, "無法初始化視頻號 HTTP 用戶端")?;
+        let client = resolver_http_client_with_proxy(
+            timeout,
+            options.proxy.as_ref(),
+            "無法初始化視頻號 HTTP 用戶端",
+        )?;
 
         Ok(Self {
             client,

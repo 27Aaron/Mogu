@@ -99,7 +99,8 @@ fn derives_numeric_post_id_and_rejects_unsafe_or_malformed_urls() {
 fn parses_article_style_posts_with_ordered_deduplicated_images() {
     let post = build(ARTICLE_FIXTURE, FEED_URL, "70163953", true).expect("article fixture");
     assert_eq!(post.platform, PlatformId::Coolapk);
-    assert_eq!(post.kind, ContentKind::ImageSet);
+    // Fixture includes a `.gif` entry, which is classified as Animation -> Mixed.
+    assert_eq!(post.kind, ContentKind::Mixed);
     assert_eq!(post.title.as_deref(), Some("示例酷安圖文"));
 
     let urls = post
@@ -245,10 +246,12 @@ fn strips_only_known_derivative_suffixes() {
 }
 
 #[test]
-fn returns_media_unavailable_for_text_only_posts() {
-    let error = build(TEXT_ONLY_FIXTURE, FEED_URL, "70163953", false)
-        .expect_err("text-only post has no images");
-    assert!(matches!(error, Error::MediaUnavailable));
+fn parses_text_only_posts_as_rich_text() {
+    let post = build(TEXT_ONLY_FIXTURE, FEED_URL, "70163953", false)
+        .expect("text-only post should resolve");
+    assert_eq!(post.kind, ContentKind::RichText);
+    assert!(post.media.is_empty());
+    assert!(post.content.as_deref().unwrap().contains("只有文字"));
 }
 
 #[test]

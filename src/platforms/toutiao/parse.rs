@@ -105,7 +105,13 @@ pub(super) fn build_micro_post(data: &Value, post_id: String) -> Result<Resolved
         ));
     }
     if sources.is_empty() {
-        return Err(Error::MediaUnavailable);
+        return ResolvedPost::new_text(
+            PlatformId::Toutiao,
+            post_id,
+            canonical_url,
+            title,
+            content.map(str::to_owned),
+        );
     }
     let content_with_images = append_image_links(content, &sources);
     let cover_url = sources.first().map(|source| source.url.clone());
@@ -152,7 +158,20 @@ pub(super) fn build_article_post(
     post_id: String,
 ) -> Result<ResolvedPost> {
     if media.is_empty() {
-        return Err(Error::MediaUnavailable);
+        let title = data
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(normalize_whitespace);
+        let canonical_url = ContentHint::Article.canonical_url(&post_id);
+        return ResolvedPost::new_rich_text(
+            PlatformId::Toutiao,
+            post_id,
+            canonical_url,
+            title,
+            None,
+            content,
+            Vec::new(),
+        );
     }
     let title = data
         .get("title")

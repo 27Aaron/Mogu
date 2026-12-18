@@ -223,44 +223,86 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
     }
 }
 
-/// Builds a resolver set from the credential environment variables.
+/// Builds a resolver set from the credential environment variables and stored proxy config.
 pub fn build_kit() -> Result<Mogu> {
-    build_kit_with_cookie_override(None, None)
+    build_kit_with_overrides(None, None, None)
 }
 
-/// Builds a resolver set, optionally overriding one platform's cookie for a single run.
-pub fn build_kit_with_cookie_override(
+/// Builds a resolver set, optionally overriding one platform's parse proxy or cookie.
+pub fn build_kit_with_overrides(
     target_platform: Option<PlatformId>,
+    parse_proxy_override: Option<&str>,
     cookie_override: Option<&str>,
 ) -> Result<Mogu> {
-    let cookie_for = |platform: PlatformId, env_key: &str| -> Result<Option<String>> {
-        if target_platform == Some(platform)
-            && let Some(raw) = cookie_override
-        {
-            let normalized = mogu::CookieCredential::parse_flexible(raw)?;
-            return Ok(Some(normalized.as_str().to_owned()));
-        }
-        cookie_from_env(env_key)
-    };
+    let proxy_store = ProxyStore::default_store();
+    let options_for =
+        |platform: PlatformId, env_key: Option<&str>| -> Result<mogu::ResolverOptions> {
+            let proxy = if target_platform == Some(platform)
+                && let Some(raw) = parse_proxy_override
+            {
+                Some(validate_proxy_url(raw)?)
+            } else {
+                proxy_store
+                    .get_platform(platform)?
+                    .parse_proxy
+                    .as_deref()
+                    .map(validate_proxy_url)
+                    .transpose()?
+            };
+            let cookie = if target_platform == Some(platform)
+                && let Some(raw) = cookie_override
+            {
+                Some(mogu::CookieCredential::parse_flexible(raw)?)
+            } else if let Some(key) = env_key {
+                cookie_from_env(key)?.and_then(mogu::CookieCredential::new)
+            } else {
+                None
+            };
+            Ok(mogu::ResolverOptions::default()
+                .with_proxy(proxy)
+                .with_cookie(cookie))
+        };
 
     let mut builder = MoguBuilder::new();
-    if let Some(cookie) = cookie_for(PlatformId::Bilibili, BILIBILI_COOKIE_ENV)? {
-        builder = builder.bilibili_with_cookie(cookie)?;
-    } else {
-        builder = builder.bilibili()?;
+    builder = builder.platform(mogu::Platform::Bilibili(
+        mogu::BilibiliResolver::with_options(options_for(
+            PlatformId::Bilibili,
+            Some(BILIBILI_COOKIE_ENV),
+        )?)?,
+    ));
+    builder = builder.platform(mogu::Platform::Coolapk(
+        mogu::CoolapkResolver::with_options(options_for(PlatformId::Coolapk, None)?)?,
+    ));
+    builder = builder.platform(mogu::Platform::Douyin(mogu::DouyinResolver::with_options(
+        options_for(PlatformId::Douyin, Some("DOUYIN_COOKIE"))?,
+    )?));
+    builder = builder.platform(mogu::Platform::Jandan(mogu::JandanResolver::with_options(
+        options_for(PlatformId::Jandan, None)?,
+    )?));
+    builder = builder.platform(mogu::Platform::Pipix(mogu::PipixResolver::with_options(
+        options_for(PlatformId::Pipix, None)?,
+    )?));
+    builder = builder.platform(mogu::Platform::Tieba(mogu::TiebaResolver::with_options(
+        options_for(PlatformId::Tieba, None)?,
+    )?));
+    builder = builder.platform(mogu::Platform::Toutiao(
+        mogu::ToutiaoResolver::with_options(options_for(PlatformId::Toutiao, None)?)?,
+    ));
+    builder = builder.platform(mogu::Platform::Weibo(mogu::WeiboResolver::with_options(
+        options_for(PlatformId::Weibo, None)?,
+    )?));
+    builder = builder.platform(mogu::Platform::WeixinArticle(
+        mogu::WeixinArticleResolver::with_options(options_for(PlatformId::WeixinArticle, None)?)?,
+    ));
+    let wx_opts = options_for(PlatformId::WeixinChannels, Some(YUANBAO_COOKIE_ENV))?;
+    if wx_opts.cookie.is_some() {
+        builder = builder.platform(mogu::Platform::WeixinChannels(
+            mogu::WeixinChannelsResolver::with_options(wx_opts)?,
+        ));
     }
-    builder = builder.coolapk()?;
-    builder = builder.douyin()?;
-    builder = builder.jandan()?;
-    builder = builder.pipix()?;
-    builder = builder.tieba()?;
-    builder = builder.toutiao()?;
-    builder = builder.weibo()?;
-    builder = builder.weixin_article()?;
-    if let Some(cookie) = cookie_for(PlatformId::WeixinChannels, YUANBAO_COOKIE_ENV)? {
-        builder = builder.weixin_channels(cookie)?;
-    }
-    builder = builder.zuiyou()?;
+    builder = builder.platform(mogu::Platform::Zuiyou(mogu::ZuiyouResolver::with_options(
+        options_for(PlatformId::Zuiyou, None)?,
+    )?));
     builder.build()
 }
 

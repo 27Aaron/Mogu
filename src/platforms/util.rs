@@ -74,11 +74,6 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// Builds a resolver client with redirects disabled and no proxy.
-pub fn resolver_http_client(timeout: Duration, config_error: &str) -> Result<Client> {
-    resolver_http_client_with_proxy(timeout, None, config_error)
-}
-
 /// Builds a resolver client with redirects disabled and an optional proxy.
 pub fn resolver_http_client_with_proxy(
     timeout: Duration,

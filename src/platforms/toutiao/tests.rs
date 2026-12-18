@@ -579,14 +579,16 @@ fn short_links_landing_off_content_are_unsupported_urls() {
 }
 
 #[test]
-fn returns_media_unavailable_for_text_only_articles() {
+fn parses_text_only_articles_as_rich_text() {
     let data = data(TEXT_ONLY_FIXTURE);
     let html = data.get("content").and_then(Value::as_str).unwrap();
     let base = Url::parse(ARTICLE_URL).unwrap();
     let (_, content) = article_descriptors(html, &base).expect("descriptors");
-    let error = build_article_post(&data, Vec::new(), content, ARTICLE_ID.to_owned())
-        .expect_err("text-only article has no media");
-    assert!(matches!(error, Error::MediaUnavailable));
+    let post = build_article_post(&data, Vec::new(), content, ARTICLE_ID.to_owned())
+        .expect("text-only article should resolve");
+    assert_eq!(post.kind, ContentKind::RichText);
+    assert!(post.media.is_empty());
+    assert_eq!(post.title.as_deref(), Some("沒有媒體"));
 }
 
 #[test]

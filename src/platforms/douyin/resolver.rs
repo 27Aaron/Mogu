@@ -7,15 +7,19 @@ use std::{
 
 use reqwest::{
     Client, StatusCode,
-    header::{ACCEPT, ACCEPT_LANGUAGE, LOCATION, USER_AGENT},
+    header::{ACCEPT, ACCEPT_LANGUAGE, COOKIE, LOCATION, USER_AGENT},
 };
 use url::Url;
 
 use crate::{
     Error, ResolvedPost, Result,
+    auth::{CookieCredential, CredentialStatus, assess_cookie_for_platform},
     platforms::{
         PlatformResolver, PlatformSpec,
-        util::{map_network_error, read_body_limited, resolve_with_timeout, resolver_http_client},
+        util::{
+            ResolverOptions, map_network_error, read_body_limited, resolve_with_timeout,
+            resolver_http_client_with_proxy,
+        },
     },
 };
 
@@ -53,6 +57,7 @@ fn should_try_html_fallback(error: &Error) -> bool {
 pub struct DouyinResolver {
     client: Client,
     timeout: Duration,
+    cookie: Option<CookieCredential>,
     device: Arc<Mutex<Option<MobileDevice>>>,
 }
 
@@ -61,19 +66,42 @@ impl std::fmt::Debug for DouyinResolver {
         formatter
             .debug_struct("DouyinResolver")
             .field("timeout", &self.timeout)
+            .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl DouyinResolver {
     pub fn new() -> Result<Self> {
-        let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "無法初始化抖音 HTTP 用戶端")?;
+        Self::with_options(ResolverOptions::default())
+    }
+
+    pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
+        let cred = CookieCredential::new(cookie)
+            .ok_or_else(|| Error::Config("DOUYIN_COOKIE 不能為空".into()))?;
+        Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
+    }
+
+    pub fn with_options(options: ResolverOptions) -> Result<Self> {
+        let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
+        let client = resolver_http_client_with_proxy(
+            timeout,
+            options.proxy.as_ref(),
+            "無法初始化抖音 HTTP 用戶端",
+        )?;
         Ok(Self {
             client,
             timeout,
+            cookie: options.cookie,
             device: Arc::new(Mutex::new(MobileDevice::from_env())),
         })
+    }
+
+    pub fn credential_status(&self) -> CredentialStatus {
+        assess_cookie_for_platform(
+            crate::PlatformId::Douyin,
+            self.cookie.as_ref().map(CookieCredential::as_str),
+        )
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -239,12 +267,20 @@ impl DouyinResolver {
     }
 
     async fn fetch_html(&self, url: Url) -> Result<String> {
-        let response = self
+        let mut request = self
             .client
-            .get(url)
+            .get(url.clone())
             .header(USER_AGENT, MOBILE_UA)
             .header(ACCEPT, "text/html,application/xhtml+xml")
-            .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9,en;q=0.8")
+            .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9,en;q=0.8");
+        if let Some(cookie) = self.cookie.as_ref()
+            && url
+                .host_str()
+                .is_some_and(|host| host == "douyin.com" || host.ends_with(".douyin.com"))
+        {
+            request = request.header(COOKIE, cookie.as_str());
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| map_douyin_network_error(&error))?;

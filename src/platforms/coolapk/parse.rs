@@ -12,7 +12,7 @@ use url::Url;
 use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
-    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
     platforms::util::{normalize_markdown, normalize_whitespace},
 };
 
@@ -83,9 +83,43 @@ fn finish_post(
     images: Vec<Url>,
 ) -> Result<ResolvedPost> {
     if images.is_empty() {
-        return Err(Error::MediaUnavailable);
+        return ResolvedPost::new_rich_text(
+            PlatformId::Coolapk,
+            post_id,
+            canonical_url,
+            title,
+            None,
+            content,
+            Vec::new(),
+        );
     }
     let cover_url = images.first().cloned();
+    let has_gif = images
+        .iter()
+        .any(|url| url.path().to_ascii_lowercase().ends_with(".gif"));
+    if has_gif {
+        let items = images
+            .into_iter()
+            .map(|url| {
+                let is_gif = url.path().to_ascii_lowercase().ends_with(".gif");
+                let source = image_source(url);
+                if is_gif {
+                    MediaItem::Animation { source }
+                } else {
+                    MediaItem::Image { source }
+                }
+            })
+            .collect();
+        let post = ResolvedPost::new_mixed(
+            PlatformId::Coolapk,
+            post_id,
+            canonical_url,
+            title,
+            cover_url,
+            items,
+        )?;
+        return Ok(post.with_content(content));
+    }
     let images = images.into_iter().map(image_source).collect::<Vec<_>>();
     let post = ResolvedPost::new_image_set(
         PlatformId::Coolapk,

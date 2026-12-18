@@ -167,8 +167,9 @@ fn parses_gif_and_live_photo_media_in_order() {
     let items = post.media.iter().collect::<Vec<_>>();
     assert_eq!(items.len(), 3);
     assert!(matches!(items[0], MediaItem::Image { .. }));
-    assert!(matches!(items[1], MediaItem::Video { .. }));
-    assert!(matches!(items[2], MediaItem::Video { .. }));
+    assert!(matches!(items[1], MediaItem::Animation { .. }));
+    assert!(matches!(items[2], MediaItem::LivePhoto { .. }));
+    assert!(post.content.as_deref().unwrap().contains("第一行標題"));
 
     let urls = post
         .media_sources()
@@ -179,6 +180,7 @@ fn parses_gif_and_live_photo_media_in_order() {
         [
             "https://wx1.sinaimg.cn/large/one.jpg",
             "https://g.us.sinaimg.cn/gif.mp4?auth=1",
+            "https://wx3.sinaimg.cn/large/three.jpg",
             "https://f.video.weibocdn.com/live.mp4?auth=2",
         ]
     );
@@ -195,20 +197,20 @@ fn parses_gif_and_live_photo_media_in_order() {
         (sources[2].width, sources[2].height),
         (Some(1080), Some(1440))
     );
+    assert_eq!(
+        (sources[3].width, sources[3].height),
+        (Some(1080), Some(1440))
+    );
 }
 
 #[test]
-fn parses_gif_only_posts_as_independent_videos() {
+fn parses_gif_only_posts_as_independent_animations_and_live_photos() {
     let post = build_status_fixture(GIFS_ONLY, STATUS_URL, "4588187286771006").expect("gifs");
-    // Three GIFs or live photos are three files, not one video whose other
-    // clips are mislabelled as quality fallbacks.
     assert_eq!(post.kind, ContentKind::Mixed);
     assert_eq!(post.media.len(), 3);
-    assert!(
-        post.media
-            .iter()
-            .all(|item| matches!(item, MediaItem::Video { .. }))
-    );
+    assert!(matches!(post.media[0], MediaItem::Animation { .. }));
+    assert!(matches!(post.media[1], MediaItem::LivePhoto { .. }));
+    assert!(matches!(post.media[2], MediaItem::Animation { .. }));
     let urls = post
         .media_sources()
         .map(|source| source.url.as_str())
@@ -217,6 +219,7 @@ fn parses_gif_only_posts_as_independent_videos() {
         urls,
         [
             "https://g.us.sinaimg.cn/gif-one.mp4?auth=1",
+            "https://wx2.sinaimg.cn/large/live-two.jpg",
             "https://f.video.weibocdn.com/live-two.mp4?auth=2",
             "https://g.us.sinaimg.cn/gif-three.mp4?auth=3",
         ]
@@ -378,11 +381,15 @@ fn maps_deleted_empty_and_missing_status_structures() {
         assert!(matches!(error, Error::UpstreamChanged));
     }
 
-    for fixture in [NO_MEDIA, UNREVIEWED] {
-        let error =
-            build_status_fixture(fixture, STATUS_URL, "4588187286771006").expect_err("no media");
-        assert!(matches!(error, Error::MediaUnavailable));
-    }
+    let text_post =
+        build_status_fixture(NO_MEDIA, STATUS_URL, "4588187286771006").expect("text-only status");
+    assert_eq!(text_post.kind, ContentKind::Text);
+    assert_eq!(text_post.content.as_deref(), Some("只有文字"));
+    assert!(text_post.media.is_empty());
+
+    let error = build_status_fixture(UNREVIEWED, STATUS_URL, "4588187286771006")
+        .expect_err("unreviewed media");
+    assert!(matches!(error, Error::MediaUnavailable));
 }
 
 #[test]

@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::{
     args::Prefer,
-    config::{self, build_kit, build_kit_with_cookie_override, resolve_download_proxy},
+    config::{self, build_kit, build_kit_with_overrides, resolve_download_proxy},
     output::{
         post_json_value, print_json_value, print_post_json, print_post_summary, stream_post_header,
         stream_post_summary,
@@ -46,10 +46,14 @@ pub struct DownloadCmdOptions {
     pub pretty: bool,
 }
 
-fn build_kit_for_input(input: &str, cookie_override: Option<&str>) -> Result<mogu::Mogu> {
-    if let Some(cookie) = cookie_override {
+fn build_kit_for_input(
+    input: &str,
+    parse_proxy_override: Option<&str>,
+    cookie_override: Option<&str>,
+) -> Result<mogu::Mogu> {
+    if parse_proxy_override.is_some() || cookie_override.is_some() {
         let detected = build_kit()?.matching_platform_id(input).ok();
-        return build_kit_with_cookie_override(detected, Some(cookie));
+        return build_kit_with_overrides(detected, parse_proxy_override, cookie_override);
     }
     build_kit()
 }
@@ -58,7 +62,7 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
     if let Some(raw_proxy) = opts.proxy.as_deref() {
         let _ = mogu::validate_proxy_url(raw_proxy)?;
     }
-    let kit = build_kit_for_input(input, opts.cookie.as_deref())?;
+    let kit = build_kit_for_input(input, opts.proxy.as_deref(), opts.cookie.as_deref())?;
     let spinner = if ui::interactive(opts.json) {
         Some(Spinner::start("Resolving…"))
     } else {
@@ -98,7 +102,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     if let Some(raw_proxy) = opts.parse_proxy.as_deref() {
         let _ = mogu::validate_proxy_url(raw_proxy)?;
     }
-    let kit = build_kit_for_input(input, opts.cookie.as_deref())?;
+    let kit = build_kit_for_input(input, opts.parse_proxy.as_deref(), opts.cookie.as_deref())?;
     let human = !opts.quiet && ui::interactive(opts.json);
     let show_progress = human && !opts.no_progress;
 

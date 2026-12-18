@@ -150,7 +150,7 @@ pub(super) fn build_post(
     }
 
     if images.is_empty() {
-        return Err(Error::MediaUnavailable);
+        return ResolvedPost::new_text(PlatformId::Tieba, post_id, canonical_url, title, content);
     }
     let cover_url = images.first().map(|image| image.url.clone());
     let sources = images.into_iter().map(image_source).collect::<Vec<_>>();

@@ -627,3 +627,51 @@ fn null_details_use_the_shared_status_classifier() {
         Err(Error::NotFound)
     ));
 }
+
+#[test]
+fn image_posts_with_embedded_videos_become_live_photos() {
+    let payload = serde_json::json!({
+        "status_code": 0,
+        "aweme_detail": {
+            "aweme_id": "2",
+            "desc": "實況日常",
+            "images": [
+                {
+                    "url_list": ["https://p3.douyinpic.com/still1.jpg"],
+                    "width": 1080,
+                    "height": 1440,
+                    "video": {
+                        "duration": 3000,
+                        "play_addr": {
+                            "url_list": ["https://v26-web.douyinvod.com/live1.mp4"],
+                            "width": 1080,
+                            "height": 1440
+                        }
+                    }
+                },
+                {
+                    "url_list": ["https://p3.douyinpic.com/static2.jpg"],
+                    "width": 1080,
+                    "height": 1440
+                }
+            ]
+        }
+    });
+    let post = build_post_from_aweme_detail("2", &payload).unwrap();
+    assert_eq!(post.kind, crate::ContentKind::Mixed);
+    assert_eq!(post.media.len(), 2);
+    assert!(matches!(post.media[0], crate::MediaItem::LivePhoto { .. }));
+    assert!(matches!(post.media[1], crate::MediaItem::Image { .. }));
+    let urls = post
+        .media_sources()
+        .map(|s| s.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        urls,
+        [
+            "https://p3.douyinpic.com/still1.jpg",
+            "https://v26-web.douyinvod.com/live1.mp4",
+            "https://p3.douyinpic.com/static2.jpg",
+        ]
+    );
+}

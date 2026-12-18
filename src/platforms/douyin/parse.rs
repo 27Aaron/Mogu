@@ -8,7 +8,7 @@ use url::Url;
 use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
-    model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
 };
 
 use super::REVIEWED_MEDIA_HOSTS;
@@ -86,8 +86,8 @@ pub(super) fn build_post_from_router(aweme_id: &str, router: &Value) -> Result<R
             .and_then(|item| item.get("filter_reason"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        // "NOT_EXIST" and "DELETE" are verbatim upstream filter reasons; do
-        // not translate them or the check stops matching live payloads.
+        // "NOT_EXIST", "DELETE", and "story_25_filter" are verbatim upstream
+        // filter reasons; do not translate them or the check stops matching.
         return if reason.contains("NOT_EXIST") || reason.contains("DELETE") {
             Err(Error::NotFound)
         } else {
@@ -105,6 +105,19 @@ pub(super) fn build_post_from_router(aweme_id: &str, router: &Value) -> Result<R
 
 /// Classifies a detail payload that carried no aweme.
 pub(super) fn classify_detail_error(payload: &Value) -> Error {
+    if let Some(reason) = payload
+        .pointer("/filter_detail/filter_reason")
+        .and_then(Value::as_str)
+    {
+        // "NOT_EXIST", "DELETE", and "story_25_filter" are verbatim upstream
+        // filter reasons; do not translate them or the check stops matching.
+        if reason.contains("NOT_EXIST") || reason.contains("DELETE") {
+            return Error::NotFound;
+        }
+        if !reason.is_empty() {
+            return Error::MediaUnavailable;
+        }
+    }
     let status_msg = payload
         .get("status_msg")
         .and_then(Value::as_str)
@@ -149,21 +162,53 @@ fn build_post_from_item(aweme_id: &str, item: &Value) -> Result<ResolvedPost> {
     let canonical_url = Url::parse(&format!("https://www.douyin.com/video/{post_id}"))
         .map_err(|_| Error::UpstreamChanged)?;
 
-    if let Some(images) = collect_image_sources(item) {
-        let cover_url = images.first().map(|source| source.url.clone());
-        return ResolvedPost::new_image_set(
+    if let Some(items) = collect_image_items(item) {
+        let cover_url = items.iter().find_map(|entry| match entry {
+            MediaItem::Image { source } | MediaItem::Animation { source } => {
+                Some(source.url.clone())
+            }
+            MediaItem::LivePhoto { image, .. } => Some(image.url.clone()),
+            MediaItem::Video { primary, .. } => primary.thumb_url.clone(),
+            MediaItem::Audio { .. } => None,
+        });
+        let all_static_images = items
+            .iter()
+            .all(|entry| matches!(entry, MediaItem::Image { .. }));
+        if all_static_images {
+            let images = items
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    MediaItem::Image { source } => Some(source),
+                    _ => None,
+                })
+                .collect();
+            return ResolvedPost::new_image_set(
+                PlatformId::Douyin,
+                post_id,
+                canonical_url,
+                title,
+                cover_url,
+                images,
+            );
+        }
+        return ResolvedPost::new_mixed(
             PlatformId::Douyin,
             post_id,
             canonical_url,
             title,
             cover_url,
-            images,
+            items,
         );
     }
 
     let video = item.get("video").ok_or(Error::MediaUnavailable)?;
     let mut sources = collect_video_sources(video)?;
+    let duration_secs = video_duration_secs(video);
     let cover_url = pick_cover_url(video);
+    for source in &mut sources {
+        source.duration_secs = duration_secs;
+        source.thumb_url = cover_url.clone();
+    }
     let primary = sources.remove(0);
     Ok(ResolvedPost::new_video(
         PlatformId::Douyin,
@@ -203,7 +248,7 @@ fn is_aweme_id(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
+fn collect_image_items(item: &Value) -> Option<Vec<MediaItem>> {
     let images = item
         .get("images")
         .and_then(Value::as_array)
@@ -214,9 +259,21 @@ fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
                 .filter(|images| !images.is_empty())
         })?;
     let mut seen = HashSet::with_capacity(images.len());
-    let mut sources = Vec::with_capacity(images.len());
+    let mut items = Vec::with_capacity(images.len());
     for image in images {
-        let Some(url) = [
+        let display_image = image.get("display_image");
+        let width = image
+            .get("width")
+            .or_else(|| display_image.and_then(|display| display.get("width")))
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok());
+        let height = image
+            .get("height")
+            .or_else(|| display_image.and_then(|display| display.get("height")))
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok());
+
+        let still_url = [
             image.get("url_list"),
             image.pointer("/display_image/url_list"),
         ]
@@ -230,38 +287,84 @@ fn collect_image_sources(item: &Value) -> Option<Vec<MediaSource>> {
                 .rev()
                 .filter_map(|raw| Url::parse(raw).ok())
                 .find(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS))
-        }) else {
+        });
+
+        // Live photo entries embed a companion `video` object alongside the still frame.
+        if let Some(video_obj) = image.get("video").filter(|v| v.is_object())
+            && let Ok(mut video_sources) = collect_video_sources(video_obj)
+        {
+            let duration_secs = video_duration_secs(video_obj);
+            let thumb = still_url.clone().or_else(|| pick_cover_url(video_obj));
+            for source in &mut video_sources {
+                source.duration_secs = duration_secs;
+                source.thumb_url = thumb.clone();
+            }
+            let primary_video = video_sources.remove(0);
+            if let Some(still) = thumb {
+                if !seen.insert(still.clone()) && !seen.insert(primary_video.url.clone()) {
+                    continue;
+                }
+                let still_source = MediaSource {
+                    url: still,
+                    codec: VideoCodec::Unknown,
+                    provenance: MediaSourceKind::Direct,
+                    width: width.or(primary_video.width),
+                    height: height.or(primary_video.height),
+                    size_hint: None,
+                    decode_key: None,
+                    label: crate::model::resolution_tier_label(
+                        width.or(primary_video.width),
+                        height.or(primary_video.height),
+                    )
+                    .map(str::to_owned),
+                    bitrate_bps: None,
+                    duration_secs: None,
+                    thumb_url: None,
+                };
+                items.push(MediaItem::live_photo(still_source, primary_video));
+                continue;
+            }
+            if seen.insert(primary_video.url.clone()) {
+                items.push(MediaItem::Video {
+                    primary: primary_video,
+                    fallbacks: video_sources,
+                });
+            }
+            continue;
+        }
+
+        let Some(url) = still_url else {
             continue;
         };
         if !seen.insert(url.clone()) {
             continue;
         }
-        let display_image = image.get("display_image");
-        let width = image
-            .get("width")
-            .or_else(|| display_image.and_then(|display| display.get("width")))
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok());
-        let height = image
-            .get("height")
-            .or_else(|| display_image.and_then(|display| display.get("height")))
-            .and_then(Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok());
-        sources.push(MediaSource {
-            url,
-            codec: VideoCodec::Unknown,
-            provenance: MediaSourceKind::Direct,
-            width,
-            height,
-            size_hint: None,
-            decode_key: None,
-            label: crate::model::resolution_tier_label(width, height).map(str::to_owned),
-            bitrate_bps: None,
-            duration_secs: None,
-            thumb_url: None,
+        items.push(MediaItem::Image {
+            source: MediaSource {
+                url,
+                codec: VideoCodec::Unknown,
+                provenance: MediaSourceKind::Direct,
+                width,
+                height,
+                size_hint: None,
+                decode_key: None,
+                label: crate::model::resolution_tier_label(width, height).map(str::to_owned),
+                bitrate_bps: None,
+                duration_secs: None,
+                thumb_url: None,
+            },
         });
     }
-    (!sources.is_empty()).then_some(sources)
+    (!items.is_empty()).then_some(items)
+}
+
+fn video_duration_secs(video: &Value) -> Option<u64> {
+    let raw = video.get("duration").and_then(Value::as_u64)?;
+    if raw == 0 {
+        return None;
+    }
+    // Upstream reports milliseconds when >= 1000.
+    Some(if raw >= 1000 { raw / 1000 } else { raw })
 }
 
 /// Collects video sources in descending quality order.

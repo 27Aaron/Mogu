@@ -246,7 +246,13 @@ pub(super) fn build_status(
         return Err(Error::UpstreamChanged);
     }
 
-    let title = status.text_raw.as_deref().and_then(first_non_empty_line);
+    let full_text = status
+        .text_raw
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let title = full_text.as_deref().and_then(first_non_empty_line);
     let media_source = if has_media(&status) {
         &status
     } else if let Some(retweeted) = status.retweeted_status.as_deref() {
@@ -260,16 +266,26 @@ pub(super) fn build_status(
     };
     let (media, cover_url) = collect_status_media(media_source, &canonical_url)?;
     if media.is_empty() {
+        if full_text.is_some() && !has_media(media_source) {
+            return ResolvedPost::new_text(
+                PlatformId::Weibo,
+                post_id,
+                canonical_url,
+                title,
+                full_text,
+            );
+        }
         return Err(Error::MediaUnavailable);
     }
-    finish_post(
+    let post = finish_post(
         PlatformId::Weibo,
         post_id,
         canonical_url,
         title,
         cover_url,
         media,
-    )
+    )?;
+    Ok(post.with_content(full_text))
 }
 
 pub(super) fn build_tv(
@@ -338,10 +354,19 @@ fn finish_post(
     let has_image = media
         .iter()
         .any(|item| matches!(item, MediaItem::Image { .. }));
+    let has_special = media.iter().any(|item| {
+        matches!(
+            item,
+            MediaItem::Animation { .. } | MediaItem::LivePhoto { .. }
+        )
+    });
     let video_count = media
         .iter()
         .filter(|item| matches!(item, MediaItem::Video { .. }))
         .count();
+    if has_special {
+        return ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media);
+    }
     match (has_video, has_image) {
         (true, true) => {
             ResolvedPost::new_mixed(platform, post_id, canonical_url, title, cover_url, media)
@@ -469,7 +494,33 @@ fn collect_mix_media(items: &[MixItem], base: &Url) -> Result<(Vec<MediaItem>, O
         let mapped = match kind {
             Some("video") => mix_video_item(data, base),
             Some("pic" | "photo") => mix_photo_item(data, base),
-            Some("livephoto" | "gif") => {
+            Some("livephoto") => {
+                if let Some(video) = data
+                    .video
+                    .as_deref()
+                    .and_then(|raw| reviewed_media_url(raw, base))
+                {
+                    let w = data.largest.as_ref().and_then(|pic| pic.width);
+                    let h = data.largest.as_ref().and_then(|pic| pic.height);
+                    let still = pic_image_url(data.largest.as_ref(), data.thumbnail.as_ref(), base);
+                    let cover = still.clone().or_else(|| {
+                        pic_cover(data.largest.as_ref(), data.thumbnail.as_ref(), base)
+                    });
+                    let video_src = video_source(video, w, h, None, None);
+                    let item = if let Some(still_url) = still {
+                        MediaItem::live_photo(image_source(still_url, w, h), video_src)
+                    } else {
+                        MediaItem::Video {
+                            primary: video_src,
+                            fallbacks: Vec::new(),
+                        }
+                    };
+                    Some((item, cover))
+                } else {
+                    mix_photo_item(data, base)
+                }
+            }
+            Some("gif") => {
                 if let Some(video) = data
                     .video
                     .as_deref()
@@ -477,15 +528,14 @@ fn collect_mix_media(items: &[MixItem], base: &Url) -> Result<(Vec<MediaItem>, O
                 {
                     let cover = pic_cover(data.largest.as_ref(), data.thumbnail.as_ref(), base);
                     Some((
-                        MediaItem::Video {
-                            primary: video_source(
+                        MediaItem::Animation {
+                            source: video_source(
                                 video,
                                 data.largest.as_ref().and_then(|pic| pic.width),
                                 data.largest.as_ref().and_then(|pic| pic.height),
                                 None,
                                 None,
                             ),
-                            fallbacks: Vec::new(),
                         },
                         cover,
                     ))
@@ -519,17 +569,26 @@ fn pic_media_item(
             .as_deref()
             .and_then(|raw| reviewed_media_url(raw, base))
     {
+        let w = info.largest.as_ref().and_then(|pic| pic.width);
+        let h = info.largest.as_ref().and_then(|pic| pic.height);
+        let still = pic_image_url(info.largest.as_ref(), info.thumbnail.as_ref(), base);
         if cover_url.is_none() {
-            *cover_url = cover;
+            *cover_url = cover.or_else(|| still.clone());
+        }
+        let video_src = video_source(video, w, h, None, None);
+        if kind == "livephoto"
+            && let Some(still_url) = still
+        {
+            return Ok(Some(MediaItem::live_photo(
+                image_source(still_url, w, h),
+                video_src,
+            )));
+        }
+        if kind == "gif" {
+            return Ok(Some(MediaItem::Animation { source: video_src }));
         }
         return Ok(Some(MediaItem::Video {
-            primary: video_source(
-                video,
-                info.largest.as_ref().and_then(|pic| pic.width),
-                info.largest.as_ref().and_then(|pic| pic.height),
-                None,
-                None,
-            ),
+            primary: video_src,
             fallbacks: Vec::new(),
         }));
     }

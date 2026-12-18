@@ -13,8 +13,8 @@ use crate::{
     platforms::{
         PlatformResolver, PlatformSpec,
         util::{
-            DEFAULT_RESOLVE_TIMEOUT, map_network_error, read_body_limited, resolve_with_timeout,
-            resolver_http_client,
+            DEFAULT_RESOLVE_TIMEOUT, ResolverOptions, map_network_error, read_body_limited,
+            resolve_with_timeout, resolver_http_client_with_proxy,
         },
     },
     url::strip_fragment,
@@ -48,8 +48,16 @@ impl std::fmt::Debug for WeixinArticleResolver {
 
 impl WeixinArticleResolver {
     pub fn new() -> Result<Self> {
-        let timeout = RESOLVE_TIMEOUT;
-        let client = resolver_http_client(timeout, "無法初始化微信公眾號文章 HTTP 用戶端")?;
+        Self::with_options(ResolverOptions::default())
+    }
+
+    pub fn with_options(options: ResolverOptions) -> Result<Self> {
+        let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
+        let client = resolver_http_client_with_proxy(
+            timeout,
+            options.proxy.as_ref(),
+            "無法初始化微信公眾號文章 HTTP 用戶端",
+        )?;
         Ok(Self { client, timeout })
     }
 
