@@ -1,5 +1,3 @@
-//! Local one-time LAN QR bridge for importing platform cookies via phone scan.
-
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     time::Duration,
@@ -22,11 +20,6 @@ const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const CONNECTION_IO_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_BRIDGE_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Runs a temporary one-time local HTTP server and prints a terminal QR code.
-///
-/// The server binds to an ephemeral local port, guards the endpoint with a
-/// 244-bit random one-time token, validates any submitted cookie, and shuts
-/// down immediately after the first valid submission or on timeout.
 pub(super) async fn run_local_qr_bridge(
     spec: &PlatformAuthSpec,
     bind_override: Option<&str>,
@@ -424,7 +417,6 @@ mod tests {
             serve_until_cookie(listener, spec, &token_clone, Duration::from_secs(5)).await
         });
 
-        // Wrong token must return 404 without terminating the server.
         let mut bad = TcpStream::connect(addr).await.unwrap();
         bad.write_all(b"GET /auth/wrong HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .await
@@ -433,7 +425,6 @@ mod tests {
         bad.read_to_string(&mut bad_resp).await.unwrap();
         assert!(bad_resp.starts_with("HTTP/1.1 404"));
 
-        // Valid GET serves the HTML form.
         let mut get = TcpStream::connect(addr).await.unwrap();
         get.write_all(format!("GET /auth/{token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
             .await
@@ -443,7 +434,6 @@ mod tests {
         assert!(get_resp.starts_with("HTTP/1.1 200"));
         assert!(get_resp.contains("Cache-Control: no-store"));
 
-        // Incomplete cookie returns 400 and keeps listening.
         let body = "cookie=bili_jct%3Donly";
         let mut incomplete = TcpStream::connect(addr).await.unwrap();
         incomplete
@@ -460,7 +450,6 @@ mod tests {
         incomplete.read_to_string(&mut inc_resp).await.unwrap();
         assert!(inc_resp.starts_with("HTTP/1.1 400"));
 
-        // Valid POST returns 200 and resolves the credential.
         let body = "cookie=SESSDATA%3Dsecret_val%3B%20bili_jct%3Dtok";
         let mut post = TcpStream::connect(addr).await.unwrap();
         post.write_all(

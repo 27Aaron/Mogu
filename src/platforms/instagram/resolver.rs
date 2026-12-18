@@ -1,5 +1,3 @@
-//! Network orchestration for Instagram posts & reels with browser TLS emulation and multi-stage fallback.
-
 use std::{fmt, time::Duration};
 
 use regex::Regex;

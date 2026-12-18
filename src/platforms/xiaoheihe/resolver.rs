@@ -1,5 +1,3 @@
-//! Network orchestration for Xiaoheihe posts.
-
 use std::{
     fmt,
     sync::{Arc, Mutex},

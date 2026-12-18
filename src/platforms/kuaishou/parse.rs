@@ -1,5 +1,3 @@
-//! Parse Kuaishou HTML state (`__APOLLO_STATE__` / `INIT_STATE`) and GraphQL payloads.
-
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -13,7 +11,6 @@ use crate::{
 
 use super::REVIEWED_MEDIA_HOSTS;
 
-/// Extracts the balanced JSON object following `marker` in an HTML page.
 pub(super) fn extract_state_json(html: &str, marker: &str) -> Option<Value> {
     let marker_idx = html.find(marker)?;
     let rest = &html[marker_idx + marker.len()..];
@@ -52,7 +49,6 @@ pub(super) fn extract_state_json(html: &str, marker: &str) -> Option<Value> {
     None
 }
 
-/// Parses a Kuaishou HTML page carrying `window.__APOLLO_STATE__` or `window.INIT_STATE`.
 pub(super) fn parse_html_post(photo_id: &str, html: &str) -> Result<ResolvedPost> {
     if let Some(apollo) = extract_state_json(html, "window.__APOLLO_STATE__")
         && let Ok(post) = parse_apollo_state(photo_id, &apollo)
@@ -259,7 +255,6 @@ pub(super) fn parse_init_state(photo_id: &str, state: &Value) -> Result<Resolved
     let canonical_url = Url::parse(&format!("https://www.kuaishou.com/short-video/{photo_id}"))
         .map_err(|_| Error::UpstreamChanged)?;
 
-    // Prefer video streams if present in mobile INIT_STATE.
     if let Some(mv_urls) = photo.get("mainMvUrls").and_then(Value::as_array) {
         let mut videos = Vec::new();
         let mut seen = HashSet::new();
@@ -308,7 +303,6 @@ pub(super) fn parse_init_state(photo_id: &str, state: &Value) -> Result<Resolved
         }
     }
 
-    // Otherwise extract photo atlas images.
     let atlas = photo
         .pointer("/ext_params/atlas")
         .or_else(|| payload.get("atlas"));

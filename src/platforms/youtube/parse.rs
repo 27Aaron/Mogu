@@ -1,5 +1,3 @@
-//! Map `yt-dlp` metadata into a normalized YouTube post.
-
 use url::Url;
 
 use crate::{

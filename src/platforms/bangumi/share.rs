@@ -1,5 +1,3 @@
-//! Extract and normalize Bangumi topic and blog URLs.
-
 use regex::Regex;
 use url::Url;
 

@@ -1,5 +1,3 @@
-//! Map Threads GraphQL payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use serde_json::Value;

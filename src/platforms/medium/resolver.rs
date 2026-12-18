@@ -1,5 +1,3 @@
-//! Network orchestration for Medium articles using browser TLS emulation.
-
 use std::{fmt, time::Duration};
 
 use serde_json::{Value, json};

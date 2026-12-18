@@ -1,5 +1,3 @@
-//! Extract and normalize Snapchat spotlight and user post URLs.
-
 use regex::Regex;
 use url::Url;
 

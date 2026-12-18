@@ -1,20 +1,11 @@
-//! Byte-range segmentation helpers for multi-connection HTTP downloads.
-
 use std::ops::RangeInclusive;
 
-/// Minimum content size (2 MiB) before enabling multi-connection Range splitting.
 pub(crate) const MIN_SEGMENTED_BYTES: u64 = 2 * 1024 * 1024;
-/// Minimum size per individual segment (512 KiB).
 pub(crate) const MIN_CHUNK_BYTES: u64 = 512 * 1024;
-/// Maximum allowed parallel connections for a single file.
 pub(crate) const MAX_CONNECTIONS: usize = 16;
-/// Maximum allowed parallel files in `download_all`.
 pub(crate) const MAX_CONCURRENCY: usize = 16;
 
-/// Splits `total_bytes` into contiguous inclusive byte ranges for parallel Range fetches.
-///
-/// Returns `None` when single-stream download is more appropriate (small file,
-/// `connections <= 1`, or encrypted stream requiring sequential prefix decryption).
+// Encrypted streams require sequential prefix decryption and cannot be split.
 pub(crate) fn plan_byte_ranges(
     total_bytes: u64,
     connections: usize,

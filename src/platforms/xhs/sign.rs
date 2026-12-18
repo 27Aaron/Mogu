@@ -1,5 +1,3 @@
-//! Pure-Rust Xiaohongshu guest device identifiers (`a1` and `webId`).
-
 use std::{
     fmt::Write as _,
     time::{SystemTime, UNIX_EPOCH},
@@ -10,7 +8,6 @@ use rand::Rng;
 
 const BASE36: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
-/// Generates a 52-character `a1` browser fingerprint cookie (`hex_ts + rand + platform + crc32`).
 pub(super) fn generate_a1() -> String {
     let ts_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -28,7 +25,6 @@ pub(super) fn generate_a1() -> String {
     full.chars().take(52).collect()
 }
 
-/// Derives the 32-character hex `webId` cookie from `a1`.
 pub(super) fn generate_web_id(a1: &str) -> String {
     let digest = Md5::digest(a1.as_bytes());
     let mut hex = String::with_capacity(32);

@@ -1,13 +1,4 @@
-//! Pure-Rust implementation of Zhihu's `x-zse-96` (v2.0) request signature.
-//!
-//! Pipeline:
-//! 1. `source = [zse93, path_and_query, d_c0, (body), (x_zst_81)].join("+")`
-//! 2. `digest = md5(source)` (lowercase hex, 32 chars)
-//! 3. `plain = pkcs7_pad(digest[14..].as_bytes(), 16)` (32 bytes)
-//! 4. `cipher = sm4_cbc(plain, pre_expanded_round_keys, iv)` (32 bytes)
-//! 5. `blob = iv || cipher` (48 bytes = 384 bits = 64 sextets)
-//! 6. Reverse sextet order, XOR with periodic mask, map through custom alphabet.
-//! 7. Prefix with `"2.0_"`.
+//! Zhihu `x-zse-96` (v2.0) request signing (MD5 + SM4-CBC + custom Base64).
 
 use md5::{Digest, Md5};
 use rand::RngCore;
@@ -135,14 +126,12 @@ fn custom_base64_48(blob: &[u8; 48]) -> String {
     out
 }
 
-/// Computes the `x-zse-96` header value with a random 16-byte IV.
 pub(super) fn sign_x_zse_96(url: &Url, params: &[(&str, &str)], d_c0: &str) -> String {
     let mut iv = [0_u8; 16];
     rand::thread_rng().fill_bytes(&mut iv);
     sign_x_zse_96_with_iv(url, params, d_c0, "", None, iv)
 }
 
-/// Deterministic signing entry point used by both production and golden vector tests.
 pub(super) fn sign_x_zse_96_with_iv(
     url: &Url,
     params: &[(&str, &str)],

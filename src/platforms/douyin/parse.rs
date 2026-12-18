@@ -86,8 +86,6 @@ pub(super) fn build_post_from_router(aweme_id: &str, router: &Value) -> Result<R
             .and_then(|item| item.get("filter_reason"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        // "NOT_EXIST", "DELETE", and "story_25_filter" are verbatim upstream
-        // filter reasons; do not translate them or the check stops matching.
         return if reason.contains("NOT_EXIST") || reason.contains("DELETE") {
             Err(Error::NotFound)
         } else {
@@ -109,8 +107,6 @@ pub(super) fn classify_detail_error(payload: &Value) -> Error {
         .pointer("/filter_detail/filter_reason")
         .and_then(Value::as_str)
     {
-        // "NOT_EXIST", "DELETE", and "story_25_filter" are verbatim upstream
-        // filter reasons; do not translate them or the check stops matching.
         if reason.contains("NOT_EXIST") || reason.contains("DELETE") {
             return Error::NotFound;
         }

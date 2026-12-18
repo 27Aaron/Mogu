@@ -359,7 +359,6 @@ impl<'a> Iterator for MediaItemSources<'a> {
 }
 
 impl MediaItem {
-    /// Builds a paired Live Photo item holding both still image and motion video.
     pub fn live_photo(image: MediaSource, video: MediaSource) -> Self {
         Self::LivePhoto {
             image,
@@ -446,14 +445,11 @@ pub struct MediaSource {
     pub label: Option<String>,
     /// Approximate bitrate in bits per second.
     pub bitrate_bps: Option<u64>,
-    /// Duration in seconds when known (video, audio, animation, live photo).
     pub duration_secs: Option<u64>,
-    /// Optional thumbnail or poster image URL.
     pub thumb_url: Option<Url>,
 }
 
 impl MediaSource {
-    /// Constructs a direct media source with default optional metadata.
     pub fn new(url: Url) -> Self {
         Self {
             url,
@@ -751,7 +747,6 @@ impl ResolvedPost {
         })
     }
 
-    /// Builds a single audio post.
     pub fn new_audio(
         platform: PlatformId,
         post_id: impl Into<String>,
@@ -772,7 +767,6 @@ impl ResolvedPost {
         }
     }
 
-    /// Builds a text-only post with no attached media files.
     pub fn new_text(
         platform: PlatformId,
         post_id: impl Into<String>,
@@ -801,7 +795,6 @@ impl ResolvedPost {
         })
     }
 
-    /// Builds a rich-text Markdown post whose attached media list may be empty.
     pub fn new_rich_text(
         platform: PlatformId,
         post_id: impl Into<String>,

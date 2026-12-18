@@ -1,5 +1,3 @@
-//! Extract and normalize Medium article URLs and hex post identifiers.
-
 use regex::Regex;
 use url::Url;
 

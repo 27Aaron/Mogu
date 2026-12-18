@@ -1,5 +1,3 @@
-//! Extract and normalize Instagram post/reel/share URLs and decode shortcodes.
-
 use regex::Regex;
 use url::Url;
 
@@ -68,7 +66,6 @@ pub(super) fn extract_shortcode(url: &Url) -> Option<String> {
     }
 }
 
-/// Decodes an Instagram shortcode into its numeric media ID.
 pub(super) fn shortcode_to_media_id(shortcode: &str) -> Result<u128> {
     let effective = if shortcode.len() > 28 {
         &shortcode[..shortcode.len() - 28]

@@ -1,5 +1,3 @@
-//! Map Zhihu QA, Zhuanlan, Pin, and Daily payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use scraper::{Html, Selector};
@@ -245,7 +243,6 @@ pub(super) fn parse_pin(canonical_url: &Url, pin_id: &str, data: &Value) -> Resu
     Ok(post)
 }
 
-/// Extracts the original Zhihu answer/article link from a Zhihu Daily story body.
 pub(super) fn extract_daily_origin_url(body_html: &str) -> Option<Url> {
     let document = Html::parse_fragment(body_html);
     let selector = Selector::parse("a[href]").ok()?;

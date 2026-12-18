@@ -338,7 +338,6 @@ fn https_media_source(
     })
 }
 
-/// Maps a Bilibili dynamic detail payload (`/x/polymer/web-dynamic/v1/detail`) into a post.
 pub(super) fn parse_dynamic_post(dyn_id: &str, payload: &Value) -> Result<ResolvedPost> {
     let code = payload.get("code").and_then(Value::as_i64).unwrap_or(-1);
     if code != 0 {
@@ -562,7 +561,6 @@ pub(super) fn parse_dynamic_post(dyn_id: &str, payload: &Value) -> Result<Resolv
     Ok(post)
 }
 
-/// Maps Bilibili audio song info and play URL responses into an audio post.
 pub(super) fn parse_audio_post(
     sid: u64,
     info_payload: &Value,
@@ -634,7 +632,6 @@ pub(super) fn parse_audio_post(
     Ok(post)
 }
 
-/// Maps `yt-dlp` metadata into a Bilibili post (used for `bilibili.tv` and fallback).
 pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
     if info.is_live {
         return Err(Error::UnsupportedContent("不支援直播串流".into()));

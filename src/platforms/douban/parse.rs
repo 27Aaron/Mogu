@@ -1,5 +1,3 @@
-//! Map Douban Rexxar group topic payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use serde_json::Value;

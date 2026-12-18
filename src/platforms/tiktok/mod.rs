@@ -1,5 +1,3 @@
-//! TikTok video and photo slideshow platform adapter.
-
 mod hosts;
 mod parse;
 mod resolver;
@@ -15,7 +13,6 @@ pub use hosts::{REVIEWED_MEDIA_HOSTS, download_identity};
 pub use resolver::TikTokResolver;
 pub use share::extract_share_url;
 
-/// Static TikTok adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Tiktok,
     "videos and photo slideshows (HTML rehydration + yt-dlp fallback; optional cookie)",

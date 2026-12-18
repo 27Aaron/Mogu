@@ -130,7 +130,6 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
 
     let dir = opts.output.unwrap_or_else(config::default_output_dir);
 
-    // Pure-text or text-only rich-text posts write Markdown (+ optional metadata) without media fetches.
     if post.media.is_empty() && matches!(post.kind, ContentKind::Text | ContentKind::RichText) {
         return finish_with_sidecar(
             human,
@@ -581,7 +580,6 @@ fn print_download_json(
     print_json_value(&value, pretty)
 }
 
-/// Writes structured post metadata as a private `0600` JSON file.
 fn write_metadata_json(
     post: &ResolvedPost,
     directory: &Path,

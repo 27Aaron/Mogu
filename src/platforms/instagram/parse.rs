@@ -1,5 +1,3 @@
-//! Parse Instagram v1, GraphQL, embed, and `yt-dlp` payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use regex::Regex;

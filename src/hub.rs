@@ -33,7 +33,6 @@ impl MoguBuilder {
         Self::default()
     }
 
-    /// Registers anonymous Bangumi resolution.
     pub fn bangumi(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Bangumi(BangumiResolver::new()?));
@@ -61,7 +60,6 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers anonymous Douban resolution.
     pub fn douban(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Douban(DoubanResolver::new()?));
@@ -74,21 +72,18 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers Facebook video resolution via `yt-dlp`.
     pub fn facebook(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Facebook(FacebookResolver::new()?));
         Ok(self)
     }
 
-    /// Registers anonymous Instagram resolution.
     pub fn instagram(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Instagram(InstagramResolver::new()?));
         Ok(self)
     }
 
-    /// Registers Instagram resolution with a Cookie header.
     pub fn instagram_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Instagram(InstagramResolver::with_cookie(cookie)?));
@@ -102,14 +97,12 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers anonymous Kuaishou resolution.
     pub fn kuaishou(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Kuaishou(KuaishouResolver::new()?));
         Ok(self)
     }
 
-    /// Registers anonymous Medium article resolution.
     pub fn medium(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Medium(MediumResolver::new()?));
@@ -122,14 +115,12 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers Snapchat video resolution via `yt-dlp`.
     pub fn snapchat(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Snapchat(SnapchatResolver::new()?));
         Ok(self)
     }
 
-    /// Registers anonymous Threads resolution.
     pub fn threads(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Threads(ThreadsResolver::new()?));
@@ -142,7 +133,6 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers anonymous TikTok resolution.
     pub fn tiktok(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Tiktok(TikTokResolver::new()?));
@@ -161,7 +151,6 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers anonymous Twitter / X resolution.
     pub fn twitter(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Twitter(TwitterResolver::new()?));
@@ -189,47 +178,41 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers anonymous Xiaohongshu resolution.
     pub fn xhs(mut self) -> Result<Self> {
         self.platforms.push(Platform::Xhs(XhsResolver::new()?));
         Ok(self)
     }
 
-    /// Registers Xiaohongshu resolution with a Cookie header.
     pub fn xhs_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Xhs(XhsResolver::with_cookie(cookie)?));
         Ok(self)
     }
 
-    /// Registers anonymous Xiaoheihe resolution.
     pub fn xiaoheihe(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Xiaoheihe(XiaoheiheResolver::new()?));
         Ok(self)
     }
 
-    /// Registers YouTube resolution via `yt-dlp`.
     pub fn youtube(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Youtube(YouTubeResolver::new()?));
         Ok(self)
     }
 
-    /// Registers YouTube resolution with an optional Cookie header.
     pub fn youtube_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Youtube(YouTubeResolver::with_cookie(cookie)?));
         Ok(self)
     }
 
-    /// Registers Zhihu resolution (requires `ZHIHU_COOKIE` with `d_c0` at resolve time).
+    /// Requires `ZHIHU_COOKIE` containing `d_c0` at resolve time.
     pub fn zhihu(mut self) -> Result<Self> {
         self.platforms.push(Platform::Zhihu(ZhihuResolver::new()?));
         Ok(self)
     }
 
-    /// Registers Zhihu resolution with a Cookie header.
     pub fn zhihu_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Zhihu(ZhihuResolver::with_cookie(cookie)?));
@@ -254,7 +237,7 @@ impl MoguBuilder {
 }
 
 impl Mogu {
-    /// Registers all 25 supported platforms in default alphabetical order.
+    /// Registers all platforms in [`crate::PlatformId::ALL`] order.
     pub fn new(yuanbao_cookie: impl Into<String>) -> Result<Self> {
         Self::builder()
             .bangumi()?
@@ -293,13 +276,11 @@ impl Mogu {
         platforms::extract_share_url(input)
     }
 
-    /// Detects the registered platform that matches `input`.
     pub fn matching_platform_id(&self, input: &str) -> Result<crate::PlatformId> {
         self.matching_platform(input)
             .map(|(platform, _)| platform.platform_id())
     }
 
-    /// Extracts and cleans the canonical or share URL for `input`.
     pub fn canonical_url(&self, input: &str) -> Result<Url> {
         self.matching_platform(input).map(|(_, url)| url)
     }

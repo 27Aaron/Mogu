@@ -1,5 +1,3 @@
-//! Extract and normalize Douban group topic URLs and short links.
-
 use regex::Regex;
 use url::Url;
 

@@ -1,5 +1,3 @@
-//! Extract and normalize Kuaishou share URLs and photo/video identifiers.
-
 use regex::Regex;
 use url::Url;
 

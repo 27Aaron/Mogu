@@ -1,5 +1,3 @@
-//! Map Twitter / X GraphQL tweet and X Article payloads into normalized posts.
-
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;

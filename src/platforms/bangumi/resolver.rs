@@ -1,5 +1,3 @@
-//! Network orchestration for Bangumi topics and blogs.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

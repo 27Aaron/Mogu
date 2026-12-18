@@ -1,5 +1,3 @@
-//! Network orchestration for TikTok videos and photo slideshows.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

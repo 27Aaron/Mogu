@@ -1,5 +1,3 @@
-//! Network orchestration for Snapchat videos via `yt-dlp`.
-
 use std::{fmt, time::Duration};
 
 use url::Url;

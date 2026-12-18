@@ -1,5 +1,3 @@
-//! Parse Xiaohongshu `window.__INITIAL_STATE__` HTML payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use regex::Regex;
@@ -15,7 +13,6 @@ use crate::{
 
 use super::{REVIEWED_MEDIA_HOSTS, share::canonical_note_url};
 
-/// Extracts and sanitizes `window.__INITIAL_STATE__` from a PC or H5 Xiaohongshu page.
 pub(super) fn extract_initial_state(html: &str) -> Result<Value> {
     let doc = Html::parse_document(html);
     let selector = Selector::parse("script").map_err(|_| Error::UpstreamChanged)?;
@@ -42,7 +39,6 @@ fn sanitize_js_state(raw: &str) -> String {
     set.replace_all(&step1, "$1").into_owned()
 }
 
-/// Maps an extracted `__INITIAL_STATE__` JSON tree into a [`ResolvedPost`].
 pub(super) fn parse_initial_state(note_id: &str, state: &Value) -> Result<ResolvedPost> {
     let note = if let Some(h5) = state
         .pointer("/noteData/data/noteData")
@@ -287,7 +283,6 @@ fn pick_thumb_url(image: &Value) -> Option<String> {
     None
 }
 
-/// Converts a Xiaohongshu CDN image URL into its watermark-free JPEG variant.
 pub(super) fn watermark_free_image_url(img_url: &str) -> String {
     let Ok(parsed) = Url::parse(img_url) else {
         return img_url.to_owned();
@@ -307,7 +302,6 @@ pub(super) fn watermark_free_image_url(img_url: &str) -> String {
     format!("https://sns-img-hw.xhscdn.com/{trace_id}?imageView2/format/jpg")
 }
 
-/// Strips Xiaohongshu's verbatim `[话题]#` suffix from inline hashtags.
 pub(super) fn clean_xhs_hashtags(desc: &str) -> String {
     static TAG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     // "[话题]#" is a verbatim upstream Simplified Chinese marker; do not translate.

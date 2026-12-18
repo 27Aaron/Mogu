@@ -1,5 +1,3 @@
-//! Network orchestration for Zhihu QA, Zhuanlan, Pins, and Daily stories.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

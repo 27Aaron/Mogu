@@ -1,5 +1,3 @@
-//! Extract and normalize YouTube video, shorts, and music URLs.
-
 use regex::Regex;
 use url::Url;
 

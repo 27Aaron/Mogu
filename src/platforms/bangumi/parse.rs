@@ -1,5 +1,3 @@
-//! Convert Bangumi API payloads and BBCode content into Markdown posts.
-
 use std::collections::HashSet;
 
 use regex::Regex;
@@ -27,7 +25,6 @@ enum BbNode {
     },
 }
 
-/// Converts Bangumi BBCode markup into Markdown and returns extracted image URLs.
 pub(super) fn convert_bbcode(input: &str) -> (String, Vec<String>) {
     static TAG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let regex = TAG_RE.get_or_init(|| {

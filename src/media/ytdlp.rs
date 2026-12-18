@@ -1,12 +1,5 @@
-//! Sandboxed adapter around the external `yt-dlp` CLI (and `ffmpeg` remuxing).
-//!
-//! Security and lifecycle invariants:
-//! - Invokes `yt-dlp` directly via [`tokio::process::Command`] without a shell.
-//! - Always separates option flags from user URLs with `--`.
-//! - Writes cookies only to `0600` temporary files removed automatically on drop.
-//! - Spawns children in their own Unix process group and terminates the whole
-//!   group on timeout or cancellation.
-//! - Redacts cookies and proxy URLs in [`Debug`] output.
+//! Sandboxed `yt-dlp` adapter: direct `Command` with `--` URL separation,
+//! `0600` auto-deleted cookie files, and Unix process-group cleanup.
 
 use std::{
     collections::VecDeque,
@@ -35,7 +28,6 @@ const PROGRESS_TEMPLATE: &str = "download:__MOGU_YTDLP_PROGRESS__%(progress.stat
 const TAIL_MAX_LINES: usize = 80;
 const TAIL_MAX_CHARS: usize = 4_096;
 
-/// Configuration for invoking `yt-dlp`.
 #[derive(Clone)]
 pub struct YtDlpConfig {
     binary: PathBuf,
@@ -113,7 +105,6 @@ impl YtDlpConfig {
     }
 }
 
-/// Normalized metadata extracted from `yt-dlp --dump-single-json`.
 #[derive(Clone)]
 pub struct YtDlpInfo {
     pub id: String,
@@ -151,7 +142,6 @@ impl fmt::Debug for YtDlpInfo {
     }
 }
 
-/// One parsed line from our `yt-dlp` progress template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YtDlpProgressLine {
     pub status: String,
@@ -161,14 +151,12 @@ pub struct YtDlpProgressLine {
     pub fragment_count: Option<u64>,
 }
 
-/// Result of a completed `yt-dlp` download.
 #[derive(Debug, Clone)]
 pub struct YtDlpDownloadResult {
     pub path: PathBuf,
     pub bytes: u64,
 }
 
-/// RAII temporary file with `0600` permissions on Unix that is deleted on drop.
 struct TempSecretFile {
     path: PathBuf,
 }
@@ -210,9 +198,7 @@ impl Drop for TempSecretFile {
     }
 }
 
-/// Converts a `Cookie` header (`k1=v1; k2=v2`) into Netscape cookie file format.
-///
-/// Control characters and malformed entries are skipped to avoid line injection.
+/// Converts a `Cookie` header into Netscape format, skipping control characters and malformed entries.
 pub fn to_netscape_cookie(cookie_header: &str, domain: &str) -> Option<String> {
     let trimmed_domain = domain.trim().trim_start_matches('.');
     if trimmed_domain.is_empty()
@@ -400,13 +386,11 @@ pub fn parse_info_json(value: &Value) -> Result<YtDlpInfo> {
     })
 }
 
-/// Fetches parsed metadata for `url` using `yt-dlp --dump-single-json`.
 pub async fn fetch_info(url: &Url, config: &YtDlpConfig) -> Result<YtDlpInfo> {
     let raw = fetch_info_json(url, config).await?;
     parse_info_json(&raw)
 }
 
-/// Fetches the raw JSON object returned by `yt-dlp --dump-single-json`.
 pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
     if !matches!(url.scheme(), "https" | "http") {
         return Err(Error::UnsupportedUrl);
@@ -479,7 +463,6 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
     extract_json_object(&stdout_text)
 }
 
-/// Downloads media via `yt-dlp` into `output_dir` using `stem` as the base filename.
 pub async fn download_media<F>(
     url: &Url,
     output_dir: &Path,
@@ -661,7 +644,6 @@ where
     })
 }
 
-/// Parses a progress line emitted by the `yt-dlp` progress template.
 pub fn parse_progress_line(line: &str) -> Option<YtDlpProgressLine> {
     let idx = line.find(PROGRESS_PREFIX)?;
     let payload = line[idx + PROGRESS_PREFIX.len()..].trim();
@@ -767,14 +749,15 @@ async fn terminate_child_group(child: &mut Child) {
     if let Some(pid) = child.id()
         && let Ok(pgid) = i32::try_from(pid)
     {
-        // SAFETY: Sending SIGTERM/SIGKILL to the child's own process group
-        // created via `process_group(0)` only signals our spawned subprocess tree.
+        // SAFETY: `killpg` takes scalar integers only; `pgid` is this child's
+        // process group (`build_base_command`).
         unsafe {
             libc::killpg(pgid, libc::SIGTERM);
         }
         if timeout(Duration::from_secs(2), child.wait()).await.is_ok() {
             return;
         }
+        // SAFETY: Same invariant as above.
         unsafe {
             libc::killpg(pgid, libc::SIGKILL);
         }

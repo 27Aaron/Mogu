@@ -1,5 +1,3 @@
-//! Extract and normalize Xiaohongshu / RedNote share URLs and note identifiers.
-
 use regex::Regex;
 use url::Url;
 
@@ -70,7 +68,6 @@ pub(super) fn extract_note_id(url: &Url) -> Option<String> {
         .map(|m| m.as_str().to_owned())
 }
 
-/// Strips `xsec_token` and `xsec_source` from the final canonical note URL.
 pub(super) fn canonical_note_url(note_id: &str) -> Result<Url> {
     Url::parse(&format!("https://www.xiaohongshu.com/explore/{note_id}"))
         .map_err(|_| Error::UpstreamChanged)

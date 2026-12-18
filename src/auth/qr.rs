@@ -1,17 +1,11 @@
-//! Shared terminal QR login types and platform credential metadata.
-
 use std::fmt;
 
 use crate::{PlatformId, auth::CookieCredential};
 
-/// Payload rendered as a terminal QR code during interactive login.
 #[derive(Clone)]
 pub enum QrPayload {
-    /// Target URL encoded directly into a QR matrix.
     Url(String),
-    /// Upstream-rendered JPEG QR image bytes.
     Jpeg(Vec<u8>),
-    /// Upstream-rendered PNG QR image bytes.
     Png(Vec<u8>),
 }
 
@@ -31,18 +25,12 @@ impl fmt::Debug for QrPayload {
     }
 }
 
-/// Polling state for a QR login session.
 #[derive(Clone)]
 pub enum QrPollStatus {
-    /// Waiting for the user to scan the QR code.
     Pending,
-    /// The QR code has been scanned; waiting for mobile confirmation.
     Scanned,
-    /// Login succeeded and returned a validated cookie credential.
     Confirmed(CookieCredential),
-    /// The QR code expired before confirmation.
     Expired,
-    /// The user rejected the login on the mobile device.
     Cancelled,
 }
 
@@ -58,16 +46,14 @@ impl fmt::Debug for QrPollStatus {
     }
 }
 
-/// How interactive QR login acquires credentials for a platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QrLoginMode {
-    /// Uses the platform's own web QR login and polling flow.
+    /// Uses the platform's own web QR login flow.
     Native,
-    /// Uses the local one-time LAN QR bridge page to import cookies securely.
+    /// Uses the local one-time LAN QR bridge page to import cookies.
     BridgeOnly,
 }
 
-/// Static authentication contract for a platform that accepts or requires cookies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlatformAuthSpec {
     pub platform: PlatformId,
@@ -177,7 +163,6 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
     },
 ];
 
-/// Returns the authentication specification for a platform, if it supports login credentials.
 pub fn platform_auth_spec(platform: PlatformId) -> Option<&'static PlatformAuthSpec> {
     PLATFORM_AUTH_SPECS
         .iter()

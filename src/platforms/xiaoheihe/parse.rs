@@ -1,5 +1,3 @@
-//! Map Xiaoheihe `/bbs/app/link/tree` payloads into normalized posts.
-
 use std::collections::HashSet;
 
 use regex::Regex;
@@ -14,7 +12,6 @@ use crate::{
 
 use super::REVIEWED_MEDIA_HOSTS;
 
-/// Strips query parameters and `/thumb.<ext>` suffix to recover the original image URL.
 pub(super) fn original_image_url(raw: &str) -> String {
     static THUMB_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let regex = THUMB_RE

@@ -1,5 +1,3 @@
-//! YouTube video and music platform adapter.
-
 mod hosts;
 mod parse;
 mod resolver;
@@ -15,7 +13,6 @@ pub use hosts::{REVIEWED_MEDIA_HOSTS, download_identity};
 pub use resolver::YouTubeResolver;
 pub use share::extract_share_url;
 
-/// Static YouTube adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Youtube,
     "videos, shorts, and YouTube Music via yt-dlp (optional cookie)",

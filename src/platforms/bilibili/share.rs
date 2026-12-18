@@ -1,5 +1,3 @@
-//! Extract Bilibili share URLs and target identifiers (video, dynamic, audio, international).
-
 use regex::Regex;
 use url::Url;
 
@@ -81,8 +79,6 @@ fn normalize_bilibili_host(url: &mut Url) -> bool {
     true
 }
 
-/// Strips an optional BCP-47 locale prefix such as `/en/` or `/zh-Hans/` before
-/// `/video/`, `/opus/`, `/audio/`, `/dynamic/`, or `/play/`.
 pub(super) fn strip_locale_prefix(path: &str) -> &str {
     static LOCALE_PREFIX: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let regex = LOCALE_PREFIX.get_or_init(|| {
@@ -90,7 +86,6 @@ pub(super) fn strip_locale_prefix(path: &str) -> &str {
             .expect("constant locale regex must compile")
     });
     if let Some(m) = regex.find(path) {
-        // Keep the leading slash before the section name (`video/`, `opus/`, ...).
         let second_slash = path[1..m.end()].find('/').map(|idx| idx + 1).unwrap_or(0);
         &path[second_slash..]
     } else {
@@ -266,7 +261,6 @@ pub(super) fn is_short_link_host(url: &Url) -> bool {
     })
 }
 
-/// Strips optional locale prefixes before delegating a bilibili.com URL to `yt-dlp`.
 pub(super) fn ytdlp_url(url: &Url) -> Url {
     let mut cleaned = url.clone();
     let stripped = strip_locale_prefix(cleaned.path()).to_owned();
@@ -274,7 +268,6 @@ pub(super) fn ytdlp_url(url: &Url) -> Url {
     cleaned
 }
 
-/// Classifies one hop of a `b23.tv` / `bili2233.cn` redirect chain.
 pub(super) fn short_link_hop(url: &mut Url) -> Result<bool> {
     if url.scheme() == "http" {
         let _ = url.set_scheme("https");

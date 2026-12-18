@@ -16,7 +16,6 @@ const ENV_LOCAL_FILE: &str = ".env.local";
 const ENV_FILE: &str = ".env";
 const CONFIG_PATH_ENV: &str = "MOGU_CONFIG_PATH";
 
-/// Target scope for `mogu set proxy`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyTarget {
     Parse,
@@ -24,7 +23,6 @@ pub enum ProxyTarget {
     All,
 }
 
-/// Stored proxy settings for one platform.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformProxyConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,7 +37,6 @@ struct FileConfig {
     platform: BTreeMap<String, PlatformProxyConfig>,
 }
 
-/// Persistent TOML store for per-platform proxy settings.
 pub struct ProxyStore {
     path: PathBuf,
 }
@@ -144,7 +141,6 @@ impl ProxyStore {
     }
 }
 
-/// Returns the default TOML config path (`MOGU_CONFIG_PATH` or OS config dir).
 pub fn default_config_path() -> PathBuf {
     if let Some(explicit) = env::var_os(CONFIG_PATH_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(explicit);
@@ -223,12 +219,10 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
     }
 }
 
-/// Builds a resolver set from the credential environment variables and stored proxy config.
 pub fn build_kit() -> Result<Mogu> {
     build_kit_with_overrides(None, None, None)
 }
 
-/// Builds a resolver set, optionally overriding one platform's parse proxy or cookie.
 pub fn build_kit_with_overrides(
     target_platform: Option<PlatformId>,
     parse_proxy_override: Option<&str>,
@@ -384,7 +378,6 @@ pub fn clear_platform_cookie(platform: PlatformId) -> Result<(&'static str, bool
     Ok((spec.env_var, removed))
 }
 
-/// Resolves the effective download proxy for a platform (CLI override wins).
 pub fn resolve_download_proxy(
     platform: PlatformId,
     cli_override: Option<&str>,

@@ -15,7 +15,6 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
-/// Per-platform resolver configuration carrying optional proxy, cookie, and timeout.
 #[derive(Clone, Default)]
 pub struct ResolverOptions {
     pub proxy: Option<Url>,
@@ -55,7 +54,7 @@ impl fmt::Debug for ResolverOptions {
     }
 }
 
-/// Validates an HTTP(S) or SOCKS proxy URL.
+/// Accepts `http`, `https`, `socks4`, `socks5`, and `socks5h` proxy URLs with a host.
 pub fn validate_proxy_url(raw: &str) -> Result<Url> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -74,7 +73,7 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// Builds a resolver client with redirects disabled and an optional proxy.
+/// Builds a resolver client with automatic redirects disabled.
 pub fn resolver_http_client_with_proxy(
     timeout: Duration,
     proxy: Option<&Url>,

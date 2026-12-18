@@ -1,5 +1,3 @@
-//! Multi-stage fallback execution with structured, redacted diagnostics.
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -16,7 +14,6 @@ pub struct FallbackStage<'a, T> {
 }
 
 impl<'a, T> FallbackStage<'a, T> {
-    /// Creates a fallback stage from an async closure.
     pub fn new<F, Fut>(name: &'static str, used_cookie: bool, func: F) -> Self
     where
         F: FnOnce() -> Fut + Send + 'a,
@@ -42,12 +39,8 @@ pub fn is_definitive_error(error: &Error) -> bool {
     )
 }
 
-/// Runs `stages` in order, returning the first success or a structured diagnostic error.
-///
-/// - Stops immediately when `should_stop(error)` returns `true`.
-/// - When only one stage was attempted, returns its error directly.
-/// - When multiple stages all fail, returns [`Error::FallbackExhausted`] containing
-///   each stage name and its sanitized error display text.
+/// Runs `stages` in order; halts immediately when `should_stop` returns `true`,
+/// unwraps a single failure, and returns [`Error::FallbackExhausted`] if multiple stages fail.
 pub async fn run_fallback<'a, T, S>(stages: Vec<FallbackStage<'a, T>>, should_stop: S) -> Result<T>
 where
     S: Fn(&Error) -> bool,

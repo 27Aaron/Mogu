@@ -1,5 +1,3 @@
-//! Extract and normalize Threads post and share URLs, and decode shortcodes to PKs.
-
 use regex::Regex;
 use url::Url;
 
@@ -71,7 +69,6 @@ pub(super) fn extract_shortcode(url: &Url) -> Option<String> {
     }
 }
 
-/// Decodes an Instagram/Threads base64-like shortcode into its numeric post PK.
 pub(super) fn shortcode_to_pk(code: &str) -> Result<u128> {
     if code.is_empty() || code.len() > 21 {
         return Err(Error::UnsupportedUrl);

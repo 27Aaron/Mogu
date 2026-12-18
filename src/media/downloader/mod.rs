@@ -317,13 +317,12 @@ impl MediaDownloader {
         self
     }
 
-    /// Configures an explicit HTTP(S) or SOCKS proxy for downloads.
     pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
         self.proxy = proxy;
         self
     }
 
-    /// Configures maximum parallel files for [`Self::download_all`] (clamped to `1..=16`).
+    /// Clamped to `1..=16`.
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
         self.concurrency = concurrency.clamp(1, segment::MAX_CONCURRENCY);
         self
@@ -333,9 +332,7 @@ impl MediaDownloader {
         self.concurrency
     }
 
-    /// Configures maximum parallel byte-range connections per large file (clamped to `1..=16`).
-    ///
-    /// Automatically disabled for encrypted streams or servers that do not honor `Range`.
+    /// Clamped to `1..=16`; disabled for encrypted streams or servers refusing `Range`.
     pub fn with_connections(mut self, connections: usize) -> Self {
         self.connections = connections.clamp(1, segment::MAX_CONNECTIONS);
         self
@@ -895,7 +892,6 @@ impl MediaDownloader {
                 {
                     return media.relocate(completed_path).await;
                 }
-                // Server did not honor 206 Range; fall back cleanly to single stream.
                 let fallback_response = fetch(0).await?;
                 check_response_status(fallback_response.status())?;
                 reject_encoded_response(&fallback_response)?;
@@ -935,9 +931,7 @@ impl MediaDownloader {
         Err(Error::Download("媒體下載重試邏輯失敗".into()))
     }
 
-    /// Downloads byte ranges concurrently into segment files and merges them into `target.path`.
-    ///
-    /// Returns `Ok(None)` if the origin refuses `206 Partial Content`, signaling single-stream fallback.
+    /// Returns `Ok(None)` when the origin refuses `206 Partial Content`.
     async fn download_segmented(
         &self,
         url: Url,

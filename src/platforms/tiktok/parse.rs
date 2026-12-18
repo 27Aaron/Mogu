@@ -1,5 +1,3 @@
-//! Parse TikTok `__UNIVERSAL_DATA_FOR_REHYDRATION__` and `yt-dlp` metadata into posts.
-
 use std::collections::HashSet;
 
 use regex::Regex;
@@ -58,7 +56,6 @@ pub(super) fn build_post_from_universal(aweme_id: &str, scope: &Value) -> Result
     let canonical_url = Url::parse(&format!("https://www.tiktok.com/@_/video/{aweme_id}"))
         .map_err(|_| Error::UpstreamChanged)?;
 
-    // Photo slideshows carry `imagePost.images`.
     if let Some(images) = item
         .pointer("/imagePost/images")
         .and_then(Value::as_array)

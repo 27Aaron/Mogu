@@ -1,5 +1,3 @@
-//! Network orchestration for Xiaohongshu (RedNote) notes with multi-stage PC/H5/guest fallback.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

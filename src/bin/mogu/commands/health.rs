@@ -1,5 +1,3 @@
-//! Health, status, account login, proxy config, and utility subcommands.
-
 use std::{io, process::Command, time::Duration};
 
 use clap::CommandFactory;
@@ -81,7 +79,6 @@ pub fn completions(shell: Shell) -> Result<()> {
     Ok(())
 }
 
-/// Unified interactive terminal QR login across all login-capable platforms.
 pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&str>) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
     let spec = platform_auth_spec(platform)
@@ -107,7 +104,6 @@ pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&st
     Ok(())
 }
 
-/// Saves a platform Cookie from hidden terminal input.
 pub fn auth_set(platform_raw: &str) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
     let spec = platform_auth_spec(platform)
@@ -134,7 +130,6 @@ pub fn auth_set(platform_raw: &str) -> Result<()> {
     Ok(())
 }
 
-/// Removes a saved platform Cookie from `.env.local`.
 pub fn auth_logout(platform_raw: &str) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
     let (env_key, removed) = config::clear_platform_cookie(platform)?;
@@ -146,7 +141,6 @@ pub fn auth_logout(platform_raw: &str) -> Result<()> {
     Ok(())
 }
 
-/// Displays credential status for one or all login-capable platforms.
 pub fn auth_status(platform_raw: Option<&str>) -> Result<()> {
     if let Some(raw) = platform_raw {
         let platform = parse_platform_id(raw)?;

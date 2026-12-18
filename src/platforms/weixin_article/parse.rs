@@ -73,8 +73,6 @@ const UNAVAILABLE_MARKERS: &[&str] = &[
 pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Result<ResolvedPost> {
     let document = Html::parse_document(html);
 
-    // Check `window.cgiDataNew` for non-article formats (image notes `item_show_type = 8`
-    // and pure-text posts `item_show_type = 10`) before falling back to article DOM.
     if let Some(cgi_data) = extract_cgi_data(&document)
         && let Some(post) = build_from_cgi_data(&cgi_data, &canonical_url, &post_id)?
     {
@@ -137,7 +135,7 @@ fn build_from_cgi_data(
 ) -> Result<Option<ResolvedPost>> {
     let show_type = data.get("item_show_type").and_then(value_as_i64);
     match show_type {
-        // Image note ("small green book" / picture message).
+        // `item_show_type`: 8 = image note, 10 = pure text, 0 = standard article.
         Some(8) => {
             let title = data
                 .get("title")
@@ -182,7 +180,6 @@ fn build_from_cgi_data(
             )?;
             Ok(Some(post.with_content(text)))
         }
-        // Pure-text post.
         Some(10) => {
             let text = data
                 .pointer("/text_page_info/content_noencode")
@@ -201,7 +198,6 @@ fn build_from_cgi_data(
                 text,
             )?))
         }
-        // Standard article (`0`) or unknown: defer to the DOM parser.
         _ => Ok(None),
     }
 }
@@ -254,8 +250,7 @@ fn extract_cgi_data(document: &Html) -> Option<Value> {
     None
 }
 
-/// Minimal bounded parser for Weixin's inline JS object literal (`window.cgiDataNew`),
-/// supporting unquoted keys, single-quoted strings, trailing commas, and `'8' * 1` coercions.
+// Bounded parser for Weixin's non-JSON `window.cgiDataNew` object literal.
 struct JsObjectParser<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -309,7 +304,7 @@ impl<'a> JsObjectParser<'a> {
             b'-' | b'0'..=b'9' => self.parse_number()?,
             _ => self.parse_keyword()?,
         };
-        // Handle JS implicit integer coercion such as `'8' * 1`.
+        // Weixin encodes numeric flags as `'8' * 1` JS coercions.
         let saved = self.pos;
         self.skip_ws_and_comments();
         if self.peek() == Some(b'*') {

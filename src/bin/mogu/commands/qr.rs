@@ -1,5 +1,3 @@
-//! Terminal QR rendering for login flows (URL, JPEG, and PNG payloads).
-
 use mogu::{QrPayload, weixin_channels};
 
 use crate::ui;

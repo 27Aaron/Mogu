@@ -1,5 +1,3 @@
-//! Extract and normalize Zhihu QA, Zhuanlan, Pin, and Daily URLs.
-
 use regex::Regex;
 use url::Url;
 

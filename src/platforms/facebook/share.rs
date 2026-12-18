@@ -1,5 +1,3 @@
-//! Extract and normalize Facebook video and reel URLs.
-
 use regex::Regex;
 use url::Url;
 

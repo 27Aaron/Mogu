@@ -1,5 +1,3 @@
-//! Network orchestration for YouTube videos and music via `yt-dlp`.
-
 use std::{fmt, time::Duration};
 
 use url::Url;

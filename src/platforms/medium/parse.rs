@@ -1,5 +1,3 @@
-//! Render Medium GraphQL `bodyModel.paragraphs` trees into Markdown and images.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
@@ -219,7 +217,7 @@ fn render_paragraph(
     })
 }
 
-/// Applies Medium UTF-16 code-unit offset inline markups cleanly.
+// Medium markup offsets are UTF-16 code units.
 fn render_markups(text: &str, markups: &[Value]) -> String {
     if markups.is_empty() {
         return text.to_owned();

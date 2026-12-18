@@ -1,5 +1,3 @@
-//! Network orchestration for Douban group topics.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

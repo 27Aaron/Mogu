@@ -1,5 +1,3 @@
-//! Extract and normalize TikTok video, photo, and short share URLs.
-
 use regex::Regex;
 use url::Url;
 
@@ -66,7 +64,6 @@ pub(super) fn extract_item_id(url: &Url) -> Option<String> {
     if let Some(caps) = regex.captures(url.path()) {
         return Some(caps.get(1)?.as_str().to_owned());
     }
-    // Mobile `/v/<id>.html` links.
     if let Some(rest) = url.path().strip_prefix("/v/") {
         let id = rest.trim_end_matches(".html").trim_matches('/');
         if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {

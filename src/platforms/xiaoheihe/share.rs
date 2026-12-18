@@ -1,5 +1,3 @@
-//! Extract and normalize Xiaoheihe post and share URLs.
-
 use regex::Regex;
 use url::Url;
 

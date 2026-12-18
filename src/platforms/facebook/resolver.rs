@@ -1,5 +1,3 @@
-//! Network orchestration for Facebook videos via `yt-dlp`.
-
 use std::{fmt, time::Duration};
 
 use url::Url;

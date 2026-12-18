@@ -94,7 +94,6 @@ impl BilibiliResolver {
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
-    /// Creates a resolver configured with optional proxy, cookie, and timeout.
     pub fn with_options(options: ResolverOptions) -> Result<Self> {
         let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
         let client = resolver_http_client_with_proxy(
@@ -533,7 +532,6 @@ fn cookie_header_with_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Opti
     (!header.is_empty()).then_some(header)
 }
 
-/// Replaces any existing `buvid3`/`buvid4` with freshly fetched values while preserving other cookies.
 fn cookie_header_with_fresh_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(raw) = cookie {

@@ -1,5 +1,3 @@
-//! Network orchestration for Twitter / X tweets and X Articles via GraphQL.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

@@ -1,5 +1,3 @@
-//! Network orchestration for Threads posts via Barcelona GraphQL.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{

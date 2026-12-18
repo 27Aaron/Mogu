@@ -65,9 +65,7 @@ pub(super) fn pinned_http_client(
         .map_err(|_| Error::Config("無法初始化媒體 HTTP 用戶端".to_owned()))
 }
 
-/// Builds an HTTPS-only media client routed through an explicit trusted proxy.
-///
-/// Host allowlist and scheme validation still run before every request hop.
+// Host allowlist and scheme validation still run before every request hop.
 pub(super) fn proxy_http_client(proxy: &Url, request_timeout: Duration) -> Result<Client> {
     let proxy =
         Proxy::all(proxy.as_str()).map_err(|_| Error::Config("媒體下載代理位址無效".to_owned()))?;

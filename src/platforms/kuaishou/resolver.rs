@@ -1,5 +1,3 @@
-//! Network orchestration for Kuaishou videos and photo atlases.
-
 use std::{fmt, time::Duration};
 
 use reqwest::{
@@ -122,7 +120,6 @@ impl KuaishouResolver {
             }
         }
 
-        // Fall back to GraphQL video detail when HTML routes are incomplete or gated.
         match self.fetch_graphql_video(&photo_id).await {
             Ok(post) => Ok(post),
             Err(err) => Err(if matches!(last_error, Error::UpstreamChanged) {

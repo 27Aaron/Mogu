@@ -1,8 +1,5 @@
-//! Browser-emulated HTTPS client powered by `wreq` for metadata extraction.
-//!
-//! Direct media downloads continue through `MediaDownloader`; this module is
-//! strictly for platform metadata endpoints that enforce browser TLS/HTTP2
-//! fingerprints (such as Cloudflare-fronted GraphQL APIs).
+//! Browser-emulated HTTPS client for metadata endpoints only; direct media
+//! downloads use `MediaDownloader`.
 
 use std::time::Duration;
 
@@ -13,7 +10,6 @@ use wreq_util::Emulation;
 
 use crate::{Error, Result};
 
-/// Builds a Chrome-emulated HTTPS-only `wreq::Client` with optional proxy and cookie store.
 pub(crate) fn browser_tls_client(
     timeout: Duration,
     proxy: Option<&Url>,
@@ -36,7 +32,6 @@ pub(crate) fn browser_tls_client(
         .map_err(|_| Error::Config(init_err_msg.to_owned()))
 }
 
-/// Streams a `wreq::Response` body up to `max_bytes` so hostile responses stay bounded.
 pub(crate) async fn read_wreq_body_limited(
     response: Response,
     max_bytes: usize,

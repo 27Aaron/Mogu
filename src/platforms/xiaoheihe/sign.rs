@@ -1,5 +1,3 @@
-//! Pure-Rust Xiaoheihe `hkey` request signer and Shumei `d_id` device profile client.
-
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
@@ -68,7 +66,6 @@ pub(super) struct HkeyParams {
     pub nonce: String,
 }
 
-/// Generates fresh `(hkey, _time, nonce)` signing parameters for `path`.
 pub(super) fn sign_hkey(path: &str) -> HkeyParams {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -85,7 +82,7 @@ pub(super) fn sign_hkey(path: &str) -> HkeyParams {
     }
 }
 
-/// Deterministic `hkey` computation (`ov` algorithm with GF(2^8) `InvMixColumns`).
+// `ov` algorithm with GF(2^8) `InvMixColumns`.
 pub(super) fn compute_hkey(path: &str, shifted_time: i64, nonce: &str) -> String {
     let normalized = format!(
         "/{}/",
@@ -263,7 +260,6 @@ fn generate_smid() -> String {
     format!("{v}{smsk}0")
 }
 
-/// Fetches a Shumei device token (`"B" + deviceId`) for the `x_xhh_tokenid` cookie.
 pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
     let uid = Uuid::new_v4().to_string();
     let pri_id = &md5_hex(uid.as_bytes())[..16];

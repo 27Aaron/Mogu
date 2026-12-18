@@ -1,10 +1,7 @@
-//! Reviewed media hosts and download identity for Zhihu.
-
 use crate::media::DownloadRequestIdentity;
 
 pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 
-/// Reviewed media hosts; dot-prefixed entries match subdomains.
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[".zhihu.com", ".zhimg.com"];
 
 pub fn download_identity() -> DownloadRequestIdentity {

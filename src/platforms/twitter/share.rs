@@ -1,5 +1,3 @@
-//! Extract and normalize Twitter / X status and article URLs.
-
 use regex::Regex;
 use url::Url;
 
