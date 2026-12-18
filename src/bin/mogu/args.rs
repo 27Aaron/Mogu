@@ -11,7 +11,9 @@ use crate::config::ProxyTarget;
 #[command(
     name = "mogu",
     version,
-    about = "Mogu CLI — resolve and download social media posts"
+    about = "Mogu CLI — resolve and download social media posts",
+    subcommand_precedence_over_arg = true,
+    arg_required_else_help = true
 )]
 pub struct Cli {
     /// Enable tracing; uses RUST_LOG when set.
@@ -19,7 +21,31 @@ pub struct Cli {
     pub verbose: bool,
 
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
+
+    /// Shorthand for `mogu resolve <INPUT>`: share URL or pasted share text.
+    #[arg(value_name = "INPUT")]
+    pub input: Option<String>,
+
+    /// Optional proxy URL for shorthand resolve.
+    #[arg(long, requires = "input")]
+    pub proxy: Option<String>,
+
+    /// Optional Cookie override for shorthand resolve.
+    #[arg(long, requires = "input")]
+    pub cookie: Option<String>,
+
+    /// Emit the complete shorthand resolve result as JSON.
+    #[arg(long, requires = "input")]
+    pub json: bool,
+
+    /// Format shorthand JSON output with indentation (implies `--json`).
+    #[arg(long, conflicts_with = "compact", requires = "input")]
+    pub pretty: bool,
+
+    /// Emit compact single-line shorthand JSON (implies `--json`).
+    #[arg(long, conflicts_with = "pretty", requires = "input")]
+    pub compact: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -289,9 +315,9 @@ mod tests {
         let cli = Cli::try_parse_from(["mogu", "auth", "login", "bilibili", "--bridge"]).unwrap();
         assert!(matches!(
             cli.command,
-            Commands::Auth {
+            Some(Commands::Auth {
                 command: AuthCmd::Login { bridge: true, .. }
-            }
+            })
         ));
 
         let cli = Cli::try_parse_from([
@@ -306,9 +332,68 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli.command,
-            Commands::Set {
+            Some(Commands::Set {
                 command: SetCmd::Proxy { clear: false, .. }
-            }
+            })
         ));
+    }
+
+    #[test]
+    fn shorthand_input_resolves_without_conflicting_with_subcommands() {
+        let cli = Cli::try_parse_from([
+            "mogu",
+            "-v",
+            "https://www.bilibili.com/video/BV1GJ411x7h7",
+            "--pretty",
+            "--proxy",
+            "http://127.0.0.1:7890",
+        ])
+        .unwrap();
+        assert!(cli.verbose);
+        assert!(cli.command.is_none());
+        assert_eq!(
+            cli.input.as_deref(),
+            Some("https://www.bilibili.com/video/BV1GJ411x7h7")
+        );
+        assert!(cli.pretty);
+        assert_eq!(cli.proxy.as_deref(), Some("http://127.0.0.1:7890"));
+
+        let sub = Cli::try_parse_from(["mogu", "-v", "doctor"]).unwrap();
+        assert!(sub.verbose);
+        assert!(matches!(sub.command, Some(Commands::Doctor)));
+        assert!(sub.input.is_none());
+
+        let dl = Cli::try_parse_from([
+            "mogu",
+            "-v",
+            "download",
+            "https://www.bilibili.com/video/BV1GJ411x7h7",
+            "-m",
+        ])
+        .unwrap();
+        assert!(dl.verbose);
+        assert!(matches!(
+            dl.command,
+            Some(Commands::Download {
+                save_metadata: true,
+                ..
+            })
+        ));
+        assert!(dl.input.is_none());
+
+        let missing = Cli::try_parse_from(["mogu", "--json"])
+            .expect_err("shorthand flags require an input argument");
+        assert_eq!(missing.kind(), ErrorKind::MissingRequiredArgument);
+
+        let mixed = Cli::try_parse_from(["mogu", "--json", "doctor"])
+            .expect_err("shorthand flags must not mix with unrelated subcommands");
+        assert_eq!(mixed.kind(), ErrorKind::MissingRequiredArgument);
+
+        let no_args = Cli::try_parse_from(["mogu"])
+            .expect_err("bare invocation should print help instead of running");
+        assert_eq!(
+            no_args.kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
     }
 }

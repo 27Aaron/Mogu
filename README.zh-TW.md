@@ -61,8 +61,8 @@ just download '<分享文字>'
 ## 使用方式
 
 ```bash
-# 解析分享連結或貼上的分享文字
-mogu resolve 'https://www.bilibili.com/video/BV1GJ411x7h7'
+# 解析分享連結或貼上的分享文字（直接傳入連結等價於 `mogu resolve`）
+mogu 'https://www.bilibili.com/video/BV1GJ411x7h7'
 mogu resolve --json '<分享文字>'
 
 # 下載到 ./downloads，或指定輸出目錄

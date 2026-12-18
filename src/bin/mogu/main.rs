@@ -36,7 +36,23 @@ fn main() -> ExitCode {
     };
 
     let result = runtime.block_on(async move {
-        match cli.command {
+        if cli.command.is_some() && cli.input.is_some() {
+            return Err(mogu::Error::Config(
+                "不能同時傳入快捷解析連結與子命令；請只使用子命令或直接傳入連結".into(),
+            ));
+        }
+        let command = match cli.command {
+            Some(command) => command,
+            None => Commands::Resolve {
+                input: cli.input.unwrap_or_default(),
+                proxy: cli.proxy,
+                cookie: cli.cookie,
+                json: cli.json,
+                pretty: cli.pretty,
+                compact: cli.compact,
+            },
+        };
+        match command {
             Commands::Resolve {
                 input,
                 proxy,

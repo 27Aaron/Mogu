@@ -61,8 +61,8 @@ just download '<share text>'
 ## Usage
 
 ```bash
-# Resolve a share link or pasted share text.
-mogu resolve 'https://www.bilibili.com/video/BV1GJ411x7h7'
+# Resolve a share link or pasted share text (`mogu '<text>'` is shorthand for `mogu resolve`).
+mogu 'https://www.bilibili.com/video/BV1GJ411x7h7'
 mogu resolve --json '<share text>'
 
 # Download to ./downloads, or choose an output directory.
