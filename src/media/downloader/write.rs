@@ -662,6 +662,15 @@ impl PendingFile {
         self
     }
 
+    pub(super) fn into_tokio_file(mut self) -> Result<tokio::fs::File> {
+        let std_file = self
+            .file
+            .take()
+            .ok_or_else(|| Error::Download("暫時媒體檔案已經關閉".to_owned()))?;
+        self.armed = false;
+        Ok(tokio::fs::File::from_std(std_file))
+    }
+
     fn file_mut(&mut self) -> Result<&mut File> {
         self.file
             .as_mut()

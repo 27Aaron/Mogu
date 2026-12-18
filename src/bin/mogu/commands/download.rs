@@ -146,8 +146,10 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     }
 
     let download_proxy = resolve_download_proxy(post.platform, opts.proxy.as_deref())?;
-    let mut downloader =
-        kit.media_downloader_for_with_proxy(&post, &dir, download_proxy.clone())?;
+    let mut downloader = kit
+        .media_downloader_for_with_proxy(&post, &dir, download_proxy.clone())?
+        .with_concurrency(opts.concurrency)
+        .with_connections(opts.connections);
     if opts.force {
         downloader = downloader.with_skip_existing(false);
     }

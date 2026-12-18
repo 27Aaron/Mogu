@@ -2,6 +2,7 @@
 
 mod http;
 mod progress;
+mod segment;
 mod size_probe;
 mod ssrf;
 mod write;
@@ -239,6 +240,8 @@ pub struct MediaDownloader {
     skip_existing: bool,
     decrypt: Option<DecryptFn>,
     proxy: Option<Url>,
+    concurrency: usize,
+    connections: usize,
 }
 
 impl std::fmt::Debug for MediaDownloader {
@@ -252,6 +255,8 @@ impl std::fmt::Debug for MediaDownloader {
             .field("skip_existing", &self.skip_existing)
             .field("has_decryptor", &self.decrypt.is_some())
             .field("has_proxy", &self.proxy.is_some())
+            .field("concurrency", &self.concurrency)
+            .field("connections", &self.connections)
             .finish()
     }
 }
@@ -297,6 +302,8 @@ impl MediaDownloader {
             skip_existing: true,
             decrypt: None,
             proxy: None,
+            concurrency: 1,
+            connections: 1,
         })
     }
 
@@ -314,6 +321,28 @@ impl MediaDownloader {
     pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
         self.proxy = proxy;
         self
+    }
+
+    /// Configures maximum parallel files for [`Self::download_all`] (clamped to `1..=16`).
+    pub fn with_concurrency(mut self, concurrency: usize) -> Self {
+        self.concurrency = concurrency.clamp(1, segment::MAX_CONCURRENCY);
+        self
+    }
+
+    pub fn concurrency(&self) -> usize {
+        self.concurrency
+    }
+
+    /// Configures maximum parallel byte-range connections per large file (clamped to `1..=16`).
+    ///
+    /// Automatically disabled for encrypted streams or servers that do not honor `Range`.
+    pub fn with_connections(mut self, connections: usize) -> Self {
+        self.connections = connections.clamp(1, segment::MAX_CONNECTIONS);
+        self
+    }
+
+    pub fn connections(&self) -> usize {
+        self.connections
     }
 
     /// Installs the platform-provided post-download decryption hook.
@@ -351,6 +380,8 @@ impl MediaDownloader {
             skip_existing: self.skip_existing,
             decrypt: self.decrypt,
             proxy: self.proxy.clone(),
+            concurrency: self.concurrency,
+            connections: self.connections,
         })
     }
 
@@ -375,34 +406,100 @@ impl MediaDownloader {
             .await
     }
 
-    /// Downloads each source separately and rolls back new files on failure.
+    /// Downloads each source separately (respecting [`Self::concurrency`]) and
+    /// cancels/rolls back new files on failure.
     pub async fn download_all<'a, I>(&self, sources: I) -> Result<Vec<DownloadedMedia>>
     where
         I: IntoIterator<Item = &'a MediaSource>,
     {
-        let span = tracing::info_span!("media.download_all");
+        let span = tracing::info_span!("media.download_all", concurrency = self.concurrency);
         async move {
-            let mut saved = Vec::new();
-            for (index, source) in sources.into_iter().enumerate() {
-                let sequence = u32::try_from(index)
-                    .map_err(|_| Error::Config("媒體源數量超出支援範圍".into()))?;
-                match self
-                    .download_source_with_callback(source, None, sequence)
-                    .await
-                {
-                    Ok(media) => saved.push(media),
-                    Err(error) => {
-                        for media in saved.drain(..) {
-                            let _ = media.cleanup().await;
+            let items: Vec<(u32, MediaSource)> = sources
+                .into_iter()
+                .enumerate()
+                .map(|(index, source)| {
+                    let sequence = u32::try_from(index)
+                        .map_err(|_| Error::Config("媒體源數量超出支援範圍".into()))?;
+                    Ok((sequence, source.clone()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if items.is_empty() {
+                return Err(Error::MediaUnavailable);
+            }
+
+            if self.concurrency <= 1 || items.len() <= 1 {
+                let mut saved = Vec::with_capacity(items.len());
+                for (sequence, source) in &items {
+                    match self
+                        .download_source_with_callback(source, None, *sequence)
+                        .await
+                    {
+                        Ok(media) => saved.push(media),
+                        Err(error) => {
+                            for media in saved.drain(..) {
+                                let _ = media.cleanup().await;
+                            }
+                            return Err(error);
                         }
-                        return Err(error);
+                    }
+                }
+                return Ok(saved);
+            }
+
+            let semaphore = Arc::new(tokio::sync::Semaphore::new(self.concurrency));
+            let mut join_set = tokio::task::JoinSet::new();
+            let total = items.len();
+            for (index, (sequence, source)) in items.into_iter().enumerate() {
+                let downloader = self.clone();
+                let permit_pool = Arc::clone(&semaphore);
+                join_set.spawn(async move {
+                    let _permit = permit_pool
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| Error::Download("並行下載控制器已關閉".into()))?;
+                    let media = downloader
+                        .download_source_with_callback(&source, None, sequence)
+                        .await?;
+                    Ok::<(usize, DownloadedMedia), Error>((index, media))
+                });
+            }
+
+            let mut ordered: Vec<Option<DownloadedMedia>> = (0..total).map(|_| None).collect();
+            let mut first_error: Option<Error> = None;
+
+            while let Some(joined) = join_set.join_next().await {
+                match joined {
+                    Ok(Ok((idx, media))) => {
+                        if first_error.is_some() {
+                            let _ = media.cleanup().await;
+                        } else {
+                            ordered[idx] = Some(media);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                            join_set.abort_all();
+                        }
+                    }
+                    Err(join_err) => {
+                        if first_error.is_none() {
+                            first_error =
+                                Some(Error::Download(format!("並行下載任務中止：{join_err}")));
+                            join_set.abort_all();
+                        }
                     }
                 }
             }
-            if saved.is_empty() {
-                return Err(Error::MediaUnavailable);
+
+            if let Some(error) = first_error {
+                for slot in ordered.into_iter().flatten() {
+                    let _ = slot.cleanup().await;
+                }
+                return Err(error);
             }
-            Ok(saved)
+
+            Ok(ordered.into_iter().flatten().collect())
         }
         .instrument(span)
         .await
@@ -768,6 +865,56 @@ impl MediaDownloader {
                 return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
             }
 
+            let accepts_bytes = response
+                .headers()
+                .get(reqwest::header::ACCEPT_RANGES)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.eq_ignore_ascii_case("bytes"));
+            let resolved_url = response.url().clone();
+            if self.connections > 1
+                && resume_from == 0
+                && decode_key.is_none()
+                && accepts_bytes
+                && let Some(total) = total_hint
+                && let Some(ranges) =
+                    segment::plan_byte_ranges(total, self.connections, decode_key.is_some())
+            {
+                drop(response);
+                if let Some(media) = self
+                    .download_segmented(
+                        resolved_url,
+                        total,
+                        ranges,
+                        progress_callback.clone(),
+                        ClaimedMediaPath {
+                            path: partial_path.to_path_buf(),
+                            path_claim: path_claim.clone(),
+                        },
+                    )
+                    .await?
+                {
+                    return media.relocate(completed_path).await;
+                }
+                // Server did not honor 206 Range; fall back cleanly to single stream.
+                let fallback_response = fetch(0).await?;
+                check_response_status(fallback_response.status())?;
+                reject_encoded_response(&fallback_response)?;
+                let media = self
+                    .stream_response(
+                        fallback_response,
+                        (total_hint, None),
+                        progress_callback,
+                        true,
+                        ClaimedMediaPath {
+                            path: partial_path.to_path_buf(),
+                            path_claim: path_claim.clone(),
+                        },
+                        0,
+                    )
+                    .await?;
+                return media.relocate(completed_path).await;
+            }
+
             let media = self
                 .stream_response(
                     response,
@@ -786,6 +933,242 @@ impl MediaDownloader {
             return media.relocate(completed_path).await;
         }
         Err(Error::Download("媒體下載重試邏輯失敗".into()))
+    }
+
+    /// Downloads byte ranges concurrently into segment files and merges them into `target.path`.
+    ///
+    /// Returns `Ok(None)` if the origin refuses `206 Partial Content`, signaling single-stream fallback.
+    async fn download_segmented(
+        &self,
+        url: Url,
+        total_bytes: u64,
+        ranges: Vec<std::ops::RangeInclusive<u64>>,
+        progress_callback: Option<ProgressCallback>,
+        target: ClaimedMediaPath,
+    ) -> Result<Option<DownloadedMedia>> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::AsyncWriteExt;
+
+        let seg_count = ranges.len();
+        let seg_paths: Vec<PathBuf> = (0..seg_count)
+            .map(|idx| {
+                let mut name = target.path.as_os_str().to_os_string();
+                name.push(format!(".seg{idx}"));
+                PathBuf::from(name)
+            })
+            .collect();
+
+        struct SegCleanup(Vec<PathBuf>);
+        impl Drop for SegCleanup {
+            fn drop(&mut self) {
+                for p in &self.0 {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let _cleanup = SegCleanup(seg_paths.clone());
+
+        let downloaded_total = Arc::new(AtomicU64::new(0));
+        let last_reported_pct = Arc::new(std::sync::atomic::AtomicU8::new(u8::MAX));
+        let mut join_set = tokio::task::JoinSet::new();
+
+        for (idx, range) in ranges.into_iter().enumerate() {
+            let downloader = self.clone();
+            let seg_url = url.clone();
+            let seg_path = seg_paths[idx].clone();
+            let counter = Arc::clone(&downloaded_total);
+            let last_pct = Arc::clone(&last_reported_pct);
+            let cb = progress_callback.clone();
+            join_set.spawn(async move {
+                let start = *range.start();
+                let end = *range.end();
+                let expected = end - start + 1;
+                let mut response = downloader
+                    .follow_redirects_range(seg_url, start, end)
+                    .await?;
+                if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                    return Ok::<bool, Error>(false);
+                }
+                reject_encoded_response(&response)?;
+                let cr = parse_content_range(response.headers());
+                let valid = cr.is_some_and(|r| {
+                    r.start == Some(start) && r.end == Some(end) && r.total == Some(total_bytes)
+                });
+                if !valid {
+                    return Ok(false);
+                }
+
+                let mut file = create_private_file(seg_path.clone())
+                    .await?
+                    .into_tokio_file()?;
+                let mut written = 0_u64;
+                while let Some(chunk) = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
+                    .await
+                    .map_err(|_| Error::Network("分段下載逾時".to_owned()))?
+                    .map_err(map_reqwest_download_error)?
+                {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    written = written.saturating_add(chunk.len() as u64);
+                    if written > expected {
+                        return Err(Error::Download("分段下載位元組數超出預期範圍".to_owned()));
+                    }
+                    file.write_all(&chunk)
+                        .await
+                        .map_err(|source| Error::Storage {
+                            path: seg_path.clone(),
+                            source,
+                        })?;
+                    let done = counter.fetch_add(chunk.len() as u64, Ordering::Relaxed)
+                        + chunk.len() as u64;
+                    if let Some(cb) = &cb {
+                        let pct = ((done.saturating_mul(100)) / total_bytes).min(100) as u8;
+                        if last_pct.swap(pct, Ordering::Relaxed) != pct {
+                            cb(DownloadProgress {
+                                downloaded_bytes: done.min(total_bytes),
+                                total_bytes,
+                                percent: pct,
+                            });
+                        }
+                    }
+                }
+                file.flush().await.map_err(|source| Error::Storage {
+                    path: seg_path.clone(),
+                    source,
+                })?;
+                if written != expected {
+                    return Err(Error::Download("分段下載未完整接收".to_owned()));
+                }
+                Ok(true)
+            });
+        }
+
+        let mut all_ranged = true;
+        while let Some(res) = join_set.join_next().await {
+            match res {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => {
+                    all_ranged = false;
+                    join_set.abort_all();
+                    break;
+                }
+                Ok(Err(err)) => {
+                    join_set.abort_all();
+                    return Err(err);
+                }
+                Err(join_err) => {
+                    join_set.abort_all();
+                    return Err(Error::Download(format!("分段下載任務中止：{join_err}")));
+                }
+            }
+        }
+
+        if !all_ranged {
+            return Ok(None);
+        }
+
+        ensure_free_disk_space(self.workspace_dir.as_path(), total_bytes)?;
+        let mut merged = create_private_file(target.path.clone())
+            .await?
+            .into_tokio_file()?;
+        let mut total_written = 0_u64;
+        for seg_path in &seg_paths {
+            let mut reader =
+                tokio::fs::File::open(seg_path)
+                    .await
+                    .map_err(|source| Error::Storage {
+                        path: seg_path.clone(),
+                        source,
+                    })?;
+            let copied = tokio::io::copy(&mut reader, &mut merged)
+                .await
+                .map_err(|source| Error::Storage {
+                    path: target.path.clone(),
+                    source,
+                })?;
+            total_written = total_written.saturating_add(copied);
+        }
+        merged.flush().await.map_err(|source| Error::Storage {
+            path: target.path.clone(),
+            source,
+        })?;
+        if total_written != total_bytes {
+            let _ = tokio::fs::remove_file(&target.path).await;
+            return Err(Error::Download("分段合併後的檔案大小不符".to_owned()));
+        }
+
+        let media = DownloadedMedia::new(target.path, total_written);
+        Ok(Some(media.with_path_claim(target.path_claim)))
+    }
+
+    async fn follow_redirects_range(
+        &self,
+        initial_url: Url,
+        start: u64,
+        end: u64,
+    ) -> Result<Response> {
+        let mut current = initial_url;
+        let mut pinned_clients = HashMap::<String, Client>::new();
+        let proxied_client = match self.proxy.as_ref() {
+            Some(proxy) => Some(proxy_http_client(proxy, self.request_timeout)?),
+            None => None,
+        };
+        let range_header = format!("bytes={start}-{end}");
+
+        for redirect_count in 0..=MAX_REDIRECTS {
+            let host = validate_media_url(&current, &self.allowed_hosts)?.to_ascii_lowercase();
+            let client = if let Some(client) = proxied_client.as_ref() {
+                client
+            } else {
+                let port = current.port_or_known_default().unwrap_or(443);
+                let client_key = format!("{host}:{port}");
+                if !pinned_clients.contains_key(&client_key) {
+                    let addresses = resolve_public_addresses(&host, port).await?;
+                    let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
+                    pinned_clients.insert(client_key.clone(), client);
+                }
+                pinned_clients
+                    .get(&client_key)
+                    .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?
+            };
+
+            let mut request = client
+                .get(current.clone())
+                .header(ACCEPT, "*/*")
+                .header(ACCEPT_ENCODING, "identity")
+                .header(reqwest::header::RANGE, &range_header);
+            if let Some(origin) = self.request_identity.origin.as_deref() {
+                request = request.header(ORIGIN, origin);
+            }
+            if let Some(referer) = self.request_identity.referer.as_deref() {
+                request = request.header(REFERER, referer);
+            }
+            let user_agent = self
+                .request_identity
+                .user_agent
+                .as_deref()
+                .unwrap_or(DEFAULT_MEDIA_USER_AGENT);
+            request = request.header(USER_AGENT, user_agent);
+            let response = request.send().await.map_err(map_reqwest_download_error)?;
+
+            if !response.status().is_redirection() {
+                return Ok(response);
+            }
+            if redirect_count == MAX_REDIRECTS {
+                return Err(Error::Download("媒體重新導向次數過多".to_owned()));
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .ok_or_else(|| Error::Download("媒體重新導向缺少 Location".to_owned()))?
+                .to_str()
+                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
+            current = current
+                .join(location)
+                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
+        }
+        Err(Error::Download("媒體重新導向次數過多".to_owned()))
     }
 
     async fn follow_redirects(&self, initial_url: Url, resume_from: u64) -> Result<Response> {

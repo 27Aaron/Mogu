@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod fallback;
 pub mod hub;
 pub mod media;
 pub mod model;
@@ -94,6 +95,7 @@ pub use auth::{
     query_string_to_cookie_header, remove_dotenv_var, upsert_dotenv_var, write_private_file,
 };
 pub use error::{Error, FallbackAttempt, Result};
+pub use fallback::{FallbackStage, is_definitive_error, run_fallback};
 pub use hub::{Mogu, MoguBuilder};
 pub use model::{
     ContentKind, MediaItem, MediaSource, MediaSourceKind, PlatformId, ResolvedPost, VideoCodec,
