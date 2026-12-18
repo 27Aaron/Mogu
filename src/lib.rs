@@ -81,8 +81,16 @@ pub mod weixin_channels {
     pub use crate::platforms::weixin_channels::*;
 }
 
+pub mod xiaoheihe {
+    pub use crate::platforms::xiaoheihe::*;
+}
+
 pub mod youtube {
     pub use crate::platforms::youtube::*;
+}
+
+pub mod zhihu {
+    pub use crate::platforms::zhihu::*;
 }
 
 pub mod zuiyou {
@@ -116,6 +124,6 @@ pub use platforms::{
     FacebookResolver, JandanResolver, KuaishouResolver, PLATFORM_SPECS, PipixResolver, Platform,
     PlatformResolver, PlatformSpec, ResolverOptions, SnapchatResolver, ThreadsResolver,
     TiebaResolver, TikTokResolver, ToutiaoResolver, TwitterResolver, WeiboResolver,
-    WeixinArticleResolver, WeixinChannelsResolver, YouTubeResolver, ZuiyouResolver, platform_spec,
-    validate_proxy_url,
+    WeixinArticleResolver, WeixinChannelsResolver, XiaoheiheResolver, YouTubeResolver,
+    ZhihuResolver, ZuiyouResolver, platform_spec, validate_proxy_url,
 };

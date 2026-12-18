@@ -28,7 +28,9 @@ pub(crate) mod util;
 pub mod weibo;
 pub mod weixin_article;
 pub mod weixin_channels;
+pub mod xiaoheihe;
 pub mod youtube;
+pub mod zhihu;
 pub mod zuiyou;
 
 pub use bangumi::BangumiResolver;
@@ -50,7 +52,9 @@ pub use util::{ResolverOptions, validate_proxy_url};
 pub use weibo::WeiboResolver;
 pub use weixin_article::WeixinArticleResolver;
 pub use weixin_channels::WeixinChannelsResolver;
+pub use xiaoheihe::XiaoheiheResolver;
 pub use youtube::YouTubeResolver;
+pub use zhihu::ZhihuResolver;
 pub use zuiyou::ZuiyouResolver;
 
 /// Static routing and download policy for one platform.
@@ -140,7 +144,9 @@ pub const PLATFORM_SPECS: &[&PlatformSpec] = &[
     &weibo::SPEC,
     &weixin_article::SPEC,
     &weixin_channels::SPEC,
+    &xiaoheihe::SPEC,
     &youtube::SPEC,
+    &zhihu::SPEC,
     &zuiyou::SPEC,
 ];
 
@@ -165,7 +171,9 @@ pub fn platform_spec(id: PlatformId) -> &'static PlatformSpec {
         PlatformId::Weibo => &weibo::SPEC,
         PlatformId::WeixinArticle => &weixin_article::SPEC,
         PlatformId::WeixinChannels => &weixin_channels::SPEC,
+        PlatformId::Xiaoheihe => &xiaoheihe::SPEC,
         PlatformId::Youtube => &youtube::SPEC,
+        PlatformId::Zhihu => &zhihu::SPEC,
         PlatformId::Zuiyou => &zuiyou::SPEC,
     }
 }
@@ -213,7 +221,9 @@ pub enum Platform {
     Weibo(WeiboResolver),
     WeixinArticle(WeixinArticleResolver),
     WeixinChannels(WeixinChannelsResolver),
+    Xiaoheihe(XiaoheiheResolver),
     Youtube(YouTubeResolver),
+    Zhihu(ZhihuResolver),
     Zuiyou(ZuiyouResolver),
 }
 
@@ -238,7 +248,9 @@ impl Platform {
             Self::Weibo(resolver) => resolver.spec(),
             Self::WeixinArticle(resolver) => resolver.spec(),
             Self::WeixinChannels(resolver) => resolver.spec(),
+            Self::Xiaoheihe(resolver) => resolver.spec(),
             Self::Youtube(resolver) => resolver.spec(),
+            Self::Zhihu(resolver) => resolver.spec(),
             Self::Zuiyou(resolver) => resolver.spec(),
         }
     }
@@ -281,7 +293,9 @@ impl Platform {
             Self::Weibo(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Xiaoheihe(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Youtube(resolver) => PlatformResolver::resolve_text(resolver, input).await,
+            Self::Zhihu(resolver) => PlatformResolver::resolve_text(resolver, input).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_text(resolver, input).await,
         }
     }
@@ -306,7 +320,9 @@ impl Platform {
             Self::Weibo(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinArticle(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::WeixinChannels(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Xiaoheihe(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Youtube(resolver) => PlatformResolver::resolve_url(resolver, url).await,
+            Self::Zhihu(resolver) => PlatformResolver::resolve_url(resolver, url).await,
             Self::Zuiyou(resolver) => PlatformResolver::resolve_url(resolver, url).await,
         }
     }
@@ -437,9 +453,23 @@ impl Platform {
         }
     }
 
+    pub fn as_xiaoheihe(&self) -> Option<&XiaoheiheResolver> {
+        match self {
+            Self::Xiaoheihe(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
     pub fn as_youtube(&self) -> Option<&YouTubeResolver> {
         match self {
             Self::Youtube(resolver) => Some(resolver),
+            _ => None,
+        }
+    }
+
+    pub fn as_zhihu(&self) -> Option<&ZhihuResolver> {
+        match self {
+            Self::Zhihu(resolver) => Some(resolver),
             _ => None,
         }
     }

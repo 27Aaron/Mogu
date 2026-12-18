@@ -34,7 +34,9 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 | Weibo | `weibo` | Video / image sets / LivePhoto / GIF / text | Public API; anonymous access |
 | Weixin Official Account articles | `weixin_article` | Articles / image notes / text + Markdown | Public article page; no login |
 | Weixin Channels | `weixin_channels` | Video | Requires `YUANBAO_COOKIE` (QR login) |
+| Xiaoheihe | `xiaoheihe` | Video / image sets / GIF / articles | Pure-Rust `hkey` & device signing; no login |
 | YouTube | `youtube` | Video / Shorts / Music | Via `yt-dlp`; optional `YOUTUBE_COOKIE` |
+| Zhihu | `zhihu` | QA / Zhuanlan / Pins / Daily | Pure-Rust `x-zse-96` SM4 signer; requires `ZHIHU_COOKIE` (`d_c0`) |
 | Zuiyou | `zuiyou` | Video / image sets / mixed media / text | Public share API; no login |
 
 For `coolapk`, `jandan`, `tieba`, `toutiao`, and `weixin_article`, `mogu download` also writes the article body as Markdown (`<Platform>_<post_id>.md`) with image links rewritten to the downloaded files. `mogu resolve --json` includes the Markdown body inline.

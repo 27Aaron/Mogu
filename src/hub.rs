@@ -11,7 +11,7 @@ use crate::{
         FacebookResolver, JandanResolver, KuaishouResolver, PipixResolver, Platform,
         SnapchatResolver, ThreadsResolver, TiebaResolver, TikTokResolver, ToutiaoResolver,
         TwitterResolver, WeiboResolver, WeixinArticleResolver, WeixinChannelsResolver,
-        YouTubeResolver, ZuiyouResolver,
+        XiaoheiheResolver, YouTubeResolver, ZhihuResolver, ZuiyouResolver,
     },
 };
 
@@ -167,6 +167,13 @@ impl MoguBuilder {
         Ok(self)
     }
 
+    /// Registers anonymous Xiaoheihe resolution.
+    pub fn xiaoheihe(mut self) -> Result<Self> {
+        self.platforms
+            .push(Platform::Xiaoheihe(XiaoheiheResolver::new()?));
+        Ok(self)
+    }
+
     /// Registers YouTube resolution via `yt-dlp`.
     pub fn youtube(mut self) -> Result<Self> {
         self.platforms
@@ -178,6 +185,19 @@ impl MoguBuilder {
     pub fn youtube_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
         self.platforms
             .push(Platform::Youtube(YouTubeResolver::with_cookie(cookie)?));
+        Ok(self)
+    }
+
+    /// Registers Zhihu resolution (requires `ZHIHU_COOKIE` with `d_c0` at resolve time).
+    pub fn zhihu(mut self) -> Result<Self> {
+        self.platforms.push(Platform::Zhihu(ZhihuResolver::new()?));
+        Ok(self)
+    }
+
+    /// Registers Zhihu resolution with a Cookie header.
+    pub fn zhihu_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
+        self.platforms
+            .push(Platform::Zhihu(ZhihuResolver::with_cookie(cookie)?));
         Ok(self)
     }
 
@@ -222,7 +242,9 @@ impl Mogu {
             .weibo()?
             .weixin_article()?
             .weixin_channels(yuanbao_cookie)?
+            .xiaoheihe()?
             .youtube()?
+            .zhihu()?
             .zuiyou()?
             .build()
     }
@@ -375,8 +397,16 @@ impl Mogu {
         self.platforms.iter().find_map(Platform::as_weixin_channels)
     }
 
+    pub fn xiaoheihe(&self) -> Option<&XiaoheiheResolver> {
+        self.platforms.iter().find_map(Platform::as_xiaoheihe)
+    }
+
     pub fn youtube(&self) -> Option<&YouTubeResolver> {
         self.platforms.iter().find_map(Platform::as_youtube)
+    }
+
+    pub fn zhihu(&self) -> Option<&ZhihuResolver> {
+        self.platforms.iter().find_map(Platform::as_zhihu)
     }
 
     pub fn zuiyou(&self) -> Option<&ZuiyouResolver> {
@@ -455,7 +485,9 @@ mod tests {
         assert!(hub.weibo().is_some());
         assert!(hub.weixin_article().is_some());
         assert!(hub.weixin_channels().is_some());
+        assert!(hub.xiaoheihe().is_some());
         assert!(hub.youtube().is_some());
+        assert!(hub.zhihu().is_some());
         assert!(hub.zuiyou().is_some());
         assert_eq!(
             hub.platforms()

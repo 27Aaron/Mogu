@@ -55,14 +55,18 @@ pub enum PlatformId {
     WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
     WeixinChannels,
+    #[serde(rename = "xiaoheihe")]
+    Xiaoheihe,
     #[serde(rename = "youtube")]
     Youtube,
+    #[serde(rename = "zhihu")]
+    Zhihu,
     #[serde(rename = "zuiyou")]
     Zuiyou,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Bangumi,
         Self::Bilibili,
         Self::Coolapk,
@@ -81,7 +85,9 @@ impl PlatformId {
         Self::Weibo,
         Self::WeixinArticle,
         Self::WeixinChannels,
+        Self::Xiaoheihe,
         Self::Youtube,
+        Self::Zhihu,
         Self::Zuiyou,
     ];
 
@@ -105,7 +111,9 @@ impl PlatformId {
             Self::Weibo => "weibo",
             Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
+            Self::Xiaoheihe => "xiaoheihe",
             Self::Youtube => "youtube",
+            Self::Zhihu => "zhihu",
             Self::Zuiyou => "zuiyou",
         }
     }
@@ -131,7 +139,9 @@ impl PlatformId {
             Self::Weibo => "Weibo",
             Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
+            Self::Xiaoheihe => "Xiaoheihe",
             Self::Youtube => "YouTube",
+            Self::Zhihu => "Zhihu",
             Self::Zuiyou => "Zuiyou",
         }
     }
@@ -156,7 +166,9 @@ impl PlatformId {
             Self::Weibo => "微博",
             Self::WeixinArticle => "微信公眾號",
             Self::WeixinChannels => "微信視頻號",
+            Self::Xiaoheihe => "小黑盒",
             Self::Youtube => "YouTube",
+            Self::Zhihu => "知乎",
             Self::Zuiyou => "最右",
         }
     }
@@ -181,7 +193,9 @@ impl PlatformId {
             Self::Weibo => "微博動態",
             Self::WeixinArticle => "微信公眾號文章",
             Self::WeixinChannels => "微信視頻號影片",
+            Self::Xiaoheihe => "小黑盒帖子",
             Self::Youtube => "YouTube 影片",
+            Self::Zhihu => "知乎內容",
             Self::Zuiyou => "最右動態",
         }
     }
@@ -206,7 +220,9 @@ impl PlatformId {
             "weibo" => Some(Self::Weibo),
             "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
+            "xiaoheihe" | "heybox" | "xhh" => Some(Self::Xiaoheihe),
             "youtube" | "ytb" | "yt" => Some(Self::Youtube),
+            "zhihu" => Some(Self::Zhihu),
             "zuiyou" => Some(Self::Zuiyou),
             _ => None,
         }

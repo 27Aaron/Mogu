@@ -34,7 +34,9 @@
 | 微博 | `weibo` | 影片 / 圖片集 / 實況照片 / GIF / 純文字 | 公開 API，匿名存取 |
 | 微信公眾號文章 | `weixin_article` | 文章 / 圖文（小綠書）/ 純文字 + Markdown | 公開文章頁，無需登入 |
 | 微信視頻號 | `weixin_channels` | 影片 | 需要 `YUANBAO_COOKIE`（支援 QR 碼登入） |
+| 小黑盒 | `xiaoheihe` | 影片 / 圖片集 / GIF / 文章 | 純 Rust `hkey` 與裝置指紋簽名；無需登入 |
 | YouTube | `youtube` | 影片 / Shorts / Music | 透過 `yt-dlp` 解析與下載；可選 `YOUTUBE_COOKIE` |
+| 知乎 | `zhihu` | 問答 / 專欄 / 想法 / 日報 | 純 Rust `x-zse-96` SM4 簽名；需 `ZHIHU_COOKIE`（含 `d_c0`） |
 | 最右 | `zuiyou` | 影片 / 圖片集 / 混合媒體 / 純文字 | 公開分享 API，無需登入 |
 
 對於 `coolapk`、`jandan`、`tieba`、`toutiao` 與 `weixin_article`，`mogu download` 還會把正文儲存為 Markdown（`<Platform>_<post_id>.md`），並把圖片連結改寫為已下載的本機檔案。`mogu resolve --json` 會內嵌回傳 Markdown 正文。

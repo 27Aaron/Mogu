@@ -333,12 +333,18 @@ pub fn build_kit_with_overrides(
             mogu::WeixinChannelsResolver::with_options(wx_opts)?,
         ));
     }
+    builder = builder.platform(mogu::Platform::Xiaoheihe(
+        mogu::XiaoheiheResolver::with_options(options_for(PlatformId::Xiaoheihe, None)?)?,
+    ));
     builder = builder.platform(mogu::Platform::Youtube(
         mogu::YouTubeResolver::with_options(options_for(
             PlatformId::Youtube,
             Some("YOUTUBE_COOKIE"),
         )?)?,
     ));
+    builder = builder.platform(mogu::Platform::Zhihu(mogu::ZhihuResolver::with_options(
+        options_for(PlatformId::Zhihu, Some("ZHIHU_COOKIE"))?,
+    )?));
     builder = builder.platform(mogu::Platform::Zuiyou(mogu::ZuiyouResolver::with_options(
         options_for(PlatformId::Zuiyou, None)?,
     )?));

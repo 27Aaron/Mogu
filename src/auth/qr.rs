@@ -151,6 +151,14 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         qr_mode: QrLoginMode::BridgeOnly,
         cookie_guide: "可選：從 youtube.com 登入後的瀏覽器 Cookie 取得，用於年齡限制或會員影片",
     },
+    PlatformAuthSpec {
+        platform: PlatformId::Zhihu,
+        env_var: "ZHIHU_COOKIE",
+        required_cookie_keys: &["d_c0"],
+        any_cookie_keys: &[],
+        qr_mode: QrLoginMode::BridgeOnly,
+        cookie_guide: "從 zhihu.com 登入後的瀏覽器 Cookie 取得，需包含 d_c0（用於介面簽名）",
+    },
 ];
 
 /// Returns the authentication specification for a platform, if it supports login credentials.
