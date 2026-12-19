@@ -399,8 +399,9 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
         Some(content) => Some(TempSecretFile::create(".cookies.txt", content)?),
         None => None,
     };
+    let proxy_file = create_proxy_config_file(config.proxy.as_ref())?;
 
-    let mut command = build_base_command(config, cookie_file.as_ref());
+    let mut command = build_base_command(config, cookie_file.as_ref(), proxy_file.as_ref());
     command
         .arg("--dump-single-json")
         .arg("--no-playlist")
@@ -448,6 +449,7 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
     };
 
     drop(cookie_file);
+    drop(proxy_file);
 
     let stdout_text = String::from_utf8_lossy(&out_bytes);
     let stderr_text = String::from_utf8_lossy(&err_bytes);
@@ -504,8 +506,9 @@ where
         Some(content) => Some(TempSecretFile::create(".cookies.txt", content)?),
         None => None,
     };
+    let proxy_file = create_proxy_config_file(config.proxy.as_ref())?;
 
-    let mut command = build_base_command(config, cookie_file.as_ref());
+    let mut command = build_base_command(config, cookie_file.as_ref(), proxy_file.as_ref());
     command
         .arg("--no-playlist")
         .arg("--no-warnings")
@@ -618,6 +621,7 @@ where
     };
 
     drop(cookie_file);
+    drop(proxy_file);
 
     if !status.success() {
         let out_summary = format_tail(&stdout_tail);
@@ -715,17 +719,44 @@ fn handle_stream_line<F>(
     tail.push_back(line.to_owned());
 }
 
-fn build_base_command(config: &YtDlpConfig, cookie_file: Option<&TempSecretFile>) -> Command {
+fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile>> {
+    let Some(proxy) = proxy else {
+        return Ok(None);
+    };
+    if proxy.username().is_empty() && proxy.password().is_none() {
+        return Ok(None);
+    }
+    let raw = proxy.as_str();
+    if raw
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(Error::Config("代理位址包含無效字元".into()));
+    }
+    Ok(Some(TempSecretFile::create(
+        ".proxy.conf",
+        &format!("--proxy {raw}\n"),
+    )?))
+}
+
+fn build_base_command(
+    config: &YtDlpConfig,
+    cookie_file: Option<&TempSecretFile>,
+    proxy_file: Option<&TempSecretFile>,
+) -> Command {
     let mut command = Command::new(&config.binary);
     command.kill_on_drop(true);
     #[cfg(unix)]
     {
         command.process_group(0);
     }
+    command.arg("--ignore-config");
     for arg in &config.extra_args {
         command.arg(arg);
     }
-    if let Some(proxy) = &config.proxy {
+    if let Some(proxy_conf) = proxy_file {
+        command.arg("--config-locations").arg(proxy_conf.path());
+    } else if let Some(proxy) = &config.proxy {
         command.arg("--proxy").arg(proxy.as_str());
     }
     if let Some(cookie) = cookie_file {
@@ -767,12 +798,12 @@ async fn terminate_child_group(child: &mut Child) {
 }
 
 fn classify_ytdlp_failure(status_code: Option<i32>, stdout: &str, stderr: &str) -> Error {
-    let detail_raw = if !stderr.trim().is_empty() {
+    let probe_text = if !stderr.trim().is_empty() {
         stderr.trim()
     } else {
         stdout.trim()
     };
-    let lower = detail_raw.to_ascii_lowercase();
+    let lower = probe_text.to_ascii_lowercase();
     if lower.contains("sign in to confirm")
         || lower.contains("login required")
         || lower.contains("cookies are required")
@@ -794,7 +825,10 @@ fn classify_ytdlp_failure(status_code: Option<i32>, stdout: &str, stderr: &str) 
     if lower.contains("live event will begin") || lower.contains("is live") {
         return Error::UnsupportedContent("不支援直播串流".into());
     }
-    let detail = truncate_tail(detail_raw, TAIL_MAX_CHARS);
+    // Never embed raw stdout (which may contain partial JSON with signed media URLs);
+    // sanitize stderr so proxy credentials and signed URLs never leak into errors.
+    let sanitized = sanitize_tool_error_detail(stderr.trim());
+    let detail = truncate_tail(&sanitized, TAIL_MAX_CHARS);
     let code_text = status_code
         .map(|c| format!("（exit {c}）"))
         .unwrap_or_default();
@@ -806,6 +840,32 @@ fn classify_ytdlp_failure(status_code: Option<i32>, stdout: &str, stderr: &str) 
             &detail
         }
     ))
+}
+
+fn sanitize_tool_error_detail(raw: &str) -> String {
+    static URL_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SECRET_HEADER_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let url_re = URL_RE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\b(?:https?|socks4a?|socks5h?)://[^\s'"<>\]\)]+"#)
+            .expect("constant URL redaction regex must compile")
+    });
+    let header_re = SECRET_HEADER_RE.get_or_init(|| {
+        regex::Regex::new(r"(?im)\b(cookie|authorization|proxy-authorization)\s*:\s*[^\r\n]+")
+            .expect("constant header redaction regex must compile")
+    });
+    let redacted_urls = url_re.replace_all(raw, |caps: &regex::Captures<'_>| {
+        let matched = caps.get(0).map_or("", |m| m.as_str());
+        match Url::parse(matched) {
+            Ok(url) => match url.host_str() {
+                Some(host) => format!("{}://{host}/<redacted>", url.scheme()),
+                None => "<redacted-url>".to_owned(),
+            },
+            Err(_) => "<redacted-url>".to_owned(),
+        }
+    });
+    header_re
+        .replace_all(&redacted_urls, "$1: <redacted>")
+        .into_owned()
 }
 
 fn extract_json_object(stdout: &str) -> Result<Value> {
@@ -988,5 +1048,48 @@ mod tests {
         assert_eq!(info.duration_secs, Some(42));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classify_failure_redacts_urls_credentials_and_stdout() {
+        let err = classify_ytdlp_failure(
+            Some(1),
+            r#"{"url":"https://cdn.example/video.mp4?sig=topsecret"}"#,
+            "ERROR: proxy http://alice:hunter2@proxy.example:8080 failed for https://rr1.googlevideo.com/videoplayback?expire=1&sig=signedtoken\nCookie: SID=leaked_cookie",
+        );
+        let msg = err.to_string();
+        assert!(!msg.contains("hunter2"));
+        assert!(!msg.contains("alice"));
+        assert!(!msg.contains("signedtoken"));
+        assert!(!msg.contains("topsecret"));
+        assert!(!msg.contains("leaked_cookie"));
+        assert!(msg.contains("http://proxy.example/<redacted>"));
+        assert!(msg.contains("https://rr1.googlevideo.com/<redacted>"));
+
+        let stdout_only = classify_ytdlp_failure(
+            Some(1),
+            r#"{"url":"https://cdn.example/video.mp4?sig=topsecret"}"#,
+            "",
+        );
+        assert!(!stdout_only.to_string().contains("topsecret"));
+    }
+
+    #[test]
+    fn base_command_ignores_external_configs_and_hides_proxy_credentials() {
+        let cfg = YtDlpConfig::new().with_proxy(Some(
+            Url::parse("http://alice:hunter2@127.0.0.1:7890").unwrap(),
+        ));
+        let proxy_file = create_proxy_config_file(cfg.proxy.as_ref())
+            .unwrap()
+            .expect("credentialed proxy should use a temp config file");
+        let cmd = build_base_command(&cfg, None, Some(&proxy_file));
+        let args: Vec<String> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--ignore-config".to_owned()));
+        assert!(args.contains(&"--config-locations".to_owned()));
+        assert!(args.iter().all(|arg| !arg.contains("hunter2")));
     }
 }
