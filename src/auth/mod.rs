@@ -82,7 +82,10 @@ impl CookieCredential {
                 .ok_or_else(|| Error::Config("Cookie 包含無效字元或為空".into()));
         }
 
-        let stripped = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("cookie:") {
+        let stripped = if trimmed
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
+        {
             trimmed[7..].trim()
         } else {
             trimmed
@@ -604,6 +607,11 @@ mod tests {
 
         assert!(CookieCredential::parse_flexible("   ").is_err());
         assert!(CookieCredential::parse_flexible("{invalid").is_err());
+        // Fullwidth colon straddles byte index 7; must not panic on UTF-8 boundaries.
+        let fullwidth = CookieCredential::parse_flexible("Cookie：SESSDATA=secret").unwrap();
+        assert_eq!(fullwidth.as_str(), "Cookie：SESSDATA=secret");
+        let cjk = CookieCredential::parse_flexible("餅乾=1; SESSDATA=secret").unwrap();
+        assert_eq!(cjk.as_str(), "餅乾=1; SESSDATA=secret");
     }
 
     #[test]
