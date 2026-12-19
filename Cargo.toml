@@ -30,7 +30,7 @@ path = "src/bin/mogu/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-clap = { version = "4", features = ["derive"], optional = true }
+clap = { version = "4", features = ["derive", "unicode"], optional = true }
 clap_complete = { version = "4", optional = true }
 dotenvy = { version = "0.15", optional = true }
 jpeg-decoder = { version = "0.3", optional = true }

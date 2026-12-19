@@ -21,7 +21,7 @@ const ICON_OK: &str = "✓";
 const ICON_ERR: &str = "✗";
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-pub const ACTION_WIDTH: usize = 13;
+pub const ACTION_WIDTH: usize = 16;
 
 const REVEAL_SPIN_FRAMES: usize = 3;
 const REVEAL_SPIN_MS: u64 = 22;
@@ -65,33 +65,28 @@ fn is_bidi_override(ch: char) -> bool {
 }
 
 pub fn ok(action: &str, detail: impl AsRef<str>) {
+    let action_aligned = pad_display(action, ACTION_WIDTH);
     if stdout_color() {
         println!(
-            "{GREEN}{ICON_OK}{RESET}  {:<ACTION_WIDTH$}  {}",
-            action,
+            "{GREEN}{ICON_OK}{RESET}  {action_aligned}  {}",
             sanitize(detail.as_ref())
         );
     } else {
-        println!(
-            "{ICON_OK}  {:<ACTION_WIDTH$}  {}",
-            action,
-            sanitize(detail.as_ref())
-        );
+        println!("{ICON_OK}  {action_aligned}  {}", sanitize(detail.as_ref()));
     }
     let _ = io::stdout().flush();
 }
 
 pub fn err(action: &str, detail: impl AsRef<str>) {
+    let action_aligned = pad_display(action, ACTION_WIDTH);
     if stderr_color() {
         eprintln!(
-            "{RED}{ICON_ERR}{RESET}  {:<ACTION_WIDTH$}  {}",
-            action,
+            "{RED}{ICON_ERR}{RESET}  {action_aligned}  {}",
             sanitize(detail.as_ref())
         );
     } else {
         eprintln!(
-            "{ICON_ERR}  {:<ACTION_WIDTH$}  {}",
-            action,
+            "{ICON_ERR}  {action_aligned}  {}",
             sanitize(detail.as_ref())
         );
     }
@@ -99,26 +94,32 @@ pub fn err(action: &str, detail: impl AsRef<str>) {
 }
 
 pub fn note(message: impl AsRef<str>) {
+    let blank = " ".repeat(ACTION_WIDTH);
+    if stderr_color() {
+        eprintln!("{DIM}·{RESET}  {blank}  {}", sanitize(message.as_ref()));
+    } else {
+        eprintln!("·  {blank}  {}", sanitize(message.as_ref()));
+    }
+}
+
+pub fn note_row(action: &str, detail: impl AsRef<str>) {
+    let action_aligned = pad_display(action, ACTION_WIDTH);
     if stderr_color() {
         eprintln!(
-            "{DIM}·{RESET}  {:<ACTION_WIDTH$}  {}",
-            "",
-            sanitize(message.as_ref())
+            "{DIM}·{RESET}  {action_aligned}  {}",
+            sanitize(detail.as_ref())
         );
     } else {
-        eprintln!("·  {:<ACTION_WIDTH$}  {}", "", sanitize(message.as_ref()));
+        eprintln!("·  {action_aligned}  {}", sanitize(detail.as_ref()));
     }
 }
 
 pub fn sub(detail: impl AsRef<str>) {
+    let blank = " ".repeat(ACTION_WIDTH);
     if stdout_color() {
-        println!(
-            "{DIM}   {:<ACTION_WIDTH$}  {}{RESET}",
-            "",
-            sanitize(detail.as_ref())
-        );
+        println!("{DIM}   {blank}  {}{RESET}", sanitize(detail.as_ref()));
     } else {
-        println!("   {:<ACTION_WIDTH$}  {}", "", sanitize(detail.as_ref()));
+        println!("   {blank}  {}", sanitize(detail.as_ref()));
     }
     let _ = io::stdout().flush();
 }
@@ -131,12 +132,13 @@ pub async fn reveal_ok(action: &str, detail: impl AsRef<str>) {
         return;
     }
 
+    let action_aligned = pad_display(action, ACTION_WIDTH);
     let color = stdout_color();
     for frame in FRAMES.iter().cycle().take(REVEAL_SPIN_FRAMES) {
         if color {
-            print!("\r{CYAN}{frame}{RESET}  {action:<ACTION_WIDTH$}  {detail}   ");
+            print!("\r{CYAN}{frame}{RESET}  {action_aligned}  {detail}   ");
         } else {
-            print!("\r{frame}  {action:<ACTION_WIDTH$}  {detail}   ");
+            print!("\r{frame}  {action_aligned}  {detail}   ");
         }
         let _ = io::stdout().flush();
         tokio::time::sleep(Duration::from_millis(REVEAL_SPIN_MS)).await;
@@ -161,13 +163,18 @@ pub async fn reveal_sub(detail: impl AsRef<str>) {
 }
 
 pub fn platform_row(id: &str, name: &str, note: &str) {
-    // Wide enough for the longest platform id so every column stays aligned.
-    const ID_WIDTH: usize = 16;
-    let name_aligned = pad_display(name, 14);
+    let name_width = mogu::PlatformId::ALL
+        .iter()
+        .map(|platform| display_width(platform.display_name()))
+        .max()
+        .unwrap_or(14)
+        .max(14);
+    let id_aligned = pad_display(id, ACTION_WIDTH);
+    let name_aligned = pad_display(name, name_width);
     if stdout_color() {
-        println!("{GREEN}{ICON_OK}{RESET}  {id:<ID_WIDTH$}  {name_aligned}  ·  {DIM}{note}{RESET}");
+        println!("{GREEN}{ICON_OK}{RESET}  {id_aligned}  {name_aligned}  ·  {DIM}{note}{RESET}");
     } else {
-        println!("{ICON_OK}  {id:<ID_WIDTH$}  {name_aligned}  ·  {note}");
+        println!("{ICON_OK}  {id_aligned}  {name_aligned}  ·  {note}");
     }
 }
 

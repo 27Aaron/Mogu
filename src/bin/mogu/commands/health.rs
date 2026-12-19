@@ -21,18 +21,6 @@ pub fn platforms(check: bool) -> Result<()> {
         let id = spec.id();
         ui::platform_row(id.as_str(), id.display_name(), spec.capability_note());
     }
-    let bili_cookie = config::load_platform_cookie(PlatformId::Bilibili)?;
-    if assess_cookie_for_platform(PlatformId::Bilibili, bili_cookie.as_deref())
-        == CredentialStatus::Absent
-    {
-        ui::note(mogu::t("cli.platforms.bilibili_hint"));
-    }
-    let wx_cookie = config::load_platform_cookie(PlatformId::WeixinChannels)?;
-    if assess_cookie_for_platform(PlatformId::WeixinChannels, wx_cookie.as_deref())
-        == CredentialStatus::Absent
-    {
-        ui::note(mogu::t("cli.platforms.weixin_hint"));
-    }
     if check {
         print_health()?;
     }
@@ -228,10 +216,10 @@ fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
                 ],
             ),
         ),
-        CredentialStatus::Absent => ui::note(mogu::tf(
-            "cli.auth.not_logged_in",
-            &[("platform", platform.as_str())],
-        )),
+        CredentialStatus::Absent => ui::note_row(
+            platform.as_str(),
+            mogu::tf("cli.auth.not_logged_in", &[("platform", platform.as_str())]),
+        ),
     }
     Ok(())
 }
@@ -485,8 +473,12 @@ async fn print_external_tools() {
     for (tool, status) in [ffprobe, ffmpeg, ytdlp] {
         match status {
             ToolStatus::Available(version) => ui::ok(tool, version),
-            ToolStatus::Timeout => ui::note(mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)])),
-            ToolStatus::Missing => ui::note(mogu::tf("cli.doctor.tool_missing", &[("tool", tool)])),
+            ToolStatus::Timeout => {
+                ui::note_row(tool, mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)]))
+            }
+            ToolStatus::Missing => {
+                ui::note_row(tool, mogu::tf("cli.doctor.tool_missing", &[("tool", tool)]))
+            }
         }
     }
 }
@@ -499,7 +491,7 @@ fn print_health() -> Result<()> {
 }
 
 /// Runs Weixin QR login and saves the Yuanbao cookie in SQLite.
-pub async fn weixin_login() -> Result<()> {
+async fn weixin_login() -> Result<()> {
     let proxy = config::resolve_parse_proxy(PlatformId::WeixinChannels)?;
     ui::note(mogu::t("cli.auth.weixin_requesting"));
     let session = weixin_channels::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
@@ -529,31 +521,8 @@ pub async fn weixin_login() -> Result<()> {
     Ok(())
 }
 
-pub fn weixin_logout() -> Result<()> {
-    let removed = config::clear_platform_cookie(PlatformId::WeixinChannels)?;
-    if removed {
-        ui::ok(
-            mogu::t("cli.action.logout"),
-            mogu::tf(
-                "cli.auth.db_removed",
-                &[("platform", PlatformId::WeixinChannels.display_name())],
-            ),
-        );
-    } else {
-        ui::note(mogu::tf(
-            "cli.auth.db_missing",
-            &[("platform", PlatformId::WeixinChannels.display_name())],
-        ));
-    }
-    Ok(())
-}
-
-pub fn weixin_status() -> Result<()> {
-    print_platform_auth_status(PlatformId::WeixinChannels)
-}
-
 /// Runs Bilibili QR login and saves the cookie in SQLite.
-pub async fn bilibili_login() -> Result<()> {
+async fn bilibili_login() -> Result<()> {
     let proxy = config::resolve_parse_proxy(PlatformId::Bilibili)?;
     ui::note(mogu::t("cli.auth.bilibili_requesting"));
     let session = mogu::bilibili::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
@@ -585,27 +554,4 @@ pub async fn bilibili_login() -> Result<()> {
     );
     ui::note(mogu::t("cli.auth.db_autoload"));
     Ok(())
-}
-
-pub fn bilibili_logout() -> Result<()> {
-    let removed = config::clear_platform_cookie(PlatformId::Bilibili)?;
-    if removed {
-        ui::ok(
-            mogu::t("cli.action.logout"),
-            mogu::tf(
-                "cli.auth.db_removed",
-                &[("platform", PlatformId::Bilibili.display_name())],
-            ),
-        );
-    } else {
-        ui::note(mogu::tf(
-            "cli.auth.db_missing",
-            &[("platform", PlatformId::Bilibili.display_name())],
-        ));
-    }
-    Ok(())
-}
-
-pub fn bilibili_status() -> Result<()> {
-    print_platform_auth_status(PlatformId::Bilibili)
 }

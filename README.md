@@ -89,14 +89,12 @@ Terminal QR login works for all 12 login-capable platforms (`bilibili`, `douban`
 mogu auth login <platform>     # terminal QR login (native QR or local LAN QR bridge)
 mogu auth set <platform>       # paste a platform Cookie interactively (hidden input)
 mogu auth status               # inspect credential status across platforms
-mogu bilibili login            # shorthand for Bilibili native QR login
-mogu weixin login              # shorthand for Weixin Channels native QR login
 ```
 
 Runtime environment variables (also loaded from `./.env` when present; see [.env.example](./.env.example)):
 
 - `MOGU_DB` — SQLite database path (default `./mogu.db`)
-- `MOGU_LANG` — display language (`en`, `zh-TW`, `zh-CN`, `ja`, `ru`)
+- `MOGU_LANG` — display language (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`)
 - `MOGU_OUT` — default download directory (default `./downloads`)
 - `MOGU_PROXY` — global fallback proxy URL
 - `MOGU_FFPROBE` — absolute `ffprobe` executable path

@@ -89,14 +89,12 @@ mogu doctor
 mogu auth login <platform>     # 終端機 QR Code 登入（原生 QR 或本機區網 QR 橋接）
 mogu auth set <platform>       # 隱藏輸入手動儲存平台 Cookie
 mogu auth status               # 查看各平台憑證狀態
-mogu bilibili login            # 嗶哩嗶哩原生 QR 快捷登入
-mogu weixin login              # 微信視頻號原生 QR 快捷登入
 ```
 
 支援的執行期環境變數（若目前目錄存在 `.env` 亦會依白名單載入，範例見 [.env.example](./.env.example)）：
 
 - `MOGU_DB` — SQLite 資料庫路徑（預設 `./mogu.db`）
-- `MOGU_LANG` — 顯示語言（`en`、`zh-TW`、`zh-CN`、`ja`、`ru`）
+- `MOGU_LANG` — 顯示語言（`en`、`ja`、`ru`、`zh-CN`、`zh-TW`）
 - `MOGU_OUT` — 預設下載目錄（預設 `./downloads`）
 - `MOGU_PROXY` — 全域備用代理網址
 - `MOGU_FFPROBE` — `ffprobe` 執行檔絕對路徑

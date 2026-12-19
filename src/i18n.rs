@@ -50,8 +50,8 @@ pub enum Locale {
 }
 
 impl Locale {
-    /// Every supported locale in canonical display order.
-    pub const ALL: [Self; 5] = [Self::En, Self::ZhTw, Self::ZhCn, Self::Ru, Self::Ja];
+    /// Every supported locale in alphabetical order.
+    pub const ALL: [Self; 5] = [Self::En, Self::Ja, Self::Ru, Self::ZhCn, Self::ZhTw];
 
     /// Canonical BCP 47 locale tag.
     pub const fn code(self) -> &'static str {

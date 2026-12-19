@@ -20,7 +20,7 @@ pub struct Cli {
     #[arg(long, short = 'v', global = true)]
     pub verbose: bool,
 
-    /// Display language (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`).
+    /// Display language (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`).
     #[arg(long, global = true, value_name = "LOCALE")]
     pub lang: Option<String>,
 
@@ -195,21 +195,8 @@ pub enum Commands {
     },
     /// Generate shell completion scripts.
     Completions {
-        /// Target shell (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
+        /// Target shell (`bash`, `elvish`, `fish`, `powershell`, `zsh`).
         shell: Shell,
-    },
-    /// Bilibili account helpers (legacy alias for `mogu auth ... bilibili`).
-    Bilibili {
-        #[command(subcommand)]
-        command: BilibiliCmd,
-    },
-    /// Weixin Channels account helpers.
-    ///
-    /// `wechat` stays available as a hidden alias for older scripts.
-    #[command(alias = "wechat")]
-    Weixin {
-        #[command(subcommand)]
-        command: WeixinCmd,
     },
 }
 
@@ -245,9 +232,9 @@ pub enum AuthCmd {
 
 #[derive(Subcommand)]
 pub enum SetCmd {
-    /// Show, set, or clear the saved display language (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`).
+    /// Show, set, or clear the saved display language (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`).
     Lang {
-        /// Locale code (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`). Shows current language when omitted.
+        /// Locale code (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`). Shows current language when omitted.
         #[arg(value_name = "LOCALE")]
         locale: Option<String>,
         /// Clear the saved display language from config.
@@ -306,8 +293,6 @@ impl fmt::Debug for Commands {
             Self::Auth { .. } => "Auth",
             Self::Set { .. } => "Set",
             Self::Completions { .. } => "Completions",
-            Self::Bilibili { .. } => "Bilibili",
-            Self::Weixin { .. } => "Weixin",
         };
         formatter.debug_struct(name).finish_non_exhaustive()
     }
@@ -357,26 +342,6 @@ impl fmt::Debug for SetCmd {
                 .finish(),
         }
     }
-}
-
-#[derive(Debug, Subcommand)]
-pub enum BilibiliCmd {
-    /// Scan with Bilibili and save the cookie to the local SQLite database.
-    Login,
-    /// Remove the saved Bilibili cookie from the local SQLite database.
-    Logout,
-    /// Check the local Bilibili cookie shape.
-    Status,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum WeixinCmd {
-    /// Scan with Weixin and save the Yuanbao cookie to the local SQLite database.
-    Login,
-    /// Remove the saved Yuanbao cookie from the local SQLite database.
-    Logout,
-    /// Check the local Yuanbao cookie shape.
-    Status,
 }
 
 /// Pre-scans `args` for `--lang <LOCALE>` or `--lang=<LOCALE>` before full
@@ -555,14 +520,6 @@ fn command_about_for(path: &[&str], locale: mogu::Locale) -> Option<&'static str
         ["set", "list"] => Some(t("cli.help.cmd_set_list")),
         ["set", "show"] => Some(t("cli.help.cmd_set_show")),
         ["completions"] => Some(t("cli.help.cmd_completions")),
-        ["bilibili"] => Some(t("cli.help.cmd_bilibili")),
-        ["bilibili", "login"] => Some(t("cli.help.cmd_bilibili_login")),
-        ["bilibili", "logout"] => Some(t("cli.help.cmd_bilibili_logout")),
-        ["bilibili", "status"] => Some(t("cli.help.cmd_bilibili_status")),
-        ["weixin"] => Some(t("cli.help.cmd_weixin")),
-        ["weixin", "login"] => Some(t("cli.help.cmd_weixin_login")),
-        ["weixin", "logout"] => Some(t("cli.help.cmd_weixin_logout")),
-        ["weixin", "status"] => Some(t("cli.help.cmd_weixin_status")),
         _ => None,
     }
 }
@@ -624,20 +581,6 @@ mod tests {
     use clap::{Parser, error::ErrorKind};
 
     use super::{AuthCmd, Cli, Commands, SetCmd};
-
-    #[test]
-    fn weixin_login_rejects_manual_cookie_arguments() {
-        let error = Cli::try_parse_from(["mogu", "weixin", "login", "hy_user=manual"])
-            .expect_err("login must be QR-only");
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
-
-    #[test]
-    fn wechat_stays_available_as_a_legacy_alias() {
-        let error = Cli::try_parse_from(["mogu", "wechat", "login", "hy_user=manual"])
-            .expect_err("legacy alias must reach the same subcommand");
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
-    }
 
     #[test]
     fn auth_and_set_subcommands_parse_cleanly() {

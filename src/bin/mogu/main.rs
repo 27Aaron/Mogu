@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use clap::FromArgMatches;
 
-use self::args::{AuthCmd, BilibiliCmd, Cli, Commands, SetCmd, WeixinCmd};
+use self::args::{AuthCmd, Cli, Commands, SetCmd};
 use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
 
 fn main() -> ExitCode {
@@ -195,16 +195,6 @@ fn try_run_sync(command: &Commands) -> Option<mogu::Result<()>> {
             )),
         },
         Commands::Completions { shell } => Some(commands::completions(*shell)),
-        Commands::Bilibili { command } => match command {
-            BilibiliCmd::Logout => Some(commands::bilibili_logout()),
-            BilibiliCmd::Status => Some(commands::bilibili_status()),
-            BilibiliCmd::Login => None,
-        },
-        Commands::Weixin { command } => match command {
-            WeixinCmd::Logout => Some(commands::weixin_logout()),
-            WeixinCmd::Status => Some(commands::weixin_status()),
-            WeixinCmd::Login => None,
-        },
         Commands::Resolve { .. } | Commands::Download { .. } | Commands::Doctor => None,
     }
 }
@@ -282,12 +272,6 @@ async fn run_async_command(command: Commands) -> mogu::Result<()> {
                     bind,
                 },
         } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
-        Commands::Bilibili {
-            command: BilibiliCmd::Login,
-        } => commands::bilibili_login().await,
-        Commands::Weixin {
-            command: WeixinCmd::Login,
-        } => commands::weixin_login().await,
         other => try_run_sync(&other).unwrap_or(Ok(())),
     }
 }
