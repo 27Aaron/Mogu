@@ -252,6 +252,7 @@ fn extract_cgi_data(document: &Html) -> Option<Value> {
 
 // Bounded parser for Weixin's non-JSON `window.cgiDataNew` object literal.
 struct JsObjectParser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
@@ -259,6 +260,7 @@ struct JsObjectParser<'a> {
 impl<'a> JsObjectParser<'a> {
     fn new(src: &'a str) -> Self {
         Self {
+            src,
             bytes: src.as_bytes(),
             pos: 0,
         }
@@ -411,6 +413,12 @@ impl<'a> JsObjectParser<'a> {
             if b == b'\\' {
                 self.pos += 1;
                 let esc = *self.bytes.get(self.pos)?;
+                if !esc.is_ascii() {
+                    let ch = self.src.get(self.pos..)?.chars().next()?;
+                    self.pos += ch.len_utf8();
+                    out.push(ch);
+                    continue;
+                }
                 self.pos += 1;
                 match esc {
                     b'n' => out.push('\n'),
@@ -421,18 +429,27 @@ impl<'a> JsObjectParser<'a> {
                     b'"' => out.push('"'),
                     b'/' => out.push('/'),
                     b'x' => {
-                        let hex =
-                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 2)?).ok()?;
+                        let hex = self.src.get(self.pos..self.pos + 2)?;
                         let code = u8::from_str_radix(hex, 16).ok()?;
                         self.pos += 2;
                         out.push(char::from(code));
                     }
                     b'u' => {
-                        let hex =
-                            std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?).ok()?;
+                        let hex = self.src.get(self.pos..self.pos + 4)?;
                         let code = u32::from_str_radix(hex, 16).ok()?;
                         self.pos += 4;
-                        if let Some(ch) = char::from_u32(code) {
+                        if (0xD800..=0xDBFF).contains(&code)
+                            && self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u")
+                            && let Some(low_hex) = self.src.get(self.pos + 2..self.pos + 6)
+                            && let Ok(low) = u32::from_str_radix(low_hex, 16)
+                            && (0xDC00..=0xDFFF).contains(&low)
+                        {
+                            self.pos += 6;
+                            let combined = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
+                            if let Some(ch) = char::from_u32(combined) {
+                                out.push(ch);
+                            }
+                        } else if let Some(ch) = char::from_u32(code) {
                             out.push(ch);
                         }
                     }
@@ -440,10 +457,16 @@ impl<'a> JsObjectParser<'a> {
                 }
                 continue;
             }
-            let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
-            let ch = rest.chars().next()?;
-            out.push(ch);
-            self.pos += ch.len_utf8();
+            // Copy contiguous unescaped bytes in O(1) amortized time (`quote` and `\` are ASCII).
+            let start = self.pos;
+            while self.pos < self.bytes.len() {
+                let next = self.bytes[self.pos];
+                if next == quote || next == b'\\' {
+                    break;
+                }
+                self.pos += 1;
+            }
+            out.push_str(self.src.get(start..self.pos)?);
         }
         None
     }
@@ -625,5 +648,20 @@ fn image_source(url: Url) -> MediaSource {
         bitrate_bps: None,
         duration_secs: None,
         thumb_url: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JsObjectParser;
+
+    #[test]
+    fn js_object_parser_decodes_surrogate_pairs_and_large_strings_in_linear_time() {
+        let large = "文字".repeat(100_000);
+        let src = format!(r#"{{title: "hello \uD83D\uDE00", body: "{large}"}}"#);
+        let mut parser = JsObjectParser::new(&src);
+        let parsed = parser.parse_object(0).expect("valid js object");
+        assert_eq!(parsed["title"].as_str(), Some("hello 😀"));
+        assert_eq!(parsed["body"].as_str(), Some(large.as_str()));
     }
 }
