@@ -18,7 +18,7 @@ pub use share::extract_share_url;
 /// Static Coolapk adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Coolapk,
-    "public web page (some posts need shareKey)",
+    "platform.capability.coolapk",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

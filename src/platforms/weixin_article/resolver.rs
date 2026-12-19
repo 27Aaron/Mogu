@@ -56,7 +56,7 @@ impl WeixinArticleResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化微信公眾號文章 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::WeixinArticle),
         )?;
         Ok(Self { client, timeout })
     }
@@ -71,7 +71,7 @@ impl WeixinArticleResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "微信公眾號文章解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::WeixinArticle),
         )
         .await
     }
@@ -96,7 +96,15 @@ impl WeixinArticleResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "微信公眾號文章請求逾時", "無法連線微信公眾號")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_request_timeout(
+                            crate::PlatformId::WeixinArticle,
+                        ),
+                        &crate::platforms::util::err_connect_failed(
+                            crate::PlatformId::WeixinArticle,
+                        ),
+                    )
                 })?;
 
             if response.status().is_redirection() {
@@ -115,7 +123,11 @@ impl WeixinArticleResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "微信公眾號文章請求逾時", "無法連線微信公眾號")
+                map_network_error(
+                    error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::WeixinArticle),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::WeixinArticle),
+                )
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
@@ -147,6 +159,6 @@ fn map_status(status: StatusCode) -> Result<()> {
         status if status.is_success() => Ok(()),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        _ => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Twitter,
-    "tweets, videos, GIFs, Note Tweets, and X Articles (optional cookie for gated tweets)",
+    "platform.capability.twitter",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

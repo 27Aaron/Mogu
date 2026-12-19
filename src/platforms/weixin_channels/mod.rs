@@ -26,7 +26,7 @@ pub use share::{derive_direct_media_url, extract_share_url};
 /// Static Weixin Channels adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::WeixinChannels,
-    "needs YUANBAO_COOKIE (mogu weixin login)",
+    "platform.capability.weixin_channels",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

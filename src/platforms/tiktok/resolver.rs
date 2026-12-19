@@ -55,7 +55,7 @@ impl TikTokResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("TIKTOK_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("TIKTOK_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -64,7 +64,7 @@ impl TikTokResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化 TikTok HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Tiktok),
         )?;
         Ok(Self {
             client,
@@ -91,7 +91,7 @@ impl TikTokResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "TikTok 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Tiktok),
         )
         .await
     }
@@ -147,7 +147,11 @@ impl TikTokResolver {
             req = req.header(COOKIE, cookie.as_str());
         }
         let response = req.send().await.map_err(|error| {
-            map_network_error(&error, "TikTok 頁面請求逾時", "TikTok 頁面請求失敗")
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_page_request_timeout(crate::PlatformId::Tiktok),
+                &crate::platforms::util::err_page_request_failed(crate::PlatformId::Tiktok),
+            )
         })?;
         if response.status().is_redirection()
             && response
@@ -163,15 +167,19 @@ impl TikTokResolver {
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "TikTok 頁面 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_page_http(
+                    crate::PlatformId::Tiktok,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-            map_network_error(error, "讀取 TikTok 頁面逾時", "讀取 TikTok 頁面失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_page_read_timeout(crate::PlatformId::Tiktok),
+                &crate::platforms::util::err_page_read_failed(crate::PlatformId::Tiktok),
+            )
         })
         .await?;
         let html = String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -183,7 +191,9 @@ impl TikTokResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_tiktok_host(&current) {
-                return Err(Error::Network("TikTok 短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Tiktok,
+                ));
             }
             let response = self
                 .client
@@ -192,7 +202,15 @@ impl TikTokResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "TikTok 短網址請求逾時", "TikTok 短網址請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Tiktok,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Tiktok,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 return Ok(response.url().clone());
@@ -207,13 +225,17 @@ impl TikTokResolver {
                 let _ = current.set_scheme("https");
             }
             if !is_allowed_tiktok_host(&current) {
-                return Err(Error::Network("TikTok 短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Tiktok,
+                ));
             }
             if extract_item_id(&current).is_some() {
                 return Ok(current);
             }
         }
-        Err(Error::Network("TikTok 短網址重新導向次數過多".into()))
+        Err(crate::platforms::util::err_short_url_redirect_too_many(
+            crate::PlatformId::Tiktok,
+        ))
     }
 }
 

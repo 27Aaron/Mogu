@@ -109,7 +109,9 @@ pub(super) fn parse_target(url: &Url) -> Result<BiliTarget> {
         return Err(Error::UnsupportedUrl);
     }
     if host == "mall.bilibili.com" {
-        return Err(Error::UnsupportedContent("不支援嗶哩嗶哩商品頁面".into()));
+        return Err(Error::UnsupportedContent(
+            crate::i18n::t("platform.bilibili.unsupported_mall").into(),
+        ));
     }
 
     if matches!(
@@ -146,7 +148,7 @@ pub(super) fn parse_target(url: &Url) -> Result<BiliTarget> {
     let path = strip_locale_prefix(url.path());
     if path.starts_with("/bangumi/") {
         return Err(Error::UnsupportedContent(
-            "不支援嗶哩嗶哩番劇與影視頁面".into(),
+            crate::i18n::t("platform.bilibili.unsupported_bangumi").into(),
         ));
     }
 

@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Douban,
-    "group topics (video, images, animations, and Markdown text; optional cookie)",
+    "platform.capability.douban",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

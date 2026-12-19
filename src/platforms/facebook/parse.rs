@@ -10,7 +10,9 @@ use super::{REVIEWED_MEDIA_HOSTS, share::is_supported_facebook_url};
 
 pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
     if info.is_live {
-        return Err(Error::UnsupportedContent("不支援直播串流".into()));
+        return Err(Error::UnsupportedContent(
+            crate::i18n::t("media.ytdlp.live_unsupported").into(),
+        ));
     }
     let canonical_url = info
         .webpage_url

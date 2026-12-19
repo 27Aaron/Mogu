@@ -98,8 +98,8 @@ impl PlatformSpec {
         self.id
     }
 
-    pub const fn capability_note(self) -> &'static str {
-        self.capability_note
+    pub fn capability_note(self) -> &'static str {
+        crate::i18n::try_t(self.capability_note).unwrap_or(self.capability_note)
     }
 
     pub fn extract_share_url(self, input: &str) -> Result<Url> {

@@ -58,7 +58,7 @@ impl XhsResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("XHS_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("XHS_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -67,7 +67,7 @@ impl XhsResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化小紅書 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Xhs),
         )?;
         Ok(Self {
             client,
@@ -93,7 +93,7 @@ impl XhsResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "小紅書解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Xhs),
         )
         .await
     }
@@ -162,7 +162,9 @@ impl XhsResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_xhs_host(&current) {
-                return Err(Error::Network("小紅書連結重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    crate::PlatformId::Xhs,
+                ));
             }
             let mut req = self
                 .client
@@ -174,7 +176,11 @@ impl XhsResolver {
                 req = req.header(COOKIE, c);
             }
             let response = req.send().await.map_err(|error| {
-                map_network_error(&error, "小紅書頁面請求逾時", "小紅書頁面請求失敗")
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_page_request_timeout(crate::PlatformId::Xhs),
+                    &crate::platforms::util::err_page_request_failed(crate::PlatformId::Xhs),
+                )
             })?;
             if response.status().is_redirection() {
                 let location = response
@@ -194,29 +200,37 @@ impl XhsResolver {
                 StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
                 StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
                 status if !status.is_success() => {
-                    return Err(Error::Network(format!(
-                        "小紅書頁面 HTTP {}",
-                        status.as_u16()
-                    )));
+                    return Err(crate::platforms::util::err_page_http(
+                        crate::PlatformId::Xhs,
+                        status.as_u16(),
+                    ));
                 }
                 _ => {}
             }
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "讀取小紅書頁面逾時", "讀取小紅書頁面失敗")
+                map_network_error(
+                    error,
+                    &crate::platforms::util::err_page_read_timeout(crate::PlatformId::Xhs),
+                    &crate::platforms::util::err_page_read_failed(crate::PlatformId::Xhs),
+                )
             })
             .await?;
             let html = String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged)?;
             let state = extract_initial_state(&html)?;
             return parse_initial_state(note_id, &state);
         }
-        Err(Error::Network("小紅書頁面重新導向次數過多".into()))
+        Err(crate::platforms::util::err_redirect_too_many(
+            crate::PlatformId::Xhs,
+        ))
     }
 
     async fn expand_short_link(&self, url: &Url) -> Result<Url> {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_xhs_host(&current) {
-                return Err(Error::Network("小紅書短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Xhs,
+                ));
             }
             let response = self
                 .client
@@ -226,7 +240,15 @@ impl XhsResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "小紅書短網址請求逾時", "小紅書短網址請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Xhs,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Xhs,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 check_redirect_path(response.url().path())?;
@@ -246,7 +268,9 @@ impl XhsResolver {
                 return Ok(current);
             }
         }
-        Err(Error::Network("小紅書短網址重新導向次數過多".into()))
+        Err(crate::platforms::util::err_short_url_redirect_too_many(
+            crate::PlatformId::Xhs,
+        ))
     }
 }
 

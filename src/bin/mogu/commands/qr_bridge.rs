@@ -32,22 +32,26 @@ where
     F: Fn(&CookieCredential) -> Result<()> + Send + Sync + 'static,
 {
     let bind_addr = resolve_bind_addr(bind_override)?;
-    let listener = TcpListener::bind(bind_addr)
-        .await
-        .map_err(|error| Error::Terminal(format!("無法啟動本機 QR Code 橋接服務：{error}")))?;
-    let local_addr = listener
-        .local_addr()
-        .map_err(|error| Error::Terminal(format!("無法取得本機監聽位址：{error}")))?;
+    let listener = TcpListener::bind(bind_addr).await.map_err(|error| {
+        Error::Terminal(mogu::tf(
+            "qr_bridge.bind_failed",
+            &[("error", &error.to_string())],
+        ))
+    })?;
+    let local_addr = listener.local_addr().map_err(|error| {
+        Error::Terminal(mogu::tf(
+            "qr_bridge.local_addr_failed",
+            &[("error", &error.to_string())],
+        ))
+    })?;
     let display_ip = advertise_ip(local_addr.ip());
     let token = generate_one_time_token();
     let url = format_bridge_url(display_ip, local_addr.port(), &token);
 
     qr::print_qr_or_url(&url);
-    ui::note(format!(
-        "請用手機掃描 QR Code（或於同一區域網路瀏覽器開啟：{url}）"
-    ));
-    ui::note(spec.cookie_guide);
-    ui::note("此服務僅在本機區域網路暫時開啟 180 秒，提交成功後會立即自動關閉…");
+    ui::note(mogu::tf("qr_bridge.scan_hint", &[("url", &url)]));
+    ui::note(spec.cookie_guide());
+    ui::note(mogu::t("qr_bridge.lan_note"));
 
     serve_until_cookie(
         listener,
@@ -95,7 +99,10 @@ where
                 let (stream, _) = match accept {
                     Ok(Ok(pair)) => pair,
                     Ok(Err(error)) => {
-                        break Err(Error::Terminal(format!("本機 QR Code 橋接連線錯誤：{error}")));
+                        break Err(Error::Terminal(mogu::tf(
+                            "qr_bridge.conn_error",
+                            &[("error", &error.to_string())],
+                        )));
                     }
                     Err(_) => break Err(Error::Expired),
                 };
@@ -137,7 +144,7 @@ where
                     &mut stream,
                     "413 Payload Too Large",
                     "text/plain; charset=utf-8",
-                    "請求內容過大",
+                    mogu::t("qr_bridge.http_payload_too_large"),
                 )
                 .await;
                 return None;
@@ -150,7 +157,7 @@ where
             &mut stream,
             "400 Bad Request",
             "text/plain; charset=utf-8",
-            "無效請求",
+            mogu::t("qr_bridge.http_bad_request"),
         )
         .await;
         return None;
@@ -171,7 +178,7 @@ where
             &mut stream,
             "404 Not Found",
             "text/plain; charset=utf-8",
-            "找不到頁面",
+            mogu::t("qr_bridge.http_not_found"),
         )
         .await;
         return None;
@@ -181,7 +188,7 @@ where
             &mut stream,
             "404 Not Found",
             "text/plain; charset=utf-8",
-            "找不到頁面",
+            mogu::t("qr_bridge.http_not_found"),
         )
         .await;
         return None;
@@ -200,10 +207,8 @@ where
                     let status =
                         assess_cookie_for_platform(spec.platform, Some(credential.as_str()));
                     if status == CredentialStatus::Incomplete {
-                        let page = render_form_html(
-                            spec,
-                            Some("Cookie 缺少必要欄位，請確認已完整複製後再試。"),
-                        );
+                        let page =
+                            render_form_html(spec, Some(mogu::t("qr_bridge.cookie_incomplete")));
                         let _ = write_response(
                             &mut stream,
                             "400 Bad Request",
@@ -214,7 +219,9 @@ where
                         return None;
                     }
                     if let Err(error) = on_save(&credential) {
-                        let page = render_form_html(spec, Some(&format!("儲存憑證失敗：{error}")));
+                        let msg =
+                            mogu::tf("qr_bridge.save_failed", &[("error", &error.to_string())]);
+                        let page = render_form_html(spec, Some(&msg));
                         let _ = write_response(
                             &mut stream,
                             "500 Internal Server Error",
@@ -248,7 +255,7 @@ where
                 &mut stream,
                 "405 Method Not Allowed",
                 "text/plain; charset=utf-8",
-                "不支援的請求方法",
+                mogu::t("qr_bridge.http_method_not_allowed"),
             )
             .await;
             None
@@ -352,18 +359,30 @@ async fn write_response(
 }
 
 fn render_form_html(spec: &PlatformAuthSpec, error_msg: Option<&str>) -> String {
-    let platform_name = escape_html(spec.platform.display_name());
-    let guide = escape_html(spec.cookie_guide);
+    let html_lang = mogu::current_locale().html_lang();
+    let platform_name = spec.platform.display_name();
+    let title = escape_html(&mogu::tf(
+        "qr_bridge.form_title",
+        &[("platform", platform_name)],
+    ));
+    let heading = escape_html(&mogu::tf(
+        "qr_bridge.form_heading",
+        &[("platform", platform_name)],
+    ));
+    let guide = escape_html(spec.cookie_guide());
+    let placeholder = escape_html(mogu::t("qr_bridge.form_placeholder"));
+    let submit = escape_html(mogu::t("qr_bridge.form_submit"));
+    let note = escape_html(mogu::t("qr_bridge.form_note"));
     let error_block = error_msg
         .map(|msg| format!(r#"<div class="err">{}</div>"#, escape_html(msg)))
         .unwrap_or_default();
     format!(
         r#"<!doctype html>
-<html lang="zh-Hant">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mogu 登入 — {platform_name}</title>
+<title>{title}</title>
 <style>
 body{{font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:2rem auto;padding:0 1rem;color:#111;background:#fafafa}}
 .card{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:1.25rem;box-shadow:0 1px 3px rgba(0,0,0,.05)}}
@@ -377,14 +396,14 @@ button{{margin-top:.75rem;width:100%;padding:.75rem;border:0;border-radius:8px;b
 </head>
 <body>
 <div class="card">
-<h1>Mogu 登入：{platform_name}</h1>
+<h1>{heading}</h1>
 <p>{guide}</p>
 {error_block}
 <form method="post">
-<textarea name="cookie" required placeholder="貼上 Cookie 字串（例如 key1=val1; key2=val2）或 JSON 物件"></textarea>
-<button type="submit">送出並儲存到本機 Mogu</button>
+<textarea name="cookie" required placeholder="{placeholder}"></textarea>
+<button type="submit">{submit}</button>
 </form>
-<p class="note">此一次性頁面僅存於本機區域網路，送出後將立即自動關閉，憑證僅寫入本機私有檔案（0600）。</p>
+<p class="note">{note}</p>
 </div>
 </body>
 </html>"#
@@ -392,22 +411,32 @@ button{{margin-top:.75rem;width:100%;padding:.75rem;border:0;border-radius:8px;b
 }
 
 fn render_success_html(spec: &PlatformAuthSpec) -> String {
-    let platform_name = escape_html(spec.platform.display_name());
+    let html_lang = mogu::current_locale().html_lang();
+    let platform_name = spec.platform.display_name();
+    let title = escape_html(&mogu::tf(
+        "qr_bridge.success_title",
+        &[("platform", platform_name)],
+    ));
+    let heading = escape_html(&mogu::tf(
+        "qr_bridge.success_heading",
+        &[("platform", platform_name)],
+    ));
+    let body = escape_html(mogu::t("qr_bridge.success_body"));
     format!(
         r#"<!doctype html>
-<html lang="zh-Hant">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登入完成 — {platform_name}</title>
+<title>{title}</title>
 <style>
 body{{font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:3rem auto;padding:0 1rem;text-align:center;color:#111}}
 .ok{{color:#047857;font-size:1.25rem;font-weight:600;margin-bottom:.5rem}}
 </style>
 </head>
 <body>
-<div class="ok">✓ {platform_name} 憑證已儲存</div>
-<p>本機臨時橋接服務已關閉，可以關閉此分頁並返回終端機。</p>
+<div class="ok">{heading}</div>
+<p>{body}</p>
 </body>
 </html>"#
     )
@@ -444,7 +473,10 @@ fn resolve_bind_addr(override_addr: Option<&str>) -> Result<SocketAddr> {
             if let Ok(ip) = raw.parse::<IpAddr>() {
                 return Ok(SocketAddr::new(ip, 0));
             }
-            Err(Error::Config(format!("無效的監聽位址：{raw}")))
+            Err(Error::Config(mogu::tf(
+                "qr_bridge.invalid_bind",
+                &[("raw", raw)],
+            )))
         }
         None => Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
     }

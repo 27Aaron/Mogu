@@ -124,7 +124,9 @@ pub(super) fn extract_embed_shortcode_media(html: &str) -> Option<Value> {
 
 pub(super) fn build_post_from_ytdlp(shortcode: &str, info: YtDlpInfo) -> Result<ResolvedPost> {
     if info.is_live {
-        return Err(Error::UnsupportedContent("不支援直播串流".into()));
+        return Err(Error::UnsupportedContent(
+            crate::i18n::t("media.ytdlp.live_unsupported").into(),
+        ));
     }
     let canonical_url = Url::parse(&format!("https://www.instagram.com/p/{shortcode}/"))
         .map_err(|_| Error::UpstreamChanged)?;

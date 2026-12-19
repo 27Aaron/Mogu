@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Facebook,
-    "public videos and reels via yt-dlp",
+    "platform.capability.facebook",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

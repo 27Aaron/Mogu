@@ -56,7 +56,7 @@ impl KuaishouResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("KUAISHOU_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("KUAISHOU_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -65,7 +65,7 @@ impl KuaishouResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化快手 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Kuaishou),
         )?;
         Ok(Self {
             client,
@@ -92,7 +92,12 @@ impl KuaishouResolver {
             &["kuaishou.com", "chenzhongtech.com"],
         )?;
         let url = extract_share_url(url.as_str())?;
-        resolve_with_timeout(self.timeout, self.resolve_normalized(&url), "快手解析逾時").await
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_normalized(&url),
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Kuaishou),
+        )
+        .await
     }
 
     async fn resolve_normalized(&self, url: &Url) -> Result<ResolvedPost> {
@@ -138,7 +143,9 @@ impl KuaishouResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_kuaishou_host(&current) {
-                return Err(Error::Network("快手短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Kuaishou,
+                ));
             }
             let response = self
                 .client
@@ -147,7 +154,15 @@ impl KuaishouResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "快手短網址請求逾時", "快手短網址請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Kuaishou,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Kuaishou,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 return Ok(response.url().clone());
@@ -162,13 +177,17 @@ impl KuaishouResolver {
                 let _ = current.set_scheme("https");
             }
             if !is_allowed_kuaishou_host(&current) {
-                return Err(Error::Network("快手短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Kuaishou,
+                ));
             }
             if !is_short_link(&current) && extract_photo_id(&current).is_some() {
                 return Ok(current);
             }
         }
-        Err(Error::Network("快手短網址重新導向次數過多".into()))
+        Err(crate::platforms::util::err_short_url_redirect_too_many(
+            crate::PlatformId::Kuaishou,
+        ))
     }
 
     async fn fetch_html(&self, url: &Url, ua: &str) -> Result<String> {
@@ -184,20 +203,30 @@ impl KuaishouResolver {
         if let Some(cookie) = &self.cookie {
             req = req.header(COOKIE, cookie.as_str());
         }
-        let response = req
-            .send()
-            .await
-            .map_err(|error| map_network_error(&error, "快手頁面請求逾時", "快手頁面請求失敗"))?;
+        let response = req.send().await.map_err(|error| {
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_page_request_timeout(crate::PlatformId::Kuaishou),
+                &crate::platforms::util::err_page_request_failed(crate::PlatformId::Kuaishou),
+            )
+        })?;
         match response.status() {
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             status if !status.is_success() => {
-                return Err(Error::Network(format!("快手頁面 HTTP {}", status.as_u16())));
+                return Err(crate::platforms::util::err_page_http(
+                    crate::PlatformId::Kuaishou,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_body_limited(response, MAX_BODY_BYTES, |error| {
-            map_network_error(error, "讀取快手頁面逾時", "讀取快手頁面失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_page_read_timeout(crate::PlatformId::Kuaishou),
+                &crate::platforms::util::err_page_read_failed(crate::PlatformId::Kuaishou),
+            )
         })
         .await?;
         String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged)
@@ -220,22 +249,26 @@ impl KuaishouResolver {
             req = req.header(COOKIE, cookie.as_str());
         }
         let response = req.send().await.map_err(|error| {
-            map_network_error(&error, "快手 GraphQL 請求逾時", "快手 GraphQL 請求失敗")
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_graphql_request_timeout(crate::PlatformId::Kuaishou),
+                &crate::platforms::util::err_graphql_request_failed(crate::PlatformId::Kuaishou),
+            )
         })?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(Error::RateLimited);
         }
         if !response.status().is_success() {
-            return Err(Error::Network(format!(
-                "快手 GraphQL 回傳 HTTP {}",
-                response.status().as_u16()
-            )));
+            return Err(crate::platforms::util::err_graphql_http(
+                crate::PlatformId::Kuaishou,
+                response.status().as_u16(),
+            ));
         }
         let bytes = read_body_limited(response, MAX_BODY_BYTES, |error| {
             map_network_error(
                 error,
-                "讀取快手 GraphQL 回應逾時",
-                "讀取快手 GraphQL 回應失敗",
+                &crate::platforms::util::err_graphql_read_timeout(crate::PlatformId::Kuaishou),
+                &crate::platforms::util::err_graphql_read_failed(crate::PlatformId::Kuaishou),
             )
         })
         .await?;

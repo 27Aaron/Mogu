@@ -127,7 +127,10 @@ pub async fn start_web_qr_login_with_proxy(proxy: Option<&Url>) -> Result<QrLogi
         .send()
         .await
         .map_err(|error| qr_network_error(&error))?;
-    ensure_success(response.status(), "QR Code 頁面")?;
+    ensure_success(
+        response.status(),
+        crate::i18n::t("platform.weixin_channels.action_qr_page"),
+    )?;
     let page = read_body_limited(response, MAX_QR_PAGE_BYTES, qr_network_error).await?;
     let page = std::str::from_utf8(&page).map_err(|_| Error::UpstreamChanged)?;
     let uuid = qrcode_uuid_from_page(page).ok_or(Error::UpstreamChanged)?;
@@ -143,7 +146,10 @@ pub async fn start_web_qr_login_with_proxy(proxy: Option<&Url>) -> Result<QrLogi
         .send()
         .await
         .map_err(|error| qr_network_error(&error))?;
-    ensure_success(response.status(), "QR Code 圖片")?;
+    ensure_success(
+        response.status(),
+        crate::i18n::t("platform.weixin_channels.action_qr_image"),
+    )?;
     if response
         .headers()
         .get(CONTENT_TYPE)
@@ -188,8 +194,9 @@ enum PollState {
 }
 
 async fn poll_state(session: &QrLoginSession) -> Result<PollState> {
-    let mut endpoint = Url::parse(WEIXIN_QR_POLL_URL)
-        .map_err(|_| Error::Config("微信 QR Code 掃描輪詢位址無效".into()))?;
+    let mut endpoint = Url::parse(WEIXIN_QR_POLL_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_poll_url_invalid").into())
+    })?;
     {
         let mut query = endpoint.query_pairs_mut();
         query.append_pair("uuid", &session.uuid);
@@ -209,7 +216,10 @@ async fn poll_state(session: &QrLoginSession) -> Result<PollState> {
         .send()
         .await
         .map_err(|error| poll_network_error(&error))?;
-    ensure_success(response.status(), "QR Code 掃描狀態輪詢")?;
+    ensure_success(
+        response.status(),
+        crate::i18n::t("platform.weixin_channels.action_qr_poll"),
+    )?;
     let body = read_body_limited(response, MAX_POLL_BYTES, poll_network_error).await?;
     let body = std::str::from_utf8(&body).map_err(|_| Error::UpstreamChanged)?;
     let (status, code) = parse_poll_response(body)?;
@@ -241,7 +251,9 @@ fn poll_state_from(status: u16, code: Option<String>) -> Result<PollState> {
         )),
         // Not a transport failure: Weixin answered, but with a state that
         // leaves the QR session unusable.
-        500 => Err(login_unavailable("QR Code 狀態異常，請重新執行登入")),
+        500 => Err(login_unavailable(crate::i18n::t(
+            "platform.weixin_channels.login_qr_abnormal",
+        ))),
         _ => Err(Error::UpstreamChanged),
     }
 }
@@ -301,7 +313,9 @@ where
 {
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
-        .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
+        .ok_or_else(|| {
+            Error::Config(crate::i18n::t("platform.bilibili.login_qr_timeout_overflow").into())
+        })?;
     let mut tracker = PollTracker::default();
 
     loop {
@@ -353,9 +367,9 @@ impl PollTracker {
     fn decide(&mut self, outcome: PollOutcome, poll_interval: Duration) -> PollDecision {
         match outcome {
             PollOutcome::Status(QrPollStatus::Success(cookie)) => PollDecision::Stop(Ok(cookie)),
-            PollOutcome::Status(QrPollStatus::Expired) => {
-                PollDecision::Stop(Err(login_unavailable("QR Code 已過期，請重新執行登入")))
-            }
+            PollOutcome::Status(QrPollStatus::Expired) => PollDecision::Stop(Err(
+                login_unavailable(crate::i18n::t("platform.bilibili.login_qr_expired")),
+            )),
             PollOutcome::Failed(error) => PollDecision::Stop(Err(error)),
             PollOutcome::Status(QrPollStatus::WaitingScan) => self.saw_state(poll_interval, None),
             PollOutcome::Status(QrPollStatus::WaitingConfirm) => {
@@ -393,9 +407,9 @@ impl PollTracker {
     /// The error to return once the deadline passes: the most recent
     /// unreadable poll when there was one, otherwise the scan timeout.
     fn deadline_error(&mut self) -> Error {
-        self.last_error
-            .take()
-            .unwrap_or_else(|| login_unavailable("QR Code 掃描逾時"))
+        self.last_error.take().unwrap_or_else(|| {
+            login_unavailable(crate::i18n::t("platform.bilibili.login_qr_timeout"))
+        })
     }
 }
 
@@ -420,8 +434,9 @@ async fn exchange_code_for_cookie(
     session: &QrLoginSession,
     authorization_code: &str,
 ) -> Result<CookieCredential> {
-    let endpoint =
-        Url::parse(YUANBAO_LOGIN_URL).map_err(|_| Error::Config("元寶登入位址無效".into()))?;
+    let endpoint = Url::parse(YUANBAO_LOGIN_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_url_invalid").into())
+    })?;
     let response = session
         .client
         .post(endpoint)
@@ -453,7 +468,10 @@ async fn exchange_code_for_cookie(
         .send()
         .await
         .map_err(|error| login_network_error(&error))?;
-    ensure_success(response.status(), "元寶登入換票")?;
+    ensure_success(
+        response.status(),
+        crate::i18n::t("platform.weixin_channels.action_exchange"),
+    )?;
     let body = read_body_limited(response, MAX_LOGIN_BYTES, login_network_error).await?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| Error::UpstreamChanged)?;
 
@@ -473,19 +491,23 @@ fn missing_cookie_error(value: &Value) -> Error {
     let data = value.get("data").unwrap_or(&Value::Null);
     // "registrered" is the upstream field name, misspelling included.
     if data.get("registrered").and_then(Value::as_bool) == Some(false) {
-        return login_unavailable(
-            "QR Code 掃描成功，但該微信尚未完成元寶帳號註冊或綁定；請先在元寶網頁完成一次登入",
-        );
+        return login_unavailable(crate::i18n::t(
+            "platform.weixin_channels.login_need_binding",
+        ));
     }
     if data
         .get("subToken")
         .and_then(Value::as_str)
         .is_some_and(|value| !value.is_empty())
     {
-        return login_unavailable("QR Code 掃描成功，但該帳號需要在元寶網頁選擇登入身分");
+        return login_unavailable(crate::i18n::t(
+            "platform.weixin_channels.login_need_identity",
+        ));
     }
 
-    login_unavailable("QR Code 掃描成功但未拿到元寶登入 Cookie，請重試")
+    login_unavailable(crate::i18n::t(
+        "platform.weixin_channels.login_missing_cookie",
+    ))
 }
 
 fn login_client(cookies: Arc<Jar>, proxy: Option<&Url>) -> Result<Client> {
@@ -501,15 +523,16 @@ fn login_client(cookies: Arc<Jar>, proxy: Option<&Url>) -> Result<Client> {
         }))
         .cookie_provider(cookies);
     if let Some(proxy_url) = proxy {
-        let parsed =
-            Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+        let parsed = Proxy::all(proxy_url.as_str()).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.err.proxy_invalid_format").into())
+        })?;
         builder = builder.proxy(parsed);
     } else {
         builder = builder.no_proxy();
     }
-    builder
-        .build()
-        .map_err(|_| Error::Config("無法初始化元寶 QR Code 掃描登入用戶端".into()))
+    builder.build().map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_client_init").into())
+    })
 }
 
 fn is_allowed_login_url(url: &Url) -> bool {
@@ -529,15 +552,17 @@ fn is_allowed_login_url(url: &Url) -> bool {
 }
 
 fn callback_url(nonce: &str) -> Result<Url> {
-    let mut url = Url::parse(YUANBAO_SCAN_URL)
-        .map_err(|_| Error::Config("元寶 QR Code 掃描回呼位址無效".into()))?;
+    let mut url = Url::parse(YUANBAO_SCAN_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_callback_invalid").into())
+    })?;
     url.query_pairs_mut().append_pair("nonce", nonce);
     Ok(url)
 }
 
 fn qrconnect_url(callback_url: &Url, timestamp: u128) -> Result<Url> {
-    let mut url = Url::parse(WEIXIN_QRCONNECT_URL)
-        .map_err(|_| Error::Config("微信 QR Code 掃描登入位址無效".into()))?;
+    let mut url = Url::parse(WEIXIN_QRCONNECT_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_weixin_url_invalid").into())
+    })?;
     url.query_pairs_mut()
         .append_pair("appid", WEIXIN_APP_ID)
         .append_pair("scope", "snsapi_login")
@@ -589,8 +614,9 @@ fn credential_from_jar(jar: &Jar) -> Result<Option<CookieCredential>> {
     // Cookies set by the login endpoint without a `Path` attribute are scoped
     // to `/api/joint` (the RFC 6265 default) and invisible to the bare origin.
     // The login URL matches everything the origin would, plus those.
-    let login_url =
-        Url::parse(YUANBAO_LOGIN_URL).map_err(|_| Error::Config("元寶登入位址無效".into()))?;
+    let login_url = Url::parse(YUANBAO_LOGIN_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.weixin_channels.login_url_invalid").into())
+    })?;
     let Some(header) = jar.cookies(&login_url) else {
         return Ok(None);
     };
@@ -625,7 +651,10 @@ fn login_response_error(value: &Value) -> Option<Error> {
 
 /// Wraps the sanitized upstream message, or a generic one when none was sent.
 fn upstream_login_failure(message: Option<String>) -> Error {
-    login_unavailable(message.unwrap_or_else(|| "元寶登入失敗，請稍後重試".to_owned()))
+    login_unavailable(
+        message
+            .unwrap_or_else(|| crate::i18n::t("platform.weixin_channels.login_failed").to_owned()),
+    )
 }
 
 fn response_message(value: &Value) -> Option<String> {
@@ -649,9 +678,10 @@ fn ensure_success(status: reqwest::StatusCode, action: &str) -> Result<()> {
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         return Err(Error::RateLimited);
     }
-    Err(Error::Network(format!(
-        "{action}回傳 HTTP {}",
-        status.as_u16()
+    let code = status.as_u16().to_string();
+    Err(Error::Network(crate::i18n::tf(
+        "platform.weixin_channels.action_http",
+        &[("action", action), ("status", &code)],
     )))
 }
 
@@ -659,27 +689,31 @@ fn now_millis() -> Result<u128> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
-        .map_err(|_| Error::Config("系統時間早於 Unix epoch".into()))
+        .map_err(|_| Error::Config(crate::i18n::t("platform.err.system_time_before_epoch").into()))
 }
 
 fn qr_network_error(error: &reqwest::Error) -> Error {
     map_network_error(
         error,
-        "QR Code 請求逾時",
-        "無法連線微信 QR Code 掃描登入服務",
+        crate::i18n::t("platform.weixin_channels.login_qr_request_timeout"),
+        crate::i18n::t("platform.weixin_channels.login_connect_failed"),
     )
 }
 
 fn poll_network_error(error: &reqwest::Error) -> Error {
     map_network_error(
         error,
-        "QR Code 掃描狀態輪詢逾時",
-        "無法連線微信 QR Code 掃描登入服務",
+        crate::i18n::t("platform.weixin_channels.login_poll_timeout"),
+        crate::i18n::t("platform.weixin_channels.login_connect_failed"),
     )
 }
 
 fn login_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "元寶登入換票逾時", "無法完成元寶登入換票")
+    map_network_error(
+        error,
+        crate::i18n::t("platform.weixin_channels.login_exchange_timeout"),
+        crate::i18n::t("platform.weixin_channels.login_exchange_failed"),
+    )
 }
 
 #[cfg(test)]

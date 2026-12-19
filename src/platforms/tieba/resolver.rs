@@ -61,7 +61,7 @@ impl TiebaResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化貼吧 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Tieba),
         )?;
         Ok(Self { client, timeout })
     }
@@ -76,7 +76,7 @@ impl TiebaResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "貼吧解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Tieba),
         )
         .await
     }
@@ -94,11 +94,21 @@ impl TiebaResolver {
             .body(body)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "貼吧請求逾時", "無法連線貼吧"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Tieba),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::Tieba),
+                )
+            })?;
 
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_RESPONSE_BYTES, |error| {
-            map_network_error(error, "貼吧請求逾時", "無法連線貼吧")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Tieba),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Tieba),
+            )
         })
         .await?;
         build_post(&bytes, normalized.canonical_url, normalized.post_id)
@@ -112,11 +122,21 @@ impl TiebaResolver {
             .header(USER_AGENT, USER_AGENT_VALUE)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "貼吧請求逾時", "無法連線貼吧"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Tieba),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::Tieba),
+                )
+            })?;
 
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_TBS_BYTES, |error| {
-            map_network_error(error, "貼吧請求逾時", "無法連線貼吧")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Tieba),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Tieba),
+            )
         })
         .await?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -165,6 +185,6 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         status if status.is_redirection() => Err(Error::UpstreamChanged),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

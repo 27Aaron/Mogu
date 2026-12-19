@@ -64,7 +64,7 @@ pub(super) fn article_descriptors(
             move |_handlers: &dyn Handlers, element: &Element<'_>| -> Option<HandlerResult> {
                 let raw = element.node.attr("src");
                 let url = reviewed_media_url(raw.as_deref()?, &base)?;
-                Some(format!("![圖片]({url})").into())
+                Some(format!("![{}]({url})", crate::i18n::t("markdown.image_alt")).into())
             },
         )
         .build();
@@ -210,7 +210,13 @@ pub(super) fn video_item(play_info: &PlayInfo) -> MediaItem {
 fn append_image_links(content: Option<&str>, sources: &[MediaSource]) -> Option<String> {
     let links = sources
         .iter()
-        .map(|source| format!("![圖片]({})", source.url))
+        .map(|source| {
+            format!(
+                "![{}]({})",
+                crate::i18n::t("markdown.image_alt"),
+                source.url
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n\n");
     if links.is_empty() {

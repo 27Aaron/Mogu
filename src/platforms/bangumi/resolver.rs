@@ -53,7 +53,7 @@ impl BangumiResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化 Bangumi HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Bangumi),
         )?;
         Ok(Self { client, timeout })
     }
@@ -69,7 +69,7 @@ impl BangumiResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "Bangumi 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Bangumi),
         )
         .await
     }
@@ -110,20 +110,30 @@ impl BangumiResolver {
             .header(USER_AGENT, USER_AGENT_VALUE)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "Bangumi 請求逾時", "Bangumi 請求失敗"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Bangumi),
+                    &crate::platforms::util::err_request_failed(crate::PlatformId::Bangumi),
+                )
+            })?;
         match response.status() {
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "Bangumi API 回傳 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_api_http(
+                    crate::PlatformId::Bangumi,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "讀取 Bangumi 回應逾時", "讀取 Bangumi 回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Bangumi),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Bangumi),
+            )
         })
         .await?;
         serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)

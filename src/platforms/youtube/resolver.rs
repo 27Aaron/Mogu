@@ -3,7 +3,7 @@ use std::{fmt, time::Duration};
 use url::Url;
 
 use crate::{
-    Error, PlatformId, ResolvedPost, Result,
+    PlatformId, ResolvedPost, Result,
     auth::{CookieCredential, CredentialStatus, assess_cookie_for_platform},
     media::{YtDlpConfig, ytdlp},
     platforms::{
@@ -41,7 +41,7 @@ impl YouTubeResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("YOUTUBE_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("YOUTUBE_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -73,7 +73,7 @@ impl YouTubeResolver {
         resolve_with_timeout(
             self.timeout.saturating_add(Duration::from_secs(5)),
             self.resolve_normalized(&url),
-            "YouTube 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Youtube),
         )
         .await
     }

@@ -20,7 +20,9 @@ pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     )
     .expect("encrypted prefix length fits usize");
     if length < 8 {
-        return Err(Error::InvalidMedia("檔案短於 MP4 檔案標頭".into()));
+        return Err(Error::InvalidMedia(
+            crate::i18n::t("platform.weixin_channels.mp4_too_short").into(),
+        ));
     }
 
     let mut prefix = vec![0_u8; length];
@@ -35,7 +37,7 @@ pub async fn decrypt_file_prefix(path: &Path, decode_key: u64) -> Result<bool> {
     }
     if !looks_like_bmff(&prefix) {
         return Err(Error::InvalidMedia(
-            "decodeKey 與媒體不匹配，解密後沒有有效 BMFF 檔案標頭".into(),
+            crate::i18n::t("media.dl.decode_key_mismatch").into(),
         ));
     }
 

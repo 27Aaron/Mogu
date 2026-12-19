@@ -18,9 +18,24 @@ use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
 fn main() -> ExitCode {
     reset_sigpipe_to_default();
     let cli = Cli::parse();
+    // Apply an early locale before loading `.env.local` so startup errors are localized.
+    if let Some(raw) = cli.lang.as_deref()
+        && let Some(locale) = mogu::Locale::parse(raw)
+    {
+        mogu::set_locale(locale);
+    } else {
+        mogu::init_locale_from_env();
+    }
     if let Err(error) = config::load_dotenv() {
-        ui::err("Error", error.to_string());
+        ui::err(mogu::t("cli.action.error"), error.to_string());
         return ExitCode::FAILURE;
+    }
+    match config::resolve_initial_locale(cli.lang.as_deref()) {
+        Ok(locale) => mogu::set_locale(locale),
+        Err(error) => {
+            ui::err(mogu::t("cli.action.error"), error.to_string());
+            return ExitCode::FAILURE;
+        }
     }
     init_tracing(cli.verbose);
 
@@ -30,7 +45,13 @@ fn main() -> ExitCode {
     {
         Ok(rt) => rt,
         Err(error) => {
-            ui::err("Error", format!("無法啟動非同步執行環境：{error}"));
+            ui::err(
+                mogu::t("cli.action.error"),
+                mogu::tf(
+                    "cli.main.runtime_init_failed",
+                    &[("error", &error.to_string())],
+                ),
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -46,11 +67,14 @@ fn main() -> ExitCode {
     match outcome {
         RunOutcome::Finished(Ok(())) => ExitCode::SUCCESS,
         RunOutcome::Finished(Err(error)) => {
-            ui::err("Error", error.to_string());
+            ui::err(mogu::t("cli.action.error"), error.to_string());
             ExitCode::FAILURE
         }
         RunOutcome::Interrupted => {
-            ui::err("Interrupted", "使用者已中斷執行");
+            ui::err(
+                mogu::t("cli.action.interrupted"),
+                mogu::t("cli.interrupted"),
+            );
             ExitCode::from(130)
         }
     }
@@ -86,7 +110,7 @@ async fn shutdown_signal() {
 async fn run_cli(cli: Cli) -> mogu::Result<()> {
     if cli.command.is_some() && cli.input.is_some() {
         return Err(mogu::Error::Config(
-            "不能同時傳入快捷解析連結與子命令；請只使用子命令或直接傳入連結".into(),
+            mogu::t("cli.main.conflicting_input").into(),
         ));
     }
     let command = match cli.command {
@@ -184,6 +208,7 @@ async fn run_cli(cli: Cli) -> mogu::Result<()> {
             AuthCmd::Status { platform } => commands::auth_status(platform.as_deref()),
         },
         Commands::Set { command } => match command {
+            SetCmd::Lang { locale, clear } => commands::set_lang(locale.as_deref(), clear),
             SetCmd::Proxy {
                 platform,
                 proxy,

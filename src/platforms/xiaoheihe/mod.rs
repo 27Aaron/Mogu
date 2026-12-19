@@ -16,7 +16,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Xiaoheihe,
-    "videos, image sets, GIFs, and Markdown articles with pure-Rust hkey & device signing",
+    "platform.capability.xiaoheihe",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

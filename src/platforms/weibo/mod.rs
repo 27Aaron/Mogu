@@ -19,7 +19,7 @@ pub use share::extract_share_url;
 /// Static Weibo adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Weibo,
-    "public post (anonymous access)",
+    "platform.capability.weibo",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

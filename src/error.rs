@@ -32,65 +32,65 @@ fn format_fallback_attempts(attempts: &[FallbackAttempt]) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("設定錯誤：{0}")]
+    #[error("{}", crate::i18n::tf("err.config", &[("msg", .0)]))]
     Config(String),
 
-    #[error("暫不支援這個連結")]
+    #[error("{}", crate::i18n::t("err.unsupported_url"))]
     UnsupportedUrl,
 
-    #[error("不支援的內容類型：{0}")]
+    #[error("{}", crate::i18n::tf("err.unsupported_content", &[("msg", .0)]))]
     UnsupportedContent(String),
 
-    #[error("平台暫不可用：{0}")]
+    #[error("{}", crate::i18n::tf("err.platform_unavailable", &[("msg", .0)]))]
     PlatformUnavailable(String),
 
-    #[error("解析憑證已失效，請更新登入資訊")]
+    #[error("{}", crate::i18n::t("err.login_required"))]
     LoginRequired,
 
-    #[error("內容不存在、已刪除或不可見")]
+    #[error("{}", crate::i18n::t("err.not_found"))]
     NotFound,
 
-    #[error("該影片暫時無法取得可用媒體位址")]
+    #[error("{}", crate::i18n::t("err.media_unavailable"))]
     MediaUnavailable,
 
-    #[error("上游介面結構可能已經變化")]
+    #[error("{}", crate::i18n::t("err.upstream_changed"))]
     UpstreamChanged,
 
-    #[error("上游請求過於頻繁，請稍後再試")]
+    #[error("{}", crate::i18n::t("err.rate_limited"))]
     RateLimited,
 
-    #[error("網路請求失敗：{0}")]
+    #[error("{}", crate::i18n::tf("err.network", &[("msg", .0)]))]
     Network(String),
 
-    #[error("下載失敗：{0}")]
+    #[error("{}", crate::i18n::tf("err.download", &[("msg", .0)]))]
     Download(String),
 
-    #[error("找不到外部工具：{tool}")]
+    #[error("{}", crate::i18n::tf("err.external_tool_missing", &[("tool", .tool)]))]
     ExternalToolMissing { tool: &'static str },
 
-    #[error("外部工具執行失敗：{0}")]
+    #[error("{}", crate::i18n::tf("err.external_tool_failed", &[("msg", .0)]))]
     ExternalToolFailed(String),
 
-    #[error("所有解析途徑皆失敗：\n{}", format_fallback_attempts(.0))]
+    #[error("{}", crate::i18n::tf("err.fallback_exhausted", &[("attempts", &format_fallback_attempts(.0))]))]
     FallbackExhausted(Vec<FallbackAttempt>),
 
-    #[error("媒體檔案無效：{0}")]
+    #[error("{}", crate::i18n::tf("err.invalid_media", &[("msg", .0)]))]
     InvalidMedia(String),
 
-    #[error("儲存操作失敗：{path}（{source}）")]
+    #[error("{}", crate::i18n::tf("err.storage", &[("path", &.path.display().to_string()), ("source", &.source.to_string())]))]
     Storage {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
 
-    #[error("終端機互動失敗：{0}")]
+    #[error("{}", crate::i18n::tf("err.terminal", &[("msg", .0)]))]
     Terminal(String),
 
-    #[error("序列化失敗：{0}")]
+    #[error("{}", crate::i18n::tf("err.serialization", &[("msg", &.0.to_string())]))]
     Serialization(serde_json::Error),
 
-    #[error("任務已過期，請重新發送連結")]
+    #[error("{}", crate::i18n::t("err.expired"))]
     Expired,
 
     #[error(transparent)]

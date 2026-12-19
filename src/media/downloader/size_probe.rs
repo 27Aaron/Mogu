@@ -133,7 +133,9 @@ async fn probe_content_length(
                 .no_proxy()
                 .resolve_to_addrs(&host, &addresses)
                 .build()
-                .map_err(|_| crate::Error::Config("無法初始化容量探測 HTTP 用戶端".into()))?;
+                .map_err(|_| {
+                    crate::Error::Config(crate::i18n::t("media.dl.size_probe_init").into())
+                })?;
             &owned_client
         };
 
@@ -205,7 +207,7 @@ async fn request_raw(
     request
         .send()
         .await
-        .map_err(|_| crate::Error::Network("容量探測請求失敗".into()))
+        .map_err(|_| crate::Error::Network(crate::i18n::t("media.dl.size_probe_failed").into()))
 }
 
 fn content_length_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {

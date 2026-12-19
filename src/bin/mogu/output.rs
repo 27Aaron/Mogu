@@ -10,16 +10,17 @@ pub fn print_post_summary(post: &ResolvedPost) {
         ui::ok(&action, detail);
     }
     let total = post.media_sources().count();
-    ui::ok("sources", format!("{total} 個來源（[0] 預設最高）"));
+    let count = total.to_string();
+    ui::ok(
+        "sources",
+        mogu::tf("cli.output.sources_default_best", &[("count", &count)]),
+    );
     for (index, source) in post.media_sources().enumerate() {
         ui::ok(&format!("source[{index}]"), source.quality_summary());
         ui::sub(source.url.as_str());
     }
     if total > 1 {
-        ui::ok(
-            "提示",
-            "可使用 download --source N 或 --prefer smallest 指定來源",
-        );
+        ui::ok(mogu::t("cli.action.tip"), mogu::t("cli.output.hint_source"));
     }
 }
 
@@ -31,11 +32,7 @@ pub async fn stream_post_summary(post: &ResolvedPost) {
         ui::reveal_sub(source.url.as_str()).await;
     }
     if post.media_sources().count() > 1 {
-        ui::reveal_ok(
-            "提示",
-            "可使用 download --source N 或 --prefer smallest 指定來源",
-        )
-        .await;
+        ui::reveal_ok(mogu::t("cli.action.tip"), mogu::t("cli.output.hint_source")).await;
     }
 }
 
@@ -43,7 +40,12 @@ pub async fn stream_post_summary(post: &ResolvedPost) {
 pub async fn stream_post_header(post: &ResolvedPost) {
     ui::reveal_ok_rows(summary_rows(post)).await;
     let total = post.media_sources().count();
-    ui::reveal_ok("sources", format!("{total} 個來源可選")).await;
+    let count = total.to_string();
+    ui::reveal_ok(
+        "sources",
+        mogu::tf("cli.output.sources_available", &[("count", &count)]),
+    )
+    .await;
 }
 
 fn summary_rows(post: &ResolvedPost) -> Vec<(String, String)> {

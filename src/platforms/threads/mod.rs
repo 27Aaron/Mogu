@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Threads,
-    "public posts, images, carousels, and videos (optional cookie for gated posts)",
+    "platform.capability.threads",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

@@ -54,7 +54,7 @@ impl SnapchatResolver {
         resolve_with_timeout(
             self.timeout.saturating_add(Duration::from_secs(5)),
             self.resolve_normalized(&url),
-            "Snapchat 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Snapchat),
         )
         .await
     }

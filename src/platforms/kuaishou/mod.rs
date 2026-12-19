@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Kuaishou,
-    "short videos and photo atlases (HTML state + GraphQL fallback; optional cookie)",
+    "platform.capability.kuaishou",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

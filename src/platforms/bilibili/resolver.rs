@@ -90,7 +90,7 @@ impl BilibiliResolver {
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cookie = cookie.into();
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("BILIBILI_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("BILIBILI_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -99,7 +99,7 @@ impl BilibiliResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化嗶哩嗶哩 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Bilibili),
         )?;
         Ok(Self {
             client,
@@ -185,7 +185,7 @@ impl BilibiliResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(url),
-            "嗶哩嗶哩解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Bilibili),
         )
         .await
     }
@@ -229,8 +229,9 @@ impl BilibiliResolver {
     }
 
     async fn resolve_dynamic(&self, dyn_id: &str) -> Result<ResolvedPost> {
-        let mut endpoint = Url::parse(DYNAMIC_DETAIL_API)
-            .map_err(|_| Error::Config("嗶哩嗶哩動態 API 位址無效".into()))?;
+        let mut endpoint = Url::parse(DYNAMIC_DETAIL_API).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.bilibili.dynamic_api_invalid").into())
+        })?;
         endpoint
             .query_pairs_mut()
             .append_pair("timezone_offset", "-480")
@@ -253,11 +254,19 @@ impl BilibiliResolver {
             request = request.header(COOKIE, cookie_header);
         }
         let response = request.send().await.map_err(|error| {
-            map_network_error(&error, "嗶哩嗶哩動態請求逾時", "嗶哩嗶哩動態請求失敗")
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.bilibili.dynamic_request_timeout"),
+                crate::i18n::t("platform.bilibili.dynamic_request_failed"),
+            )
         })?;
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "嗶哩嗶哩動態讀取逾時", "讀取嗶哩嗶哩動態失敗")
+            map_network_error(
+                error,
+                crate::i18n::t("platform.bilibili.dynamic_read_timeout"),
+                crate::i18n::t("platform.bilibili.dynamic_read_failed"),
+            )
         })
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -265,15 +274,17 @@ impl BilibiliResolver {
     }
 
     async fn resolve_audio(&self, sid: u64) -> Result<ResolvedPost> {
-        let mut info_url = Url::parse(AUDIO_INFO_API)
-            .map_err(|_| Error::Config("嗶哩嗶哩音訊資訊 API 位址無效".into()))?;
+        let mut info_url = Url::parse(AUDIO_INFO_API).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.bilibili.audio_info_url_invalid").into())
+        })?;
         info_url
             .query_pairs_mut()
             .append_pair("sid", &sid.to_string());
         let info_payload = self.request_api(info_url).await?;
 
-        let mut play_url = Url::parse(AUDIO_URL_API)
-            .map_err(|_| Error::Config("嗶哩嗶哩音訊播放 API 位址無效".into()))?;
+        let mut play_url = Url::parse(AUDIO_URL_API).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.bilibili.audio_play_url_invalid").into())
+        })?;
         play_url
             .query_pairs_mut()
             .append_pair("sid", &sid.to_string());
@@ -313,7 +324,11 @@ impl BilibiliResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "短網址請求逾時", "無法展開 b23 短網址")
+                    map_network_error(
+                        &error,
+                        crate::i18n::t("platform.bilibili.b23_timeout"),
+                        crate::i18n::t("platform.bilibili.b23_expand_failed"),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 return Err(Error::UpstreamChanged);
@@ -330,8 +345,9 @@ impl BilibiliResolver {
     }
 
     async fn request_view(&self, id: &VideoId) -> Result<Value> {
-        let mut endpoint =
-            Url::parse(VIEW_API).map_err(|_| Error::Config("嗶哩嗶哩 view API 位址無效".into()))?;
+        let mut endpoint = Url::parse(VIEW_API).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.bilibili.view_api_invalid").into())
+        })?;
         match id {
             VideoId::Bvid(bvid) => {
                 endpoint.query_pairs_mut().append_pair("bvid", bvid);
@@ -393,8 +409,9 @@ impl BilibiliResolver {
         fnval: u32,
         qn: u32,
     ) -> Result<Value> {
-        let mut endpoint = Url::parse(PLAYURL_API)
-            .map_err(|_| Error::Config("嗶哩嗶哩 playurl API 位址無效".into()))?;
+        let mut endpoint = Url::parse(PLAYURL_API).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.bilibili.playurl_api_invalid").into())
+        })?;
         endpoint
             .query_pairs_mut()
             .append_pair("bvid", bvid)
@@ -429,13 +446,20 @@ impl BilibiliResolver {
         ) {
             request = request.header(COOKIE, cookie);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| map_network_error(&error, "上游請求逾時", "無法連線上游服務"))?;
+        let response = request.send().await.map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.err.upstream_request_timeout"),
+                crate::i18n::t("platform.err.upstream_connect_failed"),
+            )
+        })?;
         map_status(response.status())?;
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "上游請求逾時", "無法連線上游服務")
+            map_network_error(
+                error,
+                crate::i18n::t("platform.err.upstream_request_timeout"),
+                crate::i18n::t("platform.err.upstream_connect_failed"),
+            )
         })
         .await?;
         serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)
@@ -462,7 +486,7 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::TOO_MANY_REQUESTS | StatusCode::PRECONDITION_FAILED => Err(Error::RateLimited),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::LoginRequired),
-        _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        _ => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }
 

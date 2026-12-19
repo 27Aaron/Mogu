@@ -102,7 +102,7 @@ fn fresh_cookie(entry: Option<&Entry>, now: Instant) -> Option<String> {
 pub(super) async fn fetch_cookie(client: &Client) -> Result<String> {
     tokio::time::timeout(VISITOR_TIMEOUT, fetch_cookie_inner(client))
         .await
-        .map_err(|_| Error::Network("微博訪客驗證逾時".into()))?
+        .map_err(|_| Error::Network(crate::i18n::t("platform.weibo.visitor_timeout").into()))?
 }
 
 async fn fetch_cookie_inner(client: &Client) -> Result<String> {
@@ -119,10 +119,20 @@ async fn fetch_cookie_inner(client: &Client) -> Result<String> {
         .body(body)
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "微博訪客驗證逾時", "無法連線微博"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.weibo.visitor_timeout"),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Weibo),
+            )
+        })?;
     map_status(response.status())?;
     let bytes = read_body_limited(response, MAX_VISITOR_BYTES, |error| {
-        map_network_error(error, "微博訪客驗證逾時", "無法連線微博")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.weibo.visitor_timeout"),
+            &crate::platforms::util::err_connect_failed(crate::PlatformId::Weibo),
+        )
     })
     .await?;
     let value = jsonp_value(&bytes)?;
@@ -152,11 +162,21 @@ async fn fetch_cookie_inner(client: &Client) -> Result<String> {
         .header(USER_AGENT, USER_AGENT_VALUE)
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "微博訪客驗證逾時", "無法連線微博"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.weibo.visitor_timeout"),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Weibo),
+            )
+        })?;
     map_status(response.status())?;
     let (set_sub, set_subp) = set_cookies(&response);
     let bytes = read_body_limited(response, MAX_VISITOR_BYTES, |error| {
-        map_network_error(error, "微博訪客驗證逾時", "無法連線微博")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.weibo.visitor_timeout"),
+            &crate::platforms::util::err_connect_failed(crate::PlatformId::Weibo),
+        )
     })
     .await?;
     let value = jsonp_value(&bytes)?;
@@ -211,7 +231,7 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         status if status.as_u16() == 418 => Err(Error::RateLimited),
         status if status.is_redirection() => Err(Error::UpstreamChanged),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }
 

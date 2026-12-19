@@ -29,10 +29,10 @@ pub fn platforms(check: bool) -> Result<()> {
         .bilibili()
         .is_some_and(|b| b.credential_status() == CredentialStatus::Absent)
     {
-        ui::note("選用：設定 BILIBILI_COOKIE 或執行 `mogu auth login bilibili` 以取得更高畫質");
+        ui::note(mogu::t("cli.platforms.bilibili_hint"));
     }
     if kit.weixin_channels().is_none() {
-        ui::note("請設定 YUANBAO_COOKIE 或執行 `mogu auth login weixin_channels`");
+        ui::note(mogu::t("cli.platforms.weixin_hint"));
     }
     if check {
         print_health()?;
@@ -42,13 +42,17 @@ pub fn platforms(check: bool) -> Result<()> {
 
 pub async fn doctor() -> Result<()> {
     let kit = build_kit()?;
-    println!("mogu 系統診斷");
-    println!("已註冊平台：{}", kit.platforms().len());
+    println!("{}", mogu::t("cli.doctor.header"));
+    let count = kit.platforms().len().to_string();
+    println!(
+        "{}",
+        mogu::tf("cli.doctor.registered_count", &[("count", &count)])
+    );
     for platform in kit.platforms() {
         ui::platform_row(
             platform.platform_id().as_str(),
             platform.display_name(),
-            "已註冊",
+            mogu::t("cli.doctor.registered"),
         );
     }
     print_health()?;
@@ -78,8 +82,12 @@ pub fn completions(shell: Shell) -> Result<()> {
 
 pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&str>) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
-    let spec = platform_auth_spec(platform)
-        .ok_or_else(|| Error::Config(format!("平台 {} 目前無需登入憑證", platform.as_str())))?;
+    let spec = platform_auth_spec(platform).ok_or_else(|| {
+        Error::Config(mogu::tf(
+            "cli.auth.not_required",
+            &[("platform", platform.as_str())],
+        ))
+    })?;
 
     if !force_bridge && spec.qr_mode == QrLoginMode::Native {
         match platform {
@@ -89,9 +97,9 @@ pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&st
         }
     }
 
-    ui::note(format!(
-        "啟動 {} 本機一次性 QR Code 橋接登入…",
-        platform.display_name()
+    ui::note(mogu::tf(
+        "cli.auth.bridge_starting",
+        &[("platform", platform.display_name())],
     ));
     let _cookie = qr_bridge::run_local_qr_bridge(spec, bind, move |credential| {
         config::save_platform_cookie(platform, credential.as_str()).map(|_| ())
@@ -99,34 +107,57 @@ pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&st
     .await?;
     let env_key = spec.env_var;
     let path = config::env_local_path();
-    ui::ok("login", format!("已儲存 {env_key} 至 {}", path.display()));
-    ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");
+    ui::ok(
+        mogu::t("cli.action.login"),
+        mogu::tf(
+            "cli.auth.env_local_saved",
+            &[("env_key", env_key), ("path", &path.display().to_string())],
+        ),
+    );
+    ui::note(mogu::t("cli.auth.env_local_autoload"));
     Ok(())
 }
 
 pub fn auth_set(platform_raw: &str) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
-    let spec = platform_auth_spec(platform)
-        .ok_or_else(|| Error::Config(format!("平台 {} 目前無需登入憑證", platform.as_str())))?;
-    ui::note(spec.cookie_guide);
-    let raw = rpassword::prompt_password(format!(
-        "請輸入 {} Cookie（輸入內容已隱藏，支援 Header 或 JSON）：",
-        platform.display_name()
+    let spec = platform_auth_spec(platform).ok_or_else(|| {
+        Error::Config(mogu::tf(
+            "cli.auth.not_required",
+            &[("platform", platform.as_str())],
+        ))
+    })?;
+    ui::note(spec.cookie_guide());
+    let raw = rpassword::prompt_password(mogu::tf(
+        "cli.auth.cookie_prompt",
+        &[("platform", platform.display_name())],
     ))
-    .map_err(|error| Error::Terminal(format!("無法讀取終端機輸入：{error}")))?;
+    .map_err(|error| {
+        Error::Terminal(mogu::tf(
+            "cli.auth.read_input_failed",
+            &[("error", &error.to_string())],
+        ))
+    })?;
     let credential = CookieCredential::parse_flexible(&raw)?;
     if assess_cookie_for_platform(platform, Some(credential.as_str()))
         == CredentialStatus::Incomplete
     {
-        return Err(Error::Config(format!(
-            "{} Cookie 缺少必要欄位（{}）",
-            platform.display_name(),
-            spec.cookie_guide
+        return Err(Error::Config(mogu::tf(
+            "cli.auth.cookie_missing_fields",
+            &[
+                ("platform", platform.display_name()),
+                ("guide", spec.cookie_guide()),
+            ],
         )));
     }
     let env_key = config::save_platform_cookie(platform, credential.as_str())?;
     let path = config::env_local_path();
-    ui::ok("auth", format!("已儲存 {env_key} 至 {}", path.display()));
+    ui::ok(
+        "auth",
+        mogu::tf(
+            "cli.auth.env_local_saved",
+            &[("env_key", env_key), ("path", &path.display().to_string())],
+        ),
+    );
     Ok(())
 }
 
@@ -134,9 +165,15 @@ pub fn auth_logout(platform_raw: &str) -> Result<()> {
     let platform = parse_platform_id(platform_raw)?;
     let (env_key, removed) = config::clear_platform_cookie(platform)?;
     if removed {
-        ui::ok("logout", format!("已從 .env.local 移除 {env_key}"));
+        ui::ok(
+            mogu::t("cli.action.logout"),
+            mogu::tf("cli.auth.env_local_removed", &[("env_key", env_key)]),
+        );
     } else {
-        ui::note(format!(".env.local 中沒有 {env_key}"));
+        ui::note(mogu::tf(
+            "cli.auth.env_local_missing",
+            &[("env_key", env_key)],
+        ));
     }
     Ok(())
 }
@@ -155,32 +192,74 @@ pub fn auth_status(platform_raw: Option<&str>) -> Result<()> {
 
 fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
     let Some(spec) = platform_auth_spec(platform) else {
-        ui::note(format!("{} 無需登入憑證", platform.as_str()));
+        ui::note(mogu::tf(
+            "cli.auth.not_required_short",
+            &[("platform", platform.as_str())],
+        ));
         return Ok(());
     };
     let cookie = config::load_platform_cookie(platform)?;
     let mode_label = match spec.qr_mode {
-        QrLoginMode::Native => "原生 QR Code 登入",
-        QrLoginMode::BridgeOnly => "本機 QR Code 橋接",
+        QrLoginMode::Native => mogu::t("cli.auth.mode_native"),
+        QrLoginMode::BridgeOnly => mogu::t("cli.auth.mode_bridge"),
     };
     match assess_cookie_for_platform(platform, cookie.as_deref()) {
         CredentialStatus::Present => ui::ok(
             platform.as_str(),
-            format!(
-                "已設定 {}（格式正常；未經網路驗證，支援{mode_label}）",
-                spec.env_var
+            mogu::tf(
+                "cli.auth.status_present",
+                &[("env_key", spec.env_var), ("mode", mode_label)],
             ),
         ),
         CredentialStatus::Incomplete => ui::err(
             platform.as_str(),
-            format!("{} 格式不完整（{}）", spec.env_var, spec.cookie_guide),
+            mogu::tf(
+                "cli.auth.status_incomplete",
+                &[("env_key", spec.env_var), ("guide", spec.cookie_guide())],
+            ),
         ),
-        CredentialStatus::Absent => ui::note(format!(
-            "{} 未登入（可執行：mogu auth login {}）",
-            platform.as_str(),
-            platform.as_str()
+        CredentialStatus::Absent => ui::note(mogu::tf(
+            "cli.auth.not_logged_in",
+            &[("platform", platform.as_str())],
         )),
     }
+    Ok(())
+}
+
+pub fn set_lang(lang: Option<&str>, clear: bool) -> Result<()> {
+    let store = ProxyStore::default_store();
+    if clear {
+        if lang.is_some() {
+            return Err(Error::Config(mogu::t("cli.lang.clear_with_value").into()));
+        }
+        if store.clear_lang()? {
+            ui::ok("lang", mogu::t("cli.lang.cleared"));
+        } else {
+            ui::note(mogu::t("cli.lang.not_set"));
+        }
+        return Ok(());
+    }
+    let Some(raw) = lang else {
+        let current = mogu::current_locale();
+        ui::ok(
+            "lang",
+            mogu::tf(
+                "cli.lang.current",
+                &[("code", current.code()), ("name", current.native_name())],
+            ),
+        );
+        return Ok(());
+    };
+    let locale = config::parse_locale(raw)?;
+    store.set_lang(locale)?;
+    mogu::set_locale(locale);
+    ui::ok(
+        "lang",
+        mogu::tf(
+            "cli.lang.set_ok",
+            &[("code", locale.code()), ("name", locale.native_name())],
+        ),
+    );
     Ok(())
 }
 
@@ -195,29 +274,41 @@ pub fn set_proxy(
     let label = proxy_target_label(target);
     if clear {
         if proxy.is_some() {
-            return Err(Error::Config("清除代理時不需要提供代理位址".into()));
+            return Err(Error::Config(mogu::t("cli.proxy.clear_with_url").into()));
         }
         if store.clear_proxy(platform, target)? {
-            ui::ok("proxy", format!("已清除 {} 的{label}", platform.as_str()));
+            ui::ok(
+                "proxy",
+                mogu::tf(
+                    "cli.proxy.cleared",
+                    &[("platform", platform.as_str()), ("target", label)],
+                ),
+            );
         } else {
-            ui::note(format!("{} 尚未設定{label}", platform.as_str()));
+            ui::note(mogu::tf(
+                "cli.proxy.not_set",
+                &[("platform", platform.as_str()), ("target", label)],
+            ));
         }
         return Ok(());
     }
     let raw = proxy.ok_or_else(|| {
-        Error::Config(format!(
-            "缺少代理位址，範例：mogu set proxy {} http://127.0.0.1:7890",
-            platform.as_str()
+        Error::Config(mogu::tf(
+            "cli.proxy.missing_url",
+            &[("platform", platform.as_str())],
         ))
     })?;
     let saved = store.set_proxy(platform, raw, target)?;
     ui::ok(
         "proxy",
-        format!(
-            "已設定 {} 的{label}：{}://{}",
-            platform.as_str(),
-            saved.scheme(),
-            saved.host_str().unwrap_or("-")
+        mogu::tf(
+            "cli.proxy.set_ok",
+            &[
+                ("platform", platform.as_str()),
+                ("target", label),
+                ("scheme", saved.scheme()),
+                ("host", saved.host_str().unwrap_or("-")),
+            ],
         ),
     );
     Ok(())
@@ -292,13 +383,24 @@ pub fn set_show(platform_raw: &str, json: bool, pretty: bool) -> Result<()> {
     );
     ui::ok(
         "parse_proxy",
-        row["parse_proxy"].as_str().unwrap_or("未設定"),
+        row["parse_proxy"]
+            .as_str()
+            .unwrap_or_else(|| mogu::t("cli.show.not_set")),
     );
     ui::ok(
         "download_proxy",
-        row["download_proxy"].as_str().unwrap_or("未設定"),
+        row["download_proxy"]
+            .as_str()
+            .unwrap_or_else(|| mogu::t("cli.show.not_set")),
     );
-    ui::ok("cookie", if has_cookie { "已儲存" } else { "未儲存" });
+    ui::ok(
+        "cookie",
+        if has_cookie {
+            mogu::t("cli.show.saved")
+        } else {
+            mogu::t("cli.show.not_saved")
+        },
+    );
     Ok(())
 }
 
@@ -315,9 +417,9 @@ fn redact_proxy_display(raw: &str) -> String {
 
 fn proxy_target_label(target: ProxyTarget) -> &'static str {
     match target {
-        ProxyTarget::Parse => "解析代理",
-        ProxyTarget::Download => "下載代理",
-        ProxyTarget::All => "解析與下載代理",
+        ProxyTarget::Parse => mogu::t("cli.proxy.target_parse"),
+        ProxyTarget::Download => mogu::t("cli.proxy.target_download"),
+        ProxyTarget::All => mogu::t("cli.proxy.target_all"),
     }
 }
 
@@ -329,7 +431,10 @@ fn parse_platform_id(raw: &str) -> Result<PlatformId> {
             .map(|id| id.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        Error::Config(format!("未知的平台：{raw}（可用：{available}）"))
+        Error::Config(mogu::tf(
+            "cli.platforms.unknown",
+            &[("raw", raw), ("available", &available)],
+        ))
     })
 }
 
@@ -346,16 +451,16 @@ async fn print_external_tools() {
                 let first_line = String::from_utf8_lossy(&output.stdout)
                     .lines()
                     .next()
-                    .unwrap_or("可用")
+                    .unwrap_or_else(|| mogu::t("cli.doctor.tool_available"))
                     .trim()
                     .to_owned();
                 ui::ok(tool, first_line);
             }
             Err(_) => {
-                ui::note(format!("{tool} 版本檢查逾時"));
+                ui::note(mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)]));
             }
             _ => {
-                ui::note(format!("在 PATH 中找不到 {tool}"));
+                ui::note(mogu::tf("cli.doctor.tool_missing", &[("tool", tool)]));
             }
         }
     }
@@ -376,12 +481,12 @@ pub async fn weixin_login() -> Result<()> {
         .as_deref()
         .map(mogu::validate_proxy_url)
         .transpose()?;
-    ui::note("正在請求元寶微信 QR Code 登入…");
+    ui::note(mogu::t("cli.auth.weixin_requesting"));
     let session = weixin_channels::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
     qr::print_yuanbao_qr(&session);
 
-    ui::note("請開啟微信 → 掃描 QR Code → 確認登入");
-    ui::note("等待掃描（逾時 180 秒）…");
+    ui::note(mogu::t("cli.auth.weixin_open_app"));
+    ui::note(mogu::t("cli.auth.waiting_scan"));
     let cookie = weixin_channels::wait_web_qr_login(
         &session,
         Duration::from_secs(1),
@@ -391,19 +496,34 @@ pub async fn weixin_login() -> Result<()> {
     config::save_yuanbao_cookie(cookie.as_str())?;
     let path = config::env_local_path();
     ui::ok(
-        "登入",
-        format!("已儲存 YUANBAO_COOKIE 至 {}", path.display()),
+        mogu::t("cli.action.login"),
+        mogu::tf(
+            "cli.auth.env_local_saved",
+            &[
+                ("env_key", "YUANBAO_COOKIE"),
+                ("path", &path.display().to_string()),
+            ],
+        ),
     );
-    ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");
+    ui::note(mogu::t("cli.auth.env_local_autoload"));
     Ok(())
 }
 
 pub fn weixin_logout() -> Result<()> {
     let removed = config::clear_yuanbao_cookie()?;
     if removed {
-        ui::ok("登出", "已從 .env.local 移除 YUANBAO_COOKIE");
+        ui::ok(
+            mogu::t("cli.action.logout"),
+            mogu::tf(
+                "cli.auth.env_local_removed",
+                &[("env_key", "YUANBAO_COOKIE")],
+            ),
+        );
     } else {
-        ui::note(".env.local 中沒有 YUANBAO_COOKIE");
+        ui::note(mogu::tf(
+            "cli.auth.env_local_missing",
+            &[("env_key", "YUANBAO_COOKIE")],
+        ));
     }
     Ok(())
 }
@@ -420,13 +540,13 @@ pub async fn bilibili_login() -> Result<()> {
         .as_deref()
         .map(mogu::validate_proxy_url)
         .transpose()?;
-    ui::note("正在請求嗶哩嗶哩 QR Code 登入…");
+    ui::note(mogu::t("cli.auth.bilibili_requesting"));
     let session = mogu::bilibili::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
 
     qr::print_qr_or_url(&session.url);
 
-    ui::note("請開啟嗶哩嗶哩 App → 掃描 QR Code → 確認登入");
-    ui::note("等待掃描（逾時 180 秒）…");
+    ui::note(mogu::t("cli.auth.bilibili_open_app"));
+    ui::note(mogu::t("cli.auth.waiting_scan"));
 
     let cookie = mogu::bilibili::wait_web_qr_login_with_proxy(
         &session.qrcode_key,
@@ -439,19 +559,34 @@ pub async fn bilibili_login() -> Result<()> {
     config::save_bilibili_cookie(cookie.as_str())?;
     let path = config::env_local_path();
     ui::ok(
-        "登入",
-        format!("已儲存 BILIBILI_COOKIE 至 {}", path.display()),
+        mogu::t("cli.action.login"),
+        mogu::tf(
+            "cli.auth.env_local_saved",
+            &[
+                ("env_key", "BILIBILI_COOKIE"),
+                ("path", &path.display().to_string()),
+            ],
+        ),
     );
-    ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");
+    ui::note(mogu::t("cli.auth.env_local_autoload"));
     Ok(())
 }
 
 pub fn bilibili_logout() -> Result<()> {
     let removed = config::clear_bilibili_cookie()?;
     if removed {
-        ui::ok("登出", "已從 .env.local 移除 BILIBILI_COOKIE");
+        ui::ok(
+            mogu::t("cli.action.logout"),
+            mogu::tf(
+                "cli.auth.env_local_removed",
+                &[("env_key", "BILIBILI_COOKIE")],
+            ),
+        );
     } else {
-        ui::note(".env.local 中沒有 BILIBILI_COOKIE");
+        ui::note(mogu::tf(
+            "cli.auth.env_local_missing",
+            &[("env_key", "BILIBILI_COOKIE")],
+        ));
     }
     Ok(())
 }

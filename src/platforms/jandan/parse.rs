@@ -151,7 +151,7 @@ fn article_body(container: ElementRef<'_>, base_url: &Url) -> Result<(Option<Str
                 if !images.iter().any(|existing| existing == &url) {
                     images.push(url.clone());
                 }
-                Some(format!("![圖片]({url})").into())
+                Some(format!("![{}]({url})", crate::i18n::t("markdown.image_alt")).into())
             },
         )
         .build();

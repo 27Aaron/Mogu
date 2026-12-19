@@ -56,7 +56,7 @@ impl ZhihuResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("ZHIHU_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("ZHIHU_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -65,7 +65,7 @@ impl ZhihuResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化知乎 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Zhihu),
         )?;
         Ok(Self {
             client,
@@ -88,7 +88,12 @@ impl ZhihuResolver {
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         let url = extract_share_url(url.as_str())?;
-        resolve_with_timeout(self.timeout, self.resolve_normalized(&url), "知乎解析逾時").await
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_normalized(&url),
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Zhihu),
+        )
+        .await
     }
 
     async fn resolve_normalized(&self, url: &Url) -> Result<ResolvedPost> {
@@ -229,7 +234,13 @@ impl ZhihuResolver {
             .header(COOKIE, cookie)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "知乎請求逾時", "知乎請求失敗"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Zhihu),
+                    &crate::platforms::util::err_request_failed(crate::PlatformId::Zhihu),
+                )
+            })?;
         Self::decode_api_response(response).await
     }
 
@@ -240,14 +251,24 @@ impl ZhihuResolver {
             .header(USER_AGENT, EDGE_UA)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "知乎日報請求逾時", "知乎日報請求失敗"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    crate::i18n::t("platform.zhihu.daily_request_timeout"),
+                    crate::i18n::t("platform.zhihu.daily_request_failed"),
+                )
+            })?;
         Self::decode_api_response(response).await
     }
 
     async fn decode_api_response(response: reqwest::Response) -> Result<Value> {
         let status = response.status();
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "讀取知乎回應逾時", "讀取知乎回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Zhihu),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Zhihu),
+            )
         })
         .await?;
         if let Ok(payload) = serde_json::from_slice::<Value>(&bytes) {
@@ -271,10 +292,10 @@ impl ZhihuResolver {
             StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::LoginRequired),
             StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-            _ => Err(Error::Network(format!(
-                "知乎 API 回傳 HTTP {}",
-                status.as_u16()
-            ))),
+            _ => Err(crate::platforms::util::err_api_http(
+                crate::PlatformId::Zhihu,
+                status.as_u16(),
+            )),
         }
     }
 }

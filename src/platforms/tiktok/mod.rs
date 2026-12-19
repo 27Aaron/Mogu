@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Tiktok,
-    "videos and photo slideshows (HTML rehydration + yt-dlp fallback; optional cookie)",
+    "platform.capability.tiktok",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

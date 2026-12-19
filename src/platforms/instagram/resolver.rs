@@ -61,7 +61,7 @@ impl InstagramResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("INSTAGRAM_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("INSTAGRAM_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -73,7 +73,7 @@ impl InstagramResolver {
             timeout,
             options.proxy.as_ref(),
             false,
-            "無法初始化 Instagram TLS 用戶端",
+            &crate::platforms::util::err_tls_init(PlatformId::Instagram),
         )?;
         Ok(Self {
             client,
@@ -100,7 +100,7 @@ impl InstagramResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "Instagram 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(PlatformId::Instagram),
         )
         .await
     }
@@ -181,7 +181,9 @@ impl InstagramResolver {
             .header(header::COOKIE, cookie.as_str())
             .send()
             .await
-            .map_err(|_| Error::Network("Instagram v1 API 請求失敗".into()))?;
+            .map_err(|_| {
+                Error::Network(crate::i18n::t("platform.instagram.v1_request_failed").into())
+            })?;
         if response.status().is_redirection() {
             return Err(Error::LoginRequired);
         }
@@ -189,16 +191,17 @@ impl InstagramResolver {
             return Err(Error::RateLimited);
         }
         if !response.status().is_success() {
-            return Err(Error::Network(format!(
-                "Instagram v1 API 回傳 HTTP {}",
-                response.status().as_u16()
+            let code = response.status().as_u16().to_string();
+            return Err(Error::Network(crate::i18n::tf(
+                "platform.instagram.v1_http",
+                &[("status", &code)],
             )));
         }
         let bytes = read_wreq_body_limited(
             response,
             MAX_BODY_BYTES,
-            "讀取 Instagram 回應逾時",
-            "讀取 Instagram 回應失敗",
+            &crate::platforms::util::err_read_timeout(PlatformId::Instagram),
+            &crate::platforms::util::err_read_failed(PlatformId::Instagram),
         )
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -214,16 +217,14 @@ impl InstagramResolver {
         shortcode: &str,
         media_id: &str,
     ) -> Result<ResolvedPost> {
-        let home = self
-            .client
-            .get(HOME_URL)
-            .send()
-            .await
-            .map_err(|_| Error::Network("Instagram 首頁請求失敗".into()))?;
+        let home = self.client.get(HOME_URL).send().await.map_err(|_| {
+            Error::Network(crate::i18n::t("platform.instagram.home_request_failed").into())
+        })?;
         if !home.status().is_success() {
-            return Err(Error::Network(format!(
-                "Instagram 首頁 HTTP {}",
-                home.status().as_u16()
+            let code = home.status().as_u16().to_string();
+            return Err(Error::Network(crate::i18n::tf(
+                "platform.instagram.home_http",
+                &[("status", &code)],
             )));
         }
         let mut csrf = String::new();
@@ -246,8 +247,8 @@ impl InstagramResolver {
         let home_bytes = read_wreq_body_limited(
             home,
             MAX_BODY_BYTES,
-            "讀取 Instagram 首頁逾時",
-            "讀取 Instagram 首頁失敗",
+            crate::i18n::t("platform.instagram.home_read_timeout"),
+            crate::i18n::t("platform.instagram.home_read_failed"),
         )
         .await?;
         let home_html = String::from_utf8_lossy(&home_bytes);
@@ -296,25 +297,25 @@ impl InstagramResolver {
         if !session_cookies.is_empty() {
             post_req = post_req.header(header::COOKIE, session_cookies.join("; "));
         }
-        let response = post_req
-            .form(&form)
-            .send()
-            .await
-            .map_err(|_| Error::Network("Instagram GraphQL 請求失敗".into()))?;
+        let response = post_req.form(&form).send().await.map_err(|_| {
+            Error::Network(crate::platforms::util::err_graphql_request_failed(
+                PlatformId::Instagram,
+            ))
+        })?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             return Err(Error::RateLimited);
         }
         if !response.status().is_success() {
-            return Err(Error::Network(format!(
-                "Instagram GraphQL HTTP {}",
-                response.status().as_u16()
-            )));
+            return Err(crate::platforms::util::err_graphql_http(
+                PlatformId::Instagram,
+                response.status().as_u16(),
+            ));
         }
         let bytes = read_wreq_body_limited(
             response,
             MAX_BODY_BYTES,
-            "讀取 Instagram GraphQL 回應逾時",
-            "讀取 Instagram GraphQL 回應失敗",
+            &crate::platforms::util::err_graphql_read_timeout(PlatformId::Instagram),
+            &crate::platforms::util::err_graphql_read_failed(PlatformId::Instagram),
         )
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -344,8 +345,8 @@ impl InstagramResolver {
             let Ok(bytes) = read_wreq_body_limited(
                 response,
                 MAX_BODY_BYTES,
-                "讀取 Instagram Embed 逾時",
-                "讀取 Instagram Embed 失敗",
+                crate::i18n::t("platform.instagram.embed_read_timeout"),
+                crate::i18n::t("platform.instagram.embed_read_failed"),
             )
             .await
             else {
@@ -381,8 +382,8 @@ impl InstagramResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_instagram_host(&current) {
-                return Err(Error::Network(
-                    "Instagram 分享連結重新導向至未允許的主機".into(),
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    PlatformId::Instagram,
                 ));
             }
             let response = self
@@ -390,7 +391,11 @@ impl InstagramResolver {
                 .get(current.as_str())
                 .send()
                 .await
-                .map_err(|_| Error::Network("Instagram 分享連結請求失敗".into()))?;
+                .map_err(|_| {
+                    Error::Network(crate::platforms::util::err_short_url_request_failed(
+                        PlatformId::Instagram,
+                    ))
+                })?;
             if !response.status().is_redirection() {
                 if extract_shortcode(&current).is_some() {
                     return Ok(current);
@@ -407,15 +412,17 @@ impl InstagramResolver {
                 let _ = current.set_scheme("https");
             }
             if !is_allowed_instagram_host(&current) {
-                return Err(Error::Network(
-                    "Instagram 分享連結重新導向至未允許的主機".into(),
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    PlatformId::Instagram,
                 ));
             }
             if extract_shortcode(&current).is_some() {
                 return Ok(current);
             }
         }
-        Err(Error::Network("Instagram 分享連結重新導向次數過多".into()))
+        Err(crate::platforms::util::err_redirect_too_many(
+            PlatformId::Instagram,
+        ))
     }
 }
 

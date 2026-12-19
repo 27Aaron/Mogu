@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Medium,
-    "articles with Markdown conversion and images (browser TLS emulation; no login)",
+    "platform.capability.medium",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

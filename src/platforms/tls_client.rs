@@ -26,8 +26,8 @@ pub(crate) fn browser_tls_client(
         .timeout(timeout)
         .cookie_store(enable_cookie_store);
     if let Some(proxy_url) = proxy {
-        let parsed =
-            Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址無效".into()))?;
+        let parsed = Proxy::all(proxy_url.as_str())
+            .map_err(|_| Error::Config(crate::i18n::t("platform.err.proxy_invalid").into()))?;
         builder = builder.proxy(parsed);
     } else {
         builder = builder.no_proxy();

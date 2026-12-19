@@ -172,7 +172,8 @@ async fn ensure_device(
 }
 
 async fn register_device(transport: &dyn Transport) -> Result<MobileDevice> {
-    let mut last_error = Error::Network("註冊抖音移動端裝置失敗".into());
+    let mut last_error =
+        Error::Network(crate::i18n::t("platform.douyin.device_register_failed").into());
     for _ in 0..MAX_REGISTER_ATTEMPTS {
         for host in REGISTER_HOSTS {
             let mut params = common_params();
@@ -338,13 +339,20 @@ async fn send_json(
     if let Some(body) = body {
         request = request.body(body);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| map_network_error(&error, "抖音請求逾時", "抖音網路請求失敗"))?;
+    let response = request.send().await.map_err(|error| {
+        map_network_error(
+            &error,
+            &crate::platforms::util::err_request_timeout(crate::PlatformId::Douyin),
+            &crate::platforms::util::err_request_failed(crate::PlatformId::Douyin),
+        )
+    })?;
     map_status(response.status())?;
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
+        map_network_error(
+            error,
+            &crate::platforms::util::err_request_timeout(crate::PlatformId::Douyin),
+            &crate::platforms::util::err_request_failed(crate::PlatformId::Douyin),
+        )
     })
     .await?;
     if bytes.is_empty() {
@@ -365,13 +373,21 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::NOT_FOUND => Err(Error::NotFound),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::UpstreamChanged),
         status if status.is_success() => Ok(()),
-        status => Err(Error::Network(format!("抖音介面 HTTP {}", status.as_u16()))),
+        status => {
+            let code = status.as_u16().to_string();
+            Err(Error::Network(crate::i18n::tf(
+                "platform.douyin.api_http",
+                &[("status", &code)],
+            )))
+        }
     }
 }
 
 fn api_url(host: &str, path: &str, query: &str) -> Result<Url> {
     if !is_allowed_api_host(host) {
-        return Err(Error::Network("抖音介面主機未允許".into()));
+        return Err(Error::Network(
+            crate::i18n::t("platform.douyin.api_host_disallowed").into(),
+        ));
     }
     Url::parse(&format!("https://{host}{path}?{query}")).map_err(|_| Error::UpstreamChanged)
 }

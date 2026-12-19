@@ -41,19 +41,21 @@ pub struct MediaProbe {
 /// Probes a local media file with file-only `ffprobe` access.
 pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
     let path = path.as_ref();
-    let metadata = tokio::fs::metadata(path)
-        .await
-        .map_err(|_| Error::InvalidMedia("媒體檔案無法讀取".to_owned()))?;
+    let metadata = tokio::fs::metadata(path).await.map_err(|_| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.file_unreadable").to_owned())
+    })?;
     if !metadata.is_file() || metadata.len() == 0 {
-        return Err(Error::InvalidMedia("媒體檔案為空或不是普通檔案".to_owned()));
+        return Err(Error::InvalidMedia(
+            crate::i18n::t("media.probe.empty_or_not_regular").to_owned(),
+        ));
     }
 
-    let canonical_input = tokio::fs::canonicalize(path)
-        .await
-        .map_err(|_| Error::InvalidMedia("媒體檔案無法讀取".to_owned()))?;
+    let canonical_input = tokio::fs::canonicalize(path).await.map_err(|_| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.file_unreadable").to_owned())
+    })?;
     let ffprobe_path = tokio::task::spawn_blocking(resolve_ffprobe_from_environment)
         .await
-        .map_err(|_| Error::Config("解析 ffprobe 路徑任務失敗".to_owned()))??;
+        .map_err(|_| Error::Config(crate::i18n::t("media.probe.path_task_failed").to_owned()))??;
     let mut command = Command::new(ffprobe_path);
     command
         .kill_on_drop(true)
@@ -84,19 +86,20 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
 
     let mut child = match command.spawn() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Error::Config("未找到 ffprobe 可執行檔案".to_owned()));
+            return Err(Error::Config(
+                crate::i18n::t("media.probe.not_found").to_owned(),
+            ));
         }
         Err(_) => {
             return Err(Error::Config(
-                "無法啟動 ffprobe，請檢查執行權限和行程資源限制".to_owned(),
+                crate::i18n::t("media.probe.spawn_failed").to_owned(),
             ));
         }
         Ok(child) => child,
     };
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| Error::InvalidMedia("無法讀取 ffprobe 輸出".to_owned()))?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.output_unreadable").to_owned())
+    })?;
 
     let probe_result = timeout(FFPROBE_TIMEOUT, async {
         let mut json = Vec::new();
@@ -104,16 +107,19 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
             .take((MAX_PROBE_JSON_BYTES + 1) as u64)
             .read_to_end(&mut json)
             .await
-            .map_err(|_| Error::InvalidMedia("無法讀取 ffprobe 輸出".to_owned()))?;
+            .map_err(|_| {
+                Error::InvalidMedia(crate::i18n::t("media.probe.output_unreadable").to_owned())
+            })?;
         if json.len() > MAX_PROBE_JSON_BYTES {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return Err(Error::InvalidMedia("ffprobe 回傳的資料異常過大".to_owned()));
+            return Err(Error::InvalidMedia(
+                crate::i18n::t("media.probe.output_too_large").to_owned(),
+            ));
         }
-        let status = child
-            .wait()
-            .await
-            .map_err(|_| Error::InvalidMedia("無法等待 ffprobe".to_owned()))?;
+        let status = child.wait().await.map_err(|_| {
+            Error::InvalidMedia(crate::i18n::t("media.probe.wait_failed").to_owned())
+        })?;
         Ok((status, json))
     })
     .await;
@@ -123,7 +129,9 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
             // Reap timed-out children immediately.
             let _ = child.kill().await;
             let _ = child.wait().await;
-            return Err(Error::InvalidMedia("ffprobe 執行逾時".to_owned()));
+            return Err(Error::InvalidMedia(
+                crate::i18n::t("media.probe.timeout").to_owned(),
+            ));
         }
         Ok(result) => result?,
     };
@@ -132,8 +140,9 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
         let code = status
             .code()
             .map_or_else(|| "signal".to_owned(), |code| code.to_string());
-        return Err(Error::InvalidMedia(format!(
-            "ffprobe 檢查失敗（退出狀態 {code}）"
+        return Err(Error::InvalidMedia(crate::i18n::tf(
+            "media.probe.exit_failed",
+            &[("code", &code)],
         )));
     }
     parse_probe_json(&json)
@@ -204,9 +213,7 @@ fn resolve_ffprobe_path(
     ffprobe_candidates(search_path)
         .into_iter()
         .find_map(|candidate| canonical_executable(&candidate))
-        .ok_or_else(|| {
-            Error::Config("未找到安全的 ffprobe 可執行檔案，請設定絕對路徑 FFPROBE_PATH".to_owned())
-        })
+        .ok_or_else(|| Error::Config(crate::i18n::t("media.probe.no_safe_binary").to_owned()))
 }
 
 fn ffprobe_candidates(search_path: Option<&OsStr>) -> Vec<PathBuf> {
@@ -284,7 +291,7 @@ fn executable_path_is_trusted(_path: &Path, _metadata: &fs::Metadata) -> bool {
 }
 
 fn invalid_configured_ffprobe() -> Error {
-    Error::Config("FFPROBE_PATH 必須是指向普通可執行檔案的絕對路徑".to_owned())
+    Error::Config(crate::i18n::t("media.probe.invalid_path").to_owned())
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,18 +354,17 @@ struct ProbeFormat {
 
 fn parse_probe_json(json: &[u8]) -> Result<MediaProbe> {
     let document: ProbeDocument = serde_json::from_slice(json)
-        .map_err(|_| Error::InvalidMedia("ffprobe 回傳了無效 JSON".to_owned()))?;
+        .map_err(|_| Error::InvalidMedia(crate::i18n::t("media.probe.invalid_json").to_owned()))?;
 
-    let video = choose_video_stream(&document.streams)
-        .ok_or_else(|| Error::InvalidMedia("檔案中沒有影片流".to_owned()))?;
-    let coded_width = video
-        .width
-        .filter(|value| *value > 0)
-        .ok_or_else(|| Error::InvalidMedia("影片寬度無效".to_owned()))?;
-    let coded_height = video
-        .height
-        .filter(|value| *value > 0)
-        .ok_or_else(|| Error::InvalidMedia("影片高度無效".to_owned()))?;
+    let video = choose_video_stream(&document.streams).ok_or_else(|| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.no_video_stream").to_owned())
+    })?;
+    let coded_width = video.width.filter(|value| *value > 0).ok_or_else(|| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.invalid_width").to_owned())
+    })?;
+    let coded_height = video.height.filter(|value| *value > 0).ok_or_else(|| {
+        Error::InvalidMedia(crate::i18n::t("media.probe.invalid_height").to_owned())
+    })?;
     let (width, height) = visible_dimensions(video, coded_width, coded_height);
 
     let duration_seconds = parse_duration(video.duration.as_ref()).or_else(|| {

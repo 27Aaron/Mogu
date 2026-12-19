@@ -132,24 +132,24 @@ fn source_cols(source: &MediaSource) -> SourceCols {
 /// Aligns headers and data to shared column widths.
 fn header_cols(show_dims: bool, show_rate: bool, show_size: bool, show_kind: bool) -> SourceCols {
     SourceCols {
-        label: "畫質".into(),
+        label: mogu::t("picker.col.quality").into(),
         dims: if show_dims {
-            "解析度".into()
+            mogu::t("picker.col.resolution").into()
         } else {
             String::new()
         },
         rate: if show_rate {
-            "位元率".into()
+            mogu::t("picker.col.bitrate").into()
         } else {
             String::new()
         },
         size: if show_size {
-            "大小".into()
+            mogu::t("picker.col.size").into()
         } else {
             String::new()
         },
         kind: if show_kind {
-            "類型".into()
+            mogu::t("picker.col.kind").into()
         } else {
             String::new()
         },
@@ -268,8 +268,12 @@ enum Outcome {
 }
 
 fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -> Result<Outcome> {
-    let _raw =
-        RawMode::enter().map_err(|e| Error::Terminal(format!("無法進入終端機原始模式: {e}")))?;
+    let _raw = RawMode::enter().map_err(|e| {
+        Error::Terminal(mogu::tf(
+            "picker.err.raw_mode_failed",
+            &[("error", &e.to_string())],
+        ))
+    })?;
     let lines = options.len() + 2 + usize::from(column_header.is_some());
     draw(&mode, options, column_header)?;
 
@@ -279,7 +283,12 @@ fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -
         let n = match stdin.read(&mut buf) {
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(Error::Terminal(format!("讀取鍵盤失敗: {error}"))),
+            Err(error) => {
+                return Err(Error::Terminal(mogu::tf(
+                    "picker.err.read_key_failed",
+                    &[("error", &error.to_string())],
+                )));
+            }
         };
         if n == 0 {
             clear_drawn(lines)?;
@@ -350,13 +359,10 @@ fn draw(mode: &Mode, options: &[String], column_header: Option<&str>) -> Result<
     let color = ui::stdout_color();
     let (title, hint) = match mode {
         Mode::Single { .. } => (
-            "選擇下載畫質",
-            "↑↓ 移動  ·  1-9 跳至  ·  Enter 確認  ·  q 取消",
+            mogu::t("picker.single.title"),
+            mogu::t("picker.single.hint"),
         ),
-        Mode::Multi { .. } => (
-            "選擇要下載的圖片",
-            "↑↓ 移動  ·  Space 勾選  ·  Enter 確認  ·  q 取消",
-        ),
+        Mode::Multi { .. } => (mogu::t("picker.multi.title"), mogu::t("picker.multi.hint")),
     };
     if color {
         writeln!(out, "{CYAN}{title}{RESET}").map_err(io_err)?;
@@ -429,7 +435,10 @@ fn clear_drawn(lines: usize) -> Result<()> {
 }
 
 fn io_err(error: io::Error) -> Error {
-    Error::Terminal(format!("終端機輸出失敗: {error}"))
+    Error::Terminal(mogu::tf(
+        "picker.err.output_failed",
+        &[("error", &error.to_string())],
+    ))
 }
 
 enum Key {
@@ -499,7 +508,7 @@ impl RawMode {
     fn enter() -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "終端機原始模式尚未支援此平台",
+            mogu::t("picker.err.raw_mode_unsupported"),
         ))
     }
 }

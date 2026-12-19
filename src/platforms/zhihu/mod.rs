@@ -16,7 +16,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Zhihu,
-    "QA answers, Zhuanlan articles, Pins, and Daily (requires ZHIHU_COOKIE with d_c0)",
+    "platform.capability.zhihu",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

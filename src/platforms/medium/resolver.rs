@@ -68,7 +68,7 @@ impl MediumResolver {
             timeout,
             options.proxy.as_ref(),
             false,
-            "無法初始化 Medium TLS 用戶端",
+            &crate::platforms::util::err_tls_init(crate::PlatformId::Medium),
         )?;
         Ok(Self {
             client,
@@ -88,7 +88,7 @@ impl MediumResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "Medium 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Medium),
         )
         .await
     }
@@ -108,27 +108,31 @@ impl MediumResolver {
             .await
             .map_err(|err| {
                 if err.is_timeout() {
-                    Error::Network("Medium 請求逾時".into())
+                    Error::Network(crate::platforms::util::err_request_timeout(
+                        crate::PlatformId::Medium,
+                    ))
                 } else {
-                    Error::Network("Medium 請求失敗".into())
+                    Error::Network(crate::platforms::util::err_request_failed(
+                        crate::PlatformId::Medium,
+                    ))
                 }
             })?;
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "Medium GraphQL 回傳 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_graphql_http(
+                    crate::PlatformId::Medium,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_wreq_body_limited(
             response,
             MAX_JSON_BYTES,
-            "讀取 Medium 回應逾時",
-            "讀取 Medium 回應失敗",
+            &crate::platforms::util::err_read_timeout(crate::PlatformId::Medium),
+            &crate::platforms::util::err_read_failed(crate::PlatformId::Medium),
         )
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;

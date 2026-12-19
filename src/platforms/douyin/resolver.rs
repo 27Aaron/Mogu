@@ -40,7 +40,11 @@ const MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) 
     AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 
 fn map_douyin_network_error(error: &reqwest::Error) -> Error {
-    map_network_error(error, "抖音請求逾時", "抖音網路請求失敗")
+    map_network_error(
+        error,
+        &crate::platforms::util::err_request_timeout(crate::PlatformId::Douyin),
+        &crate::platforms::util::err_request_failed(crate::PlatformId::Douyin),
+    )
 }
 
 /// Returns whether the share-page HTML fallback may run after the mobile path
@@ -78,7 +82,7 @@ impl DouyinResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("DOUYIN_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("DOUYIN_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -87,7 +91,7 @@ impl DouyinResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化抖音 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Douyin),
         )?;
         Ok(Self {
             client,
@@ -115,7 +119,12 @@ impl DouyinResolver {
     }
 
     async fn resolve_share_url(&self, url: &Url) -> Result<ResolvedPost> {
-        resolve_with_timeout(self.timeout, self.resolve_url_inner(url), "抖音解析總逾時").await
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_url_inner(url),
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Douyin),
+        )
+        .await
     }
 
     async fn resolve_url_inner(&self, url: &Url) -> Result<ResolvedPost> {
@@ -205,7 +214,9 @@ impl DouyinResolver {
         let mut current = url.clone();
         for _ in 0..MAX_SHORTLINK_REDIRECTS {
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Douyin,
+                ));
             }
 
             let response = self
@@ -223,10 +234,13 @@ impl DouyinResolver {
                 return match status {
                     StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
                     StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
-                    status if !status.is_success() => Err(Error::Network(format!(
-                        "抖音短網址回傳 HTTP {}",
-                        status.as_u16()
-                    ))),
+                    status if !status.is_success() => {
+                        let code = status.as_u16().to_string();
+                        Err(Error::Network(crate::i18n::tf(
+                            "platform.douyin.short_url_http",
+                            &[("status", &code)],
+                        )))
+                    }
                     _ => extract_aweme_id(response.url().as_str())
                         .map(|_| response.url().clone())
                         .ok_or(Error::UpstreamChanged),
@@ -237,13 +251,19 @@ impl DouyinResolver {
                 .headers()
                 .get(LOCATION)
                 .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| Error::Network("抖音短網址缺少 Location".into()))?;
-            current = current
-                .join(location)
-                .map_err(|_| Error::Network("抖音短網址 Location 無效".into()))?;
+                .ok_or_else(|| {
+                    Error::Network(
+                        crate::i18n::t("platform.douyin.short_url_missing_location").into(),
+                    )
+                })?;
+            current = current.join(location).map_err(|_| {
+                Error::Network(crate::i18n::t("platform.douyin.short_url_invalid_location").into())
+            })?;
 
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("抖音短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Douyin,
+                ));
             }
 
             if extract_aweme_id(current.as_str()).is_some() {
@@ -251,7 +271,9 @@ impl DouyinResolver {
             }
         }
 
-        Err(Error::Network("抖音短網址重新導向次數過多".into()))
+        Err(crate::platforms::util::err_short_url_redirect_too_many(
+            crate::PlatformId::Douyin,
+        ))
     }
 
     async fn fetch_share_html(&self, aweme_id: &str) -> Result<String> {
@@ -293,7 +315,10 @@ impl DouyinResolver {
             return Err(Error::NotFound);
         }
         if !status.is_success() {
-            return Err(Error::Network(format!("抖音頁面 HTTP {}", status.as_u16())));
+            return Err(crate::platforms::util::err_page_http(
+                crate::PlatformId::Douyin,
+                status.as_u16(),
+            ));
         }
 
         let bytes = read_body_limited(response, MAX_HTML_BYTES, map_douyin_network_error).await?;

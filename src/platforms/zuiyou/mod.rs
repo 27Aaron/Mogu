@@ -18,7 +18,7 @@ pub use share::extract_share_url;
 /// Static Zuiyou adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Zuiyou,
-    "public share API (no login)",
+    "platform.capability.zuiyou",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

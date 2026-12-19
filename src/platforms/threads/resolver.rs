@@ -93,7 +93,7 @@ impl ThreadsResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("THREADS_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("THREADS_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -102,7 +102,7 @@ impl ThreadsResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化 Threads HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Threads),
         )?;
         Ok(Self {
             client,
@@ -129,7 +129,7 @@ impl ThreadsResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "Threads 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Threads),
         )
         .await
     }
@@ -193,24 +193,31 @@ impl ThreadsResolver {
             request = request.header("x-csrftoken", token);
         }
 
-        let response = request
-            .send()
-            .await
-            .map_err(|error| map_network_error(&error, "Threads 請求逾時", "Threads 請求失敗"))?;
+        let response = request.send().await.map_err(|error| {
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Threads),
+                &crate::platforms::util::err_request_failed(crate::PlatformId::Threads),
+            )
+        })?;
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Error::LoginRequired),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "Threads GraphQL 回傳 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_graphql_http(
+                    crate::PlatformId::Threads,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
 
         let bytes = read_body_limited(response, MAX_BODY_BYTES, |error| {
-            map_network_error(error, "讀取 Threads 回應逾時", "讀取 Threads 回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Threads),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Threads),
+            )
         })
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::LoginRequired)?;
@@ -242,8 +249,8 @@ impl ThreadsResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_threads_host(&current) {
-                return Err(Error::Network(
-                    "Threads 分享連結重新導向至未允許的主機".into(),
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    crate::PlatformId::Threads,
                 ));
             }
             let response = self
@@ -252,7 +259,15 @@ impl ThreadsResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "Threads 短網址請求逾時", "Threads 短網址請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Threads,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Threads,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 if extract_shortcode(response.url()).is_some() {
@@ -270,15 +285,17 @@ impl ThreadsResolver {
                 let _ = current.set_scheme("https");
             }
             if !is_allowed_threads_host(&current) {
-                return Err(Error::Network(
-                    "Threads 分享連結重新導向至未允許的主機".into(),
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    crate::PlatformId::Threads,
                 ));
             }
             if extract_shortcode(&current).is_some() {
                 return Ok(current);
             }
         }
-        Err(Error::Network("Threads 分享連結重新導向次數過多".into()))
+        Err(crate::platforms::util::err_redirect_too_many(
+            crate::PlatformId::Threads,
+        ))
     }
 }
 

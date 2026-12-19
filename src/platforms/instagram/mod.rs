@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Instagram,
-    "posts, reels, and carousels (browser TLS + multi-stage & yt-dlp fallback; optional cookie)",
+    "platform.capability.instagram",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

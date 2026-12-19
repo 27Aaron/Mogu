@@ -206,12 +206,16 @@ pub(super) fn map_status(status: StatusCode, yuanbao: bool) -> Result<()> {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::NotFound),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        _ => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        _ => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }
 
 pub(super) fn map_network_error(error: &reqwest::Error) -> Error {
-    map_network_error_msg(error, "上游請求逾時", "無法連線上游服務")
+    map_network_error_msg(
+        error,
+        crate::i18n::t("platform.err.upstream_request_timeout"),
+        crate::i18n::t("platform.err.upstream_connect_failed"),
+    )
 }
 
 pub(super) async fn read_json(response: Response) -> Result<Value> {

@@ -18,7 +18,7 @@ pub use share::extract_share_url;
 /// Static Pipix adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Pipix,
-    "public page (no login)",
+    "platform.capability.pipix",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

@@ -54,7 +54,7 @@ impl DoubanResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("DOUBAN_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("DOUBAN_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -63,7 +63,7 @@ impl DoubanResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化豆瓣 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Douban),
         )?;
         Ok(Self {
             client,
@@ -87,7 +87,12 @@ impl DoubanResolver {
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         crate::platforms::util::ensure_direct_url_host(url, &["douban.com", "douc.cc"])?;
         let url = extract_share_url(url.as_str())?;
-        resolve_with_timeout(self.timeout, self.resolve_normalized(&url), "豆瓣解析逾時").await
+        resolve_with_timeout(
+            self.timeout,
+            self.resolve_normalized(&url),
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Douban),
+        )
+        .await
     }
 
     async fn resolve_normalized(&self, url: &Url) -> Result<ResolvedPost> {
@@ -110,13 +115,20 @@ impl DoubanResolver {
         if let Some(cookie) = &self.cookie {
             request = request.header(COOKIE, cookie.as_str());
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| map_network_error(&error, "豆瓣請求逾時", "豆瓣請求失敗"))?;
+        let response = request.send().await.map_err(|error| {
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Douban),
+                &crate::platforms::util::err_request_failed(crate::PlatformId::Douban),
+            )
+        })?;
         let status = response.status();
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "讀取豆瓣回應逾時", "讀取豆瓣回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Douban),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Douban),
+            )
         })
         .await?;
 
@@ -132,7 +144,9 @@ impl DoubanResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_redirect_host(&current) {
-                return Err(Error::Network("豆瓣短網址重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Douban,
+                ));
             }
             let response = self
                 .client
@@ -141,7 +155,15 @@ impl DoubanResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "豆瓣短網址請求逾時", "豆瓣短網址請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Douban,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Douban,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 if extract_topic_id(response.url()).is_some() {
@@ -162,7 +184,9 @@ impl DoubanResolver {
                 return Ok(current);
             }
         }
-        Err(Error::Network("豆瓣短網址重新導向次數過多".into()))
+        Err(crate::platforms::util::err_short_url_redirect_too_many(
+            crate::PlatformId::Douban,
+        ))
     }
 }
 
@@ -188,7 +212,7 @@ fn classify_error(status: StatusCode, body: &[u8]) -> Error {
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         return Error::LoginRequired;
     }
-    Error::Network(format!("豆瓣 API 回傳 HTTP {}", status.as_u16()))
+    crate::platforms::util::err_api_http(crate::PlatformId::Douban, status.as_u16())
 }
 
 impl PlatformResolver for DoubanResolver {

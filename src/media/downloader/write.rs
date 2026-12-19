@@ -177,7 +177,9 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
         if let Ok(metadata) = std::fs::symlink_metadata(&lock_path)
             && (!metadata.is_file() || metadata.file_type().is_symlink())
         {
-            return Err(std::io::Error::other("媒體鎖檔案必須是普通檔案"));
+            return Err(std::io::Error::other(crate::i18n::t(
+                "media.dl.lock_not_regular",
+            )));
         }
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -189,16 +191,22 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
         let file = options.open(&lock_path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Err(std::io::Error::other("媒體鎖檔案必須是普通檔案"));
+            return Err(std::io::Error::other(crate::i18n::t(
+                "media.dl.lock_not_regular",
+            )));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             if metadata.nlink() != 1 {
-                return Err(std::io::Error::other("媒體鎖檔案不可有多個硬連結"));
+                return Err(std::io::Error::other(crate::i18n::t(
+                    "media.dl.lock_multi_hardlink",
+                )));
             }
             if !is_trusted_own_file(&metadata) {
-                return Err(std::io::Error::other("媒體鎖檔案擁有者或權限不可信"));
+                return Err(std::io::Error::other(crate::i18n::t(
+                    "media.dl.lock_untrusted",
+                )));
             }
         }
         Ok(file)
@@ -206,7 +214,10 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("媒體鎖檔案任務失敗：{error}")),
+        source: std::io::Error::other(crate::i18n::tf(
+            "media.dl.lock_task_failed",
+            &[("error", &error.to_string())],
+        )),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -479,7 +490,10 @@ pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64)
 
     let path = CString::new(directory.as_os_str().as_bytes()).map_err(|_| Error::Storage {
         path: directory.to_owned(),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "路徑包含 NUL 字元"),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            crate::i18n::t("media.dl.path_nul"),
+        ),
     })?;
     let mut statistics = MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: `path` is NUL-terminated and `statistics` is valid writable storage.
@@ -500,7 +514,7 @@ pub(super) fn ensure_free_disk_space(directory: &Path, pending_write_bytes: u64)
     if !disk_space_is_sufficient(available_bytes, pending_write_bytes) {
         return Err(Error::Storage {
             path: directory.to_owned(),
-            source: std::io::Error::other("磁碟可用空間不足"),
+            source: std::io::Error::other(crate::i18n::t("media.dl.disk_space_insufficient")),
         });
     }
     Ok(())
@@ -532,7 +546,10 @@ pub(super) async fn create_private_file(path: PathBuf) -> Result<PendingFile> {
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("後台檔案操作失敗：{error}")),
+        source: std::io::Error::other(crate::i18n::tf(
+            "media.dl.bg_file_op_failed",
+            &[("error", &error.to_string())],
+        )),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -556,20 +573,28 @@ pub(super) async fn open_private_file_append(
         let file = options.open(&path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() {
-            return Err(std::io::Error::other("媒體下載目的地必須是普通檔案"));
+            return Err(std::io::Error::other(crate::i18n::t(
+                "media.dl.dest_not_regular",
+            )));
         }
         if metadata.len() != expected_length {
             // Between the resume check and this open the partial changed.
-            return Err(std::io::Error::other("媒體續傳檔案在下載期間被更改"));
+            return Err(std::io::Error::other(crate::i18n::t(
+                "media.dl.resume_changed",
+            )));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             if metadata.nlink() != 1 {
-                return Err(std::io::Error::other("媒體下載目的地不可有多個硬連結"));
+                return Err(std::io::Error::other(crate::i18n::t(
+                    "media.dl.dest_multi_hardlink",
+                )));
             }
             if !is_trusted_own_file(&metadata) {
-                return Err(std::io::Error::other("媒體續傳檔案擁有者或權限不可信"));
+                return Err(std::io::Error::other(crate::i18n::t(
+                    "media.dl.resume_untrusted",
+                )));
             }
         }
         Ok(PendingFile::new(path, file))
@@ -577,7 +602,10 @@ pub(super) async fn open_private_file_append(
     .await
     .map_err(|error| Error::Storage {
         path: storage_path.clone(),
-        source: std::io::Error::other(format!("後台檔案操作失敗：{error}")),
+        source: std::io::Error::other(crate::i18n::tf(
+            "media.dl.bg_file_op_failed",
+            &[("error", &error.to_string())],
+        )),
     })?
     .map_err(|source| Error::Storage {
         path: storage_path,
@@ -625,12 +653,12 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
         let buffer = chunk.as_ref();
         let next_bytes = bytes
             .checked_add(buffer.len() as u64)
-            .ok_or_else(|| Error::Download("媒體大小計算溢出".into()))?;
+            .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.size_overflow").into()))?;
 
         let chunk_bytes = buffer.len() as u64;
         let parent = pending_file.path.parent().ok_or_else(|| Error::Storage {
             path: pending_file.path.clone(),
-            source: std::io::Error::other("媒體路徑沒有父目錄"),
+            source: std::io::Error::other(crate::i18n::t("media.dl.no_parent_dir")),
         })?;
         enforce_disk_write_budget(
             parent,
@@ -684,7 +712,7 @@ impl PendingFile {
         let std_file = self
             .file
             .take()
-            .ok_or_else(|| Error::Download("暫時媒體檔案已經關閉".to_owned()))?;
+            .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.temp_closed").to_owned()))?;
         self.armed = false;
         Ok(tokio::fs::File::from_std(std_file))
     }
@@ -692,7 +720,7 @@ impl PendingFile {
     fn file_mut(&mut self) -> Result<&mut File> {
         self.file
             .as_mut()
-            .ok_or_else(|| Error::Download("暫時媒體檔案已經關閉".to_owned()))
+            .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.temp_closed").to_owned()))
     }
 
     fn finish(mut self, bytes: u64) -> Result<DownloadedMedia> {

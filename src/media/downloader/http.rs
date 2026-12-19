@@ -34,7 +34,7 @@ where
                     max_attempts,
                     ?delay,
                     error = %error,
-                    "媒體下載遇到暫時錯誤，準備重試"
+                    "transient media download error, retrying"
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -62,13 +62,13 @@ pub(super) fn pinned_http_client(
         .no_proxy()
         .resolve_to_addrs(host, addresses)
         .build()
-        .map_err(|_| Error::Config("無法初始化媒體 HTTP 用戶端".to_owned()))
+        .map_err(|_| Error::Config(crate::i18n::t("media.dl.http_client_init").to_owned()))
 }
 
 // Host allowlist and scheme validation still run before every request hop.
 pub(super) fn proxy_http_client(proxy: &Url, request_timeout: Duration) -> Result<Client> {
-    let proxy =
-        Proxy::all(proxy.as_str()).map_err(|_| Error::Config("媒體下載代理位址無效".to_owned()))?;
+    let proxy = Proxy::all(proxy.as_str())
+        .map_err(|_| Error::Config(crate::i18n::t("media.dl.proxy_invalid").to_owned()))?;
     Client::builder()
         .redirect(Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
@@ -76,7 +76,7 @@ pub(super) fn proxy_http_client(proxy: &Url, request_timeout: Duration) -> Resul
         .https_only(true)
         .proxy(proxy)
         .build()
-        .map_err(|_| Error::Config("無法初始化媒體代理 HTTP 用戶端".to_owned()))
+        .map_err(|_| Error::Config(crate::i18n::t("media.dl.proxy_client_init").to_owned()))
 }
 
 pub(super) fn check_response_status(status: StatusCode) -> Result<()> {
@@ -85,18 +85,27 @@ pub(super) fn check_response_status(status: StatusCode) -> Result<()> {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::Expired),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_EARLY => Err(Error::Network(format!(
-            "媒體伺服器暫時不可用（HTTP {}）",
-            status.as_u16()
-        ))),
-        status if status.is_server_error() => Err(Error::Network(format!(
-            "媒體伺服器暫時不可用（HTTP {}）",
-            status.as_u16()
-        ))),
-        status => Err(Error::Download(format!(
-            "媒體伺服器回傳 HTTP {}",
-            status.as_u16()
-        ))),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_EARLY => {
+            let code = status.as_u16().to_string();
+            Err(Error::Network(crate::i18n::tf(
+                "media.dl.http_temp_unavailable",
+                &[("status", &code)],
+            )))
+        }
+        status if status.is_server_error() => {
+            let code = status.as_u16().to_string();
+            Err(Error::Network(crate::i18n::tf(
+                "media.dl.http_temp_unavailable",
+                &[("status", &code)],
+            )))
+        }
+        status => {
+            let code = status.as_u16().to_string();
+            Err(Error::Download(crate::i18n::tf(
+                "media.dl.http_status",
+                &[("status", &code)],
+            )))
+        }
     }
 }
 
@@ -104,12 +113,12 @@ pub(super) fn checked_content_length(response: &Response) -> Result<Option<u64>>
     let Some(raw) = response.headers().get(CONTENT_LENGTH) else {
         return Ok(None);
     };
-    let raw = raw
-        .to_str()
-        .map_err(|_| Error::Download("媒體 Content-Length 無效".to_owned()))?;
-    let length = raw
-        .parse::<u64>()
-        .map_err(|_| Error::Download("媒體 Content-Length 無效".to_owned()))?;
+    let raw = raw.to_str().map_err(|_| {
+        Error::Download(crate::i18n::t("media.dl.content_length_invalid").to_owned())
+    })?;
+    let length = raw.parse::<u64>().map_err(|_| {
+        Error::Download(crate::i18n::t("media.dl.content_length_invalid").to_owned())
+    })?;
     Ok(Some(length))
 }
 
@@ -165,12 +174,12 @@ pub(super) fn parse_content_range(headers: &HeaderMap) -> Option<ContentRange> {
 
 pub(super) fn reject_encoded_response(response: &Response) -> Result<()> {
     for value in response.headers().get_all(CONTENT_ENCODING) {
-        let value = value
-            .to_str()
-            .map_err(|_| Error::Download("媒體 Content-Encoding 無效".to_owned()))?;
+        let value = value.to_str().map_err(|_| {
+            Error::Download(crate::i18n::t("media.dl.content_encoding_invalid").to_owned())
+        })?;
         if !value.eq_ignore_ascii_case("identity") {
             return Err(Error::Download(
-                "媒體伺服器忽略了 identity 編碼要求".to_owned(),
+                crate::i18n::t("media.dl.identity_ignored").to_owned(),
             ));
         }
     }
@@ -200,8 +209,8 @@ pub(super) fn strong_etag(headers: &HeaderMap) -> Option<&str> {
 
 pub(super) fn map_reqwest_download_error(error: reqwest::Error) -> Error {
     if error.is_timeout() {
-        Error::Network("媒體請求逾時".to_owned())
+        Error::Network(crate::i18n::t("media.dl.request_timeout").to_owned())
     } else {
-        Error::Network("媒體網路請求失敗".to_owned())
+        Error::Network(crate::i18n::t("media.dl.network_failed").to_owned())
     }
 }

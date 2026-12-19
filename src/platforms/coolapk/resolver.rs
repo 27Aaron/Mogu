@@ -56,7 +56,7 @@ impl CoolapkResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化酷安 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Coolapk),
         )?;
         Ok(Self { client, timeout })
     }
@@ -71,7 +71,7 @@ impl CoolapkResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "酷安解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Coolapk),
         )
         .await
     }
@@ -100,7 +100,13 @@ impl CoolapkResolver {
                 .header(USER_AGENT, USER_AGENT_VALUE)
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "酷安請求逾時", "無法連線酷安"))?;
+                .map_err(|error| {
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_request_timeout(crate::PlatformId::Coolapk),
+                        &crate::platforms::util::err_connect_failed(crate::PlatformId::Coolapk),
+                    )
+                })?;
 
             if response.status().is_redirection() {
                 if redirects == MAX_REDIRECTS {
@@ -118,7 +124,11 @@ impl CoolapkResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "酷安請求逾時", "無法連線酷安")
+                map_network_error(
+                    error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Coolapk),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::Coolapk),
+                )
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
@@ -158,6 +168,6 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
         // Upstream answers a deleted or missing post with HTTP 400, not 404.
         StatusCode::BAD_REQUEST => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

@@ -20,6 +20,10 @@ pub struct Cli {
     #[arg(long, short = 'v', global = true)]
     pub verbose: bool,
 
+    /// Display language (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`).
+    #[arg(long, global = true, value_name = "LOCALE")]
+    pub lang: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 
@@ -53,6 +57,7 @@ impl fmt::Debug for Cli {
         formatter
             .debug_struct("Cli")
             .field("verbose", &self.verbose)
+            .field("lang", &self.lang)
             .field("has_command", &self.command.is_some())
             .field("has_input", &self.input.is_some())
             .field("has_proxy", &self.proxy.is_some())
@@ -245,6 +250,15 @@ pub enum AuthCmd {
 
 #[derive(Subcommand)]
 pub enum SetCmd {
+    /// Show, set, or clear the saved display language (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`).
+    Lang {
+        /// Locale code (`zh-TW`, `zh-CN`, `en`, `ru`, `ja`). Shows current language when omitted.
+        #[arg(value_name = "LOCALE")]
+        locale: Option<String>,
+        /// Clear the saved display language from config.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Set or clear the proxy for a platform.
     Proxy {
         /// Platform ID.
@@ -307,6 +321,11 @@ impl fmt::Debug for Commands {
 impl fmt::Debug for SetCmd {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Lang { locale, clear } => formatter
+                .debug_struct("Lang")
+                .field("locale", locale)
+                .field("clear", clear)
+                .finish(),
             Self::Proxy {
                 platform,
                 proxy,
@@ -409,6 +428,28 @@ mod tests {
             cli.command,
             Some(Commands::Set {
                 command: SetCmd::Proxy { clear: false, .. }
+            })
+        ));
+        let cli = Cli::try_parse_from(["mogu", "--lang", "en", "set", "lang", "ja"]).unwrap();
+        assert_eq!(cli.lang.as_deref(), Some("en"));
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Set {
+                command: SetCmd::Lang {
+                    locale: Some(ref code),
+                    clear: false,
+                }
+            }) if code == "ja"
+        ));
+
+        let cli = Cli::try_parse_from(["mogu", "set", "lang", "--clear"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Set {
+                command: SetCmd::Lang {
+                    locale: None,
+                    clear: true,
+                }
             })
         ));
     }

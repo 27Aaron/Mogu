@@ -371,12 +371,22 @@ pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
         .json(&payload)
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "裝置指紋請求逾時", "裝置指紋請求失敗"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.xiaoheihe.fp_request_timeout"),
+                crate::i18n::t("platform.xiaoheihe.fp_request_failed"),
+            )
+        })?;
     if !response.status().is_success() {
         return Err(Error::UpstreamChanged);
     }
     let bytes = crate::platforms::util::read_body_limited(response, 256 * 1024, |error| {
-        map_network_error(error, "裝置指紋讀取逾時", "裝置指紋讀取失敗")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.xiaoheihe.fp_read_timeout"),
+            crate::i18n::t("platform.xiaoheihe.fp_read_failed"),
+        )
     })
     .await?;
     let resp: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;

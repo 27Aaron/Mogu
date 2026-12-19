@@ -60,7 +60,9 @@ fn normalize_youtube_url(mut url: Url) -> Result<Option<Url>> {
     let supported = {
         let path = url.path();
         if path.starts_with("/live") {
-            return Err(Error::UnsupportedContent("不支援 YouTube 直播串流".into()));
+            return Err(Error::UnsupportedContent(
+                crate::i18n::t("platform.youtube.live_unsupported").into(),
+            ));
         }
         if path == "/" || path.starts_with("/post") || path.starts_with("/@") {
             return Ok(None);

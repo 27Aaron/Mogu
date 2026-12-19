@@ -63,7 +63,7 @@ impl ToutiaoResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化今日頭條 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Toutiao),
         )?;
         Ok(Self { client, timeout })
     }
@@ -78,7 +78,7 @@ impl ToutiaoResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(target),
-            "今日頭條解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Toutiao),
         )
         .await
     }
@@ -186,10 +186,20 @@ impl ToutiaoResolver {
             .header(USER_AGENT, USER_AGENT_VALUE)
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "今日頭條請求逾時", "無法連線今日頭條"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Toutiao),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::Toutiao),
+                )
+            })?;
         map_status(response.status())?;
         read_body_limited(response, MAX_RESPONSE_BYTES, |error| {
-            map_network_error(error, "今日頭條請求逾時", "無法連線今日頭條")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Toutiao),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Toutiao),
+            )
         })
         .await
     }
@@ -209,7 +219,11 @@ impl ToutiaoResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "今日頭條請求逾時", "無法連線今日頭條")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_request_timeout(crate::PlatformId::Toutiao),
+                        &crate::platforms::util::err_connect_failed(crate::PlatformId::Toutiao),
+                    )
                 })?;
 
             if response.status().is_redirection() {
@@ -277,6 +291,6 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         status if status.is_redirection() => Err(Error::UpstreamChanged),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

@@ -439,7 +439,10 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
 
     let wait_future = async {
         let status = child.child_mut().wait().await.map_err(|error| {
-            Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}"))
+            Error::ExternalToolFailed(crate::i18n::tf(
+                "media.ytdlp.wait_failed",
+                &[("error", &error.to_string())],
+            ))
         })?;
         child.disarm();
         let out_bytes = out_task.await.unwrap_or_default();
@@ -453,7 +456,9 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
             terminate_child_group(&mut child).await;
             out_abort.abort();
             err_abort.abort();
-            return Err(Error::Network("yt-dlp 解析逾時".into()));
+            return Err(Error::Network(
+                crate::i18n::t("media.ytdlp.resolve_timeout").into(),
+            ));
         }
     };
 
@@ -623,7 +628,10 @@ where
         }
 
         let status = child.child_mut().wait().await.map_err(|error| {
-            Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}"))
+            Error::ExternalToolFailed(crate::i18n::tf(
+                "media.ytdlp.wait_failed",
+                &[("error", &error.to_string())],
+            ))
         })?;
         child.disarm();
         Ok::<_, Error>(status)
@@ -633,7 +641,9 @@ where
         Ok(result) => result?,
         Err(_) => {
             terminate_child_group(&mut child).await;
-            return Err(Error::Network("yt-dlp 下載逾時".into()));
+            return Err(Error::Network(
+                crate::i18n::t("media.ytdlp.download_timeout").into(),
+            ));
         }
     };
 
@@ -650,8 +660,9 @@ where
         ));
     }
 
-    let raw_path = reported_filepath
-        .ok_or_else(|| Error::ExternalToolFailed("yt-dlp 未回傳輸出檔案路徑".into()))?;
+    let raw_path = reported_filepath.ok_or_else(|| {
+        Error::ExternalToolFailed(crate::i18n::t("media.ytdlp.missing_output_path").into())
+    })?;
     let path = verify_output_contained(output_dir, raw_path).await?;
     let metadata = tokio::fs::symlink_metadata(&path)
         .await
@@ -661,7 +672,7 @@ where
         })?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(Error::ExternalToolFailed(
-            "yt-dlp 輸出的路徑不是有效普通檔案".into(),
+            crate::i18n::t("media.ytdlp.output_not_regular").into(),
         ));
     }
 
@@ -691,7 +702,7 @@ async fn verify_output_contained(output_dir: &Path, reported: PathBuf) -> Result
         })?;
     if !canonical_file.starts_with(&canonical_dir) {
         return Err(Error::ExternalToolFailed(
-            "yt-dlp 輸出的檔案路徑超出目標目錄範圍".into(),
+            crate::i18n::t("media.ytdlp.output_outside_dir").into(),
         ));
     }
     Ok(candidate)
@@ -772,7 +783,9 @@ fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile
         .bytes()
         .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
     {
-        return Err(Error::Config("代理位址包含無效字元".into()));
+        return Err(Error::Config(
+            crate::i18n::t("media.ytdlp.proxy_invalid_chars").into(),
+        ));
     }
     Ok(Some(TempSecretFile::create(
         ".proxy.conf",
@@ -814,7 +827,10 @@ fn spawn_child(mut command: Command) -> Result<Child> {
         if error.kind() == ErrorKind::NotFound {
             Error::ExternalToolMissing { tool: "yt-dlp" }
         } else {
-            Error::ExternalToolFailed(format!("無法啟動 yt-dlp：{error}"))
+            Error::ExternalToolFailed(crate::i18n::tf(
+                "media.ytdlp.spawn_failed",
+                &[("error", &error.to_string())],
+            ))
         }
     })
 }
@@ -917,22 +933,23 @@ fn classify_ytdlp_failure(status_code: Option<i32>, stdout: &str, stderr: &str) 
         return Error::RateLimited;
     }
     if lower.contains("live event will begin") || lower.contains("is live") {
-        return Error::UnsupportedContent("不支援直播串流".into());
+        return Error::UnsupportedContent(crate::i18n::t("media.ytdlp.live_unsupported").into());
     }
     // Never embed raw stdout (which may contain partial JSON with signed media URLs);
     // sanitize stderr so proxy credentials and signed URLs never leak into errors.
     let sanitized = sanitize_tool_error_detail(stderr.trim());
     let detail = truncate_tail(&sanitized, TAIL_MAX_CHARS);
     let code_text = status_code
-        .map(|c| format!("（exit {c}）"))
+        .map(|c| format!(" (exit {c})"))
         .unwrap_or_default();
-    Error::ExternalToolFailed(format!(
-        "yt-dlp{code_text}：{}",
-        if detail.is_empty() {
-            "未知錯誤"
-        } else {
-            &detail
-        }
+    let detail_text = if detail.is_empty() {
+        crate::i18n::t("media.ytdlp.unknown_error")
+    } else {
+        &detail
+    };
+    Error::ExternalToolFailed(crate::i18n::tf(
+        "media.ytdlp.failed",
+        &[("code", &code_text), ("detail", detail_text)],
     ))
 }
 
@@ -965,7 +982,9 @@ fn sanitize_tool_error_detail(raw: &str) -> String {
 fn extract_json_object(stdout: &str) -> Result<Value> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
-        return Err(Error::ExternalToolFailed("yt-dlp 未輸出 JSON 資料".into()));
+        return Err(Error::ExternalToolFailed(
+            crate::i18n::t("media.ytdlp.no_json").into(),
+        ));
     }
     if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
         return Ok(value);

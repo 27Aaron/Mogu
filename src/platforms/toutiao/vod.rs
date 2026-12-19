@@ -45,10 +45,20 @@ pub(super) async fn fetch_best_play_info(client: &Client, token: &str) -> Result
         .header(USER_AGENT, USER_AGENT_VALUE)
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "今日頭條影片請求逾時", "無法連線今日頭條"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.toutiao.video_request_timeout"),
+                &crate::platforms::util::err_connect_failed(crate::PlatformId::Toutiao),
+            )
+        })?;
     map_status(response.status())?;
     let bytes = read_body_limited(response, MAX_RESPONSE_BYTES, |error| {
-        map_network_error(error, "今日頭條影片請求逾時", "無法連線今日頭條")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.toutiao.video_request_timeout"),
+            &crate::platforms::util::err_connect_failed(crate::PlatformId::Toutiao),
+        )
     })
     .await?;
     let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -221,6 +231,6 @@ fn map_status(status: StatusCode) -> Result<()> {
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
         status if status.is_redirection() => Err(Error::UpstreamChanged),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

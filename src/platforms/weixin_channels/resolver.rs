@@ -67,7 +67,7 @@ pub type WeixinChannelsCredentialStatus = CredentialStatus;
 impl WeixinChannelsResolver {
     pub fn new(cookie: impl Into<String>) -> Result<Self> {
         let cookie = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("YUANBAO_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cookie)))
     }
 
@@ -80,18 +80,20 @@ impl WeixinChannelsResolver {
         // only over TLS. There is no plaintext exception.
         for endpoint in [&parse_endpoint, &feed_endpoint] {
             if endpoint.scheme() != "https" {
-                return Err(Error::Config("視頻號解析 endpoint 必須使用 HTTPS".into()));
+                return Err(Error::Config(
+                    crate::i18n::t("platform.weixin_channels.endpoint_https").into(),
+                ));
             }
         }
 
         let timeout = options.timeout.unwrap_or(RESOLVE_TIMEOUT);
         let cookie = options
             .cookie
-            .ok_or_else(|| Error::Config("YUANBAO_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("YUANBAO_COOKIE"))?;
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化視頻號 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::WeixinChannels),
         )?;
 
         Ok(Self {
@@ -127,7 +129,7 @@ impl WeixinChannelsResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "視頻號解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::WeixinChannels),
         )
         .await
     }
@@ -202,7 +204,9 @@ impl WeixinChannelsResolver {
     async fn request_feed(&self, export_id: &str, general_token: &str) -> Result<Value> {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::Config("系統時間早於 Unix epoch".into()))?
+            .map_err(|_| {
+                Error::Config(crate::i18n::t("platform.err.system_time_before_epoch").into())
+            })?
             .as_secs();
         let rid = format!(
             "{:x}-{}",

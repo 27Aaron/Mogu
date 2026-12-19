@@ -6,7 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use mogu::{Error, Mogu, MoguBuilder, PlatformId, Result, platform_auth_spec, validate_proxy_url};
+use mogu::{
+    Error, Locale, Mogu, MoguBuilder, PlatformId, Result, platform_auth_spec, validate_proxy_url,
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -43,6 +45,8 @@ impl fmt::Debug for PlatformProxyConfig {
 
 #[derive(Default, Serialize, Deserialize)]
 struct FileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lang: Option<String>,
     #[serde(default)]
     platform: BTreeMap<String, PlatformProxyConfig>,
 }
@@ -51,6 +55,7 @@ impl fmt::Debug for FileConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("FileConfig")
+            .field("lang", &self.lang)
             .field("platforms", &self.platform.len())
             .finish()
     }
@@ -74,6 +79,26 @@ impl ProxyStore {
 
     pub fn load_all(&self) -> Result<BTreeMap<String, PlatformProxyConfig>> {
         Ok(self.read()?.platform)
+    }
+
+    pub fn get_lang(&self) -> Result<Option<Locale>> {
+        let data = self.read()?;
+        data.lang.as_deref().map(parse_locale).transpose()
+    }
+
+    pub fn set_lang(&self, locale: Locale) -> Result<()> {
+        let mut data = self.read()?;
+        data.lang = Some(locale.code().to_owned());
+        self.write(&data)
+    }
+
+    pub fn clear_lang(&self) -> Result<bool> {
+        let mut data = self.read()?;
+        let changed = data.lang.take().is_some();
+        if changed {
+            self.write(&data)?;
+        }
+        Ok(changed)
     }
 
     pub fn get_platform(&self, platform: PlatformId) -> Result<PlatformProxyConfig> {
@@ -142,8 +167,12 @@ impl ProxyStore {
                 });
             }
         };
-        toml::from_str(&contents)
-            .map_err(|_| Error::Config(format!("無法解析代理設定檔：{}", self.path.display())))
+        toml::from_str(&contents).map_err(|_| {
+            Error::Config(mogu::tf(
+                "cli.config.parse_failed",
+                &[("path", &self.path.display().to_string())],
+            ))
+        })
     }
 
     fn write(&self, data: &FileConfig) -> Result<()> {
@@ -156,7 +185,7 @@ impl ProxyStore {
             })?;
         }
         let encoded = toml::to_string_pretty(data)
-            .map_err(|_| Error::Config("無法序列化代理設定檔".into()))?;
+            .map_err(|_| Error::Config(mogu::t("cli.config.serialize_failed").into()))?;
         mogu::write_private_file(&self.path, encoded.as_bytes()).map_err(|source| Error::Storage {
             path: self.path.clone(),
             source,
@@ -192,6 +221,35 @@ pub fn default_config_path() -> PathBuf {
         .join("config.toml")
 }
 
+pub fn available_locales_csv() -> String {
+    Locale::ALL
+        .iter()
+        .map(|locale| locale.code())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn parse_locale(raw: &str) -> Result<Locale> {
+    Locale::parse(raw).ok_or_else(|| {
+        Error::Config(mogu::tf(
+            "cli.config.lang_invalid",
+            &[("lang", raw), ("available", &available_locales_csv())],
+        ))
+    })
+}
+
+/// Resolves the active display locale with priority:
+/// `--lang` > saved `config.toml` > `MOGU_LANG`/`LC_ALL`/`LC_MESSAGES`/`LANG` > `zh-TW`.
+pub fn resolve_initial_locale(cli_lang: Option<&str>) -> Result<Locale> {
+    if let Some(raw) = cli_lang {
+        return parse_locale(raw);
+    }
+    if let Ok(Some(saved)) = ProxyStore::default_store().get_lang() {
+        return Ok(saved);
+    }
+    Ok(Locale::detect_from_env())
+}
+
 /// Returns the CLI-managed credential file.
 pub fn env_local_path() -> &'static Path {
     Path::new(ENV_LOCAL_FILE)
@@ -209,9 +267,9 @@ fn load_dotenv_file(path: &Path) -> Result<()> {
         Err(error) if error.not_found() => Ok(()),
         Err(error) => {
             let detail = dotenv_error_detail(error, path);
-            Err(Error::Config(format!(
-                "無法載入 {}: {detail}",
-                path.display()
+            Err(Error::Config(mogu::tf(
+                "cli.config.dotenv_load_failed",
+                &[("path", &path.display().to_string()), ("detail", &detail)],
             )))
         }
     }
@@ -233,12 +291,18 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
         // parser's offset counts characters inside that hidden line, so report
         // the physical line number instead when it can be located.
         dotenvy::Error::LineParse(line, offset) => match dotenv_line_number(path, &line) {
-            Some(number) => format!("格式錯誤（第 {number} 行）"),
-            None => format!("格式錯誤（位置 {offset}）"),
+            Some(number) => {
+                let line_num = number.to_string();
+                mogu::tf("cli.config.dotenv_line_error", &[("line", &line_num)])
+            }
+            None => {
+                let offset_str = offset.to_string();
+                mogu::tf("cli.config.dotenv_offset_error", &[("offset", &offset_str)])
+            }
         },
         dotenvy::Error::Io(error) => error.to_string(),
         dotenvy::Error::EnvVar(error) => error.to_string(),
-        _ => "未知錯誤".into(),
+        _ => mogu::t("cli.config.dotenv_unknown_error").into(),
     }
 }
 
@@ -415,15 +479,23 @@ pub fn load_platform_cookie(platform: PlatformId) -> Result<Option<String>> {
 }
 
 pub fn save_platform_cookie(platform: PlatformId, cookie: &str) -> Result<&'static str> {
-    let spec = platform_auth_spec(platform)
-        .ok_or_else(|| Error::Config(format!("平台 {} 不需要設定登入憑證", platform.as_str())))?;
+    let spec = platform_auth_spec(platform).ok_or_else(|| {
+        Error::Config(mogu::tf(
+            "cli.config.cookie_not_needed",
+            &[("platform", platform.as_str())],
+        ))
+    })?;
     save_cookie_env(spec.env_var, cookie)?;
     Ok(spec.env_var)
 }
 
 pub fn clear_platform_cookie(platform: PlatformId) -> Result<(&'static str, bool)> {
-    let spec = platform_auth_spec(platform)
-        .ok_or_else(|| Error::Config(format!("平台 {} 不需要設定登入憑證", platform.as_str())))?;
+    let spec = platform_auth_spec(platform).ok_or_else(|| {
+        Error::Config(mogu::tf(
+            "cli.config.cookie_not_needed",
+            &[("platform", platform.as_str())],
+        ))
+    })?;
     let removed = clear_cookie_env(spec.env_var)?;
     Ok((spec.env_var, removed))
 }
@@ -448,9 +520,10 @@ fn cookie_from_env(key: &str) -> Result<Option<String>> {
         Ok(value) if value.trim().is_empty() => Ok(None),
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => {
-            Err(Error::Config(format!("{key} 必須是有效的 Unicode 字串")))
-        }
+        Err(env::VarError::NotUnicode(_)) => Err(Error::Config(mogu::tf(
+            "cli.config.env_not_unicode",
+            &[("key", key)],
+        ))),
     }
 }
 
@@ -464,15 +537,29 @@ pub fn default_output_dir() -> PathBuf {
 
 fn save_cookie_env(key: &str, cookie: &str) -> Result<()> {
     let path = env_local_path();
-    mogu::auth::upsert_dotenv_var(path, key, cookie)
-        .map_err(|error| Error::Config(format!("無法寫入 {}: {error}", path.display())))?;
+    mogu::auth::upsert_dotenv_var(path, key, cookie).map_err(|error| {
+        Error::Config(mogu::tf(
+            "cli.config.env_write_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        ))
+    })?;
     Ok(())
 }
 
 fn clear_cookie_env(key: &str) -> Result<bool> {
     let path = env_local_path();
-    mogu::auth::remove_dotenv_var(path, key)
-        .map_err(|error| Error::Config(format!("無法更新 {}: {error}", path.display())))
+    mogu::auth::remove_dotenv_var(path, key).map_err(|error| {
+        Error::Config(mogu::tf(
+            "cli.config.env_update_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        ))
+    })
 }
 
 pub fn save_bilibili_cookie(cookie: &str) -> Result<()> {
@@ -575,6 +662,23 @@ mod tests {
                 .clear_proxy(PlatformId::Bilibili, ProxyTarget::All)
                 .unwrap()
         );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proxy_store_persists_and_clears_display_language() {
+        let dir = std::env::temp_dir().join(format!("mogu-lang-{}", uuid::Uuid::new_v4()));
+        let store = ProxyStore::at(dir.join("config.toml"));
+
+        assert_eq!(store.get_lang().unwrap(), None);
+        store.set_lang(mogu::Locale::Ja).unwrap();
+        assert_eq!(store.get_lang().unwrap(), Some(mogu::Locale::Ja));
+        store.set_lang(mogu::Locale::Ru).unwrap();
+        assert_eq!(store.get_lang().unwrap(), Some(mogu::Locale::Ru));
+        assert!(store.clear_lang().unwrap());
+        assert_eq!(store.get_lang().unwrap(), None);
+        assert!(!store.clear_lang().unwrap());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

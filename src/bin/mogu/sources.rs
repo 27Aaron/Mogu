@@ -45,9 +45,11 @@ pub fn select_sources(
     // Explicit indices remain stable; preferences only reorder fallbacks.
     if let Some(index) = source {
         let chosen = sources.get(index).copied().ok_or_else(|| {
-            Error::Config(format!(
-                "無效的 --source {index}（可用 0..{}）",
-                sources.len().saturating_sub(1)
+            let idx = index.to_string();
+            let max = sources.len().saturating_sub(1).to_string();
+            Error::Config(mogu::tf(
+                "cli.download.invalid_source",
+                &[("index", &idx), ("max", &max)],
             ))
         })?;
         return Ok(vec![chosen]);
@@ -85,17 +87,17 @@ pub fn independent_units<'a>(
                 if image_picked || video_picked {
                     // Selecting either half downloads the companion pair together.
                     units.push((next_sequence, vec![image]));
-                    next_sequence = next_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                    next_sequence = next_sequence.checked_add(1).ok_or_else(|| {
+                        Error::Config(mogu::t("cli.download.media_count_overflow").to_owned())
+                    })?;
                     units.push((next_sequence, vec![video.as_ref()]));
-                    next_sequence = next_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                    next_sequence = next_sequence.checked_add(1).ok_or_else(|| {
+                        Error::Config(mogu::t("cli.download.media_count_overflow").to_owned())
+                    })?;
                 } else {
-                    next_sequence = next_sequence
-                        .checked_add(2)
-                        .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                    next_sequence = next_sequence.checked_add(2).ok_or_else(|| {
+                        Error::Config(mogu::t("cli.download.media_count_overflow").to_owned())
+                    })?;
                 }
                 cursor += 2;
             }
@@ -121,9 +123,9 @@ pub fn independent_units<'a>(
                     sources.insert(0, chosen_source);
                     units.push((next_sequence, sources));
                 }
-                next_sequence = next_sequence
-                    .checked_add(1)
-                    .ok_or_else(|| Error::Config("媒體數量超出支援範圍".to_owned()))?;
+                next_sequence = next_sequence.checked_add(1).ok_or_else(|| {
+                    Error::Config(mogu::t("cli.download.media_count_overflow").to_owned())
+                })?;
                 cursor += count;
             }
         }

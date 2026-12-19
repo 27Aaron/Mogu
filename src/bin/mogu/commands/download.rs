@@ -61,7 +61,7 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
     }
     let kit = build_kit_for_input(input, opts.proxy.as_deref(), opts.cookie.as_deref())?;
     let spinner = if ui::interactive(opts.json) {
-        Some(Spinner::start("解析中…"))
+        Some(Spinner::start(mogu::t("cli.resolve.resolving")))
     } else {
         None
     };
@@ -70,7 +70,9 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
         Ok(post) => post,
         Err(error) => {
             if let Some(spinner) = spinner {
-                spinner.finish_err("失敗", "解析失敗").await;
+                spinner
+                    .finish_err(mogu::t("cli.action.failed"), mogu::t("cli.resolve.failed"))
+                    .await;
             }
             return Err(error);
         }
@@ -93,7 +95,7 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
 pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     if opts.connections == 0 || opts.concurrency == 0 {
         return Err(mogu::Error::Config(
-            "--connections 與 --concurrency 必須大於 0".into(),
+            mogu::t("cli.download.invalid_concurrency").into(),
         ));
     }
     if let Some(raw_proxy) = opts.parse_proxy.as_deref() {
@@ -104,7 +106,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     let show_progress = human && !opts.no_progress;
 
     let resolve_spin = if show_progress {
-        Some(Spinner::start("解析中…"))
+        Some(Spinner::start(mogu::t("cli.resolve.resolving")))
     } else {
         None
     };
@@ -112,7 +114,9 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
         Ok(post) => post,
         Err(error) => {
             if let Some(spinner) = resolve_spin {
-                spinner.finish_err("失敗", "解析失敗").await;
+                spinner
+                    .finish_err(mogu::t("cli.action.failed"), mogu::t("cli.resolve.failed"))
+                    .await;
             }
             return Err(error);
         }
@@ -167,7 +171,9 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
             match indices {
                 Some(idxs) => idxs,
                 None => {
-                    return Err(mogu::Error::Terminal("已取消：未選擇任何來源".into()));
+                    return Err(mogu::Error::Terminal(
+                        mogu::t("cli.download.cancelled").into(),
+                    ));
                 }
             }
         } else {
@@ -178,20 +184,23 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
             match select::pick_one(&table.rows, default, header)? {
                 Some(idx) => vec![idx],
                 None => {
-                    return Err(mogu::Error::Terminal("已取消：未選擇任何來源".into()));
+                    return Err(mogu::Error::Terminal(
+                        mogu::t("cli.download.cancelled").into(),
+                    ));
                 }
             }
         };
+        let count = picked.len().to_string();
+        let indices = picked
+            .iter()
+            .map(|i| format!("[{}]", i + 1))
+            .collect::<Vec<_>>()
+            .join(" ");
         ui::ok(
-            "已選擇",
-            format!(
-                "{} 個來源  ·  {}",
-                picked.len(),
-                picked
-                    .iter()
-                    .map(|i| format!("[{}]", i + 1))
-                    .collect::<Vec<_>>()
-                    .join(" ")
+            mogu::t("cli.action.selected"),
+            mogu::tf(
+                "cli.download.selected_summary",
+                &[("count", &count), ("indices", &indices)],
             ),
         );
         picked
@@ -372,11 +381,15 @@ async fn download_units(
     directory: &Path,
 ) -> Result<()> {
     let total_files = units.len();
+    let total_files_str = total_files.to_string();
     let download_spin = if show_progress {
         let initial = if total_files == 1 {
-            "下載中…".to_owned()
+            mogu::t("cli.download.progress_single").to_owned()
         } else {
-            format!("下載中  1/{total_files}…")
+            mogu::tf(
+                "cli.download.progress_multi_ellipsis",
+                &[("current", "1"), ("total", &total_files_str)],
+            )
         };
         Some(Spinner::start(initial))
     } else {
@@ -441,10 +454,9 @@ async fn download_units(
             let external_cookie = external_cookie.map(str::to_owned);
 
             join_set.spawn(async move {
-                let _permit = permit_pool
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| mogu::Error::Download("並行下載控制器已關閉".into()))?;
+                let _permit = permit_pool.acquire_owned().await.map_err(|_| {
+                    mogu::Error::Download(mogu::t("media.dl.concurrency_closed").into())
+                })?;
                 let saved = if let Some(external_src) = owned_sources
                     .first()
                     .filter(|src| src.provenance == MediaSourceKind::External)
@@ -489,7 +501,12 @@ async fn download_units(
                 };
                 let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(label) = &label {
-                    label.set(format!("下載中  {done}/{total_files}…"));
+                    let done_str = done.to_string();
+                    let total_str = total_files.to_string();
+                    label.set(mogu::tf(
+                        "cli.download.progress_multi_ellipsis",
+                        &[("current", &done_str), ("total", &total_str)],
+                    ));
                 }
                 Ok::<(usize, SavedUnit), mogu::Error>((file_index, saved))
             });
@@ -514,8 +531,9 @@ async fn download_units(
                 }
                 Err(join_err) => {
                     if first_error.is_none() {
-                        first_error = Some(mogu::Error::Download(format!(
-                            "並行下載任務中止：{join_err}"
+                        first_error = Some(mogu::Error::Download(mogu::tf(
+                            "media.dl.concurrency_task_aborted",
+                            &[("error", &join_err.to_string())],
                         )));
                         join_set.abort_all();
                     }
@@ -524,7 +542,9 @@ async fn download_units(
         }
         if let Some(error) = first_error {
             if let Some(spinner) = download_spin {
-                spinner.finish_err("失敗", "下載失敗").await;
+                spinner
+                    .finish_err(mogu::t("cli.action.failed"), mogu::t("cli.download.failed"))
+                    .await;
             }
             for item in ordered.into_iter().flatten() {
                 item.cleanup().await;
@@ -536,15 +556,22 @@ async fn download_units(
         let mut saved_items: Vec<SavedUnit> = Vec::with_capacity(total_files);
         for (file_index, (sequence, sources)) in units.iter().enumerate() {
             let file_no = file_index + 1;
+            let file_no_str = file_no.to_string();
             let label_prefix = if total_files == 1 {
-                "下載中…".to_owned()
+                mogu::t("cli.download.progress_single").to_owned()
             } else {
-                format!("下載中  {file_no}/{total_files}")
+                mogu::tf(
+                    "cli.download.progress_multi",
+                    &[("current", &file_no_str), ("total", &total_files_str)],
+                )
             };
             let label = download_spin.as_ref().map(|spinner| {
                 let label = spinner.label();
                 if total_files > 1 {
-                    label.set(format!("{label_prefix}…"));
+                    label.set(mogu::tf(
+                        "cli.download.progress_multi_ellipsis",
+                        &[("current", &file_no_str), ("total", &total_files_str)],
+                    ));
                 }
                 label
             });
@@ -599,7 +626,12 @@ async fn download_units(
                     }
                     Err(error) => {
                         if let Some(spinner) = download_spin {
-                            spinner.finish_err("失敗", "下載失敗").await;
+                            spinner
+                                .finish_err(
+                                    mogu::t("cli.action.failed"),
+                                    mogu::t("cli.download.failed"),
+                                )
+                                .await;
                         }
                         for item in saved_items {
                             item.cleanup().await;
@@ -630,7 +662,12 @@ async fn download_units(
                 Ok(media) => media,
                 Err(error) => {
                     if let Some(spinner) = download_spin {
-                        spinner.finish_err("失敗", "下載失敗").await;
+                        spinner
+                            .finish_err(
+                                mogu::t("cli.action.failed"),
+                                mogu::t("cli.download.failed"),
+                            )
+                            .await;
                     }
                     for item in saved_items {
                         item.cleanup().await;
@@ -650,7 +687,11 @@ async fn download_units(
 
     if human {
         let (action, detail) = if let [(path, bytes, skipped)] = paths.as_slice() {
-            let action = if *skipped { "已存在" } else { "已儲存" };
+            let action = if *skipped {
+                mogu::t("cli.action.exists")
+            } else {
+                mogu::t("cli.action.saved")
+            };
             (
                 action,
                 format!("{}  ·  {}", path.display(), ui::format_bytes(*bytes)),
@@ -660,25 +701,36 @@ async fn download_units(
             let total = paths
                 .iter()
                 .fold(0_u64, |total, (_, bytes, _)| total.saturating_add(*bytes));
+            let count_str = paths.len().to_string();
+            let size_str = ui::format_bytes(total);
             if skipped == paths.len() {
                 (
-                    "已存在",
-                    format!("共 {} 個檔案  ·  {}", paths.len(), ui::format_bytes(total)),
+                    mogu::t("cli.action.exists"),
+                    mogu::tf(
+                        "cli.download.summary_files",
+                        &[("count", &count_str), ("size", &size_str)],
+                    ),
                 )
             } else if skipped > 0 {
+                let skipped_str = skipped.to_string();
                 (
-                    "已儲存",
-                    format!(
-                        "共 {} 個檔案（{} 個已存在）  ·  {}",
-                        paths.len(),
-                        skipped,
-                        ui::format_bytes(total)
+                    mogu::t("cli.action.saved"),
+                    mogu::tf(
+                        "cli.download.summary_files_skipped",
+                        &[
+                            ("count", &count_str),
+                            ("skipped", &skipped_str),
+                            ("size", &size_str),
+                        ],
                     ),
                 )
             } else {
                 (
-                    "已儲存",
-                    format!("共 {} 個檔案  ·  {}", paths.len(), ui::format_bytes(total)),
+                    mogu::t("cli.action.saved"),
+                    mogu::tf(
+                        "cli.download.summary_files",
+                        &[("count", &count_str), ("size", &size_str)],
+                    ),
                 )
             }
         };
@@ -817,7 +869,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(mogu::Error::Storage {
             path: path.to_owned(),
-            source: std::io::Error::other("文字檔是符號連結，拒絕覆寫"),
+            source: std::io::Error::other(mogu::t("cli.download.text_symlink_refused")),
         });
     }
     mogu::write_private_file(path, bytes).map_err(|source| mogu::Error::Storage {

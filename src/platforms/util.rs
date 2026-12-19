@@ -6,7 +6,7 @@ use std::{fmt, future::Future, time::Duration};
 use reqwest::{Client, Proxy, redirect::Policy};
 use url::Url;
 
-use crate::{Error, Result, auth::CookieCredential};
+use crate::{Error, PlatformId, Result, auth::CookieCredential, i18n};
 
 pub const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,16 +58,17 @@ impl fmt::Debug for ResolverOptions {
 pub fn validate_proxy_url(raw: &str) -> Result<Url> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(Error::Config("代理位址不可為空".into()));
+        return Err(Error::Config(i18n::t("platform.err.proxy_empty").into()));
     }
-    let url = Url::parse(trimmed).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+    let url = Url::parse(trimmed)
+        .map_err(|_| Error::Config(i18n::t("platform.err.proxy_invalid_format").into()))?;
     if !matches!(
         url.scheme(),
         "http" | "https" | "socks5" | "socks5h" | "socks4"
     ) || url.host_str().is_none()
     {
         return Err(Error::Config(
-            "代理位址必須使用 http、https、socks4 或 socks5 協定並包含主機".into(),
+            i18n::t("platform.err.proxy_invalid_scheme").into(),
         ));
     }
     Ok(url)
@@ -85,7 +86,7 @@ pub fn resolver_http_client_with_proxy(
         .redirect(Policy::none());
     if let Some(proxy_url) = proxy {
         let proxy = Proxy::all(proxy_url.as_str())
-            .map_err(|_| Error::Config("代理位址格式無效".to_owned()))?;
+            .map_err(|_| Error::Config(i18n::t("platform.err.proxy_invalid_format").to_owned()))?;
         builder = builder.proxy(proxy);
     } else {
         builder = builder.no_proxy();
@@ -93,6 +94,199 @@ pub fn resolver_http_client_with_proxy(
     builder
         .build()
         .map_err(|_| Error::Config(config_error.to_owned()))
+}
+
+pub(crate) fn err_http_init(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.http_init",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_tls_init(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.tls_init",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_resolve_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.resolve_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_request_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.request_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_request_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.request_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_connect_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.connect_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_read_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.read_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_read_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.read_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_page_request_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.page_request_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_page_request_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.page_request_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_page_read_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.page_read_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_page_read_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.page_read_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_graphql_request_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.graphql_request_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_graphql_request_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.graphql_request_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_graphql_read_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.graphql_read_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_graphql_read_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.graphql_read_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_short_url_request_timeout(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.short_url_request_timeout",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_short_url_request_failed(platform: PlatformId) -> String {
+    i18n::tf(
+        "platform.err.short_url_request_failed",
+        &[("platform", platform.display_name())],
+    )
+}
+
+pub(crate) fn err_api_http(platform: PlatformId, status: u16) -> Error {
+    let status = status.to_string();
+    Error::Network(i18n::tf(
+        "platform.err.api_http",
+        &[("platform", platform.display_name()), ("status", &status)],
+    ))
+}
+
+pub(crate) fn err_page_http(platform: PlatformId, status: u16) -> Error {
+    let status = status.to_string();
+    Error::Network(i18n::tf(
+        "platform.err.page_http",
+        &[("platform", platform.display_name()), ("status", &status)],
+    ))
+}
+
+pub(crate) fn err_graphql_http(platform: PlatformId, status: u16) -> Error {
+    let status = status.to_string();
+    Error::Network(i18n::tf(
+        "platform.err.graphql_http",
+        &[("platform", platform.display_name()), ("status", &status)],
+    ))
+}
+
+pub(crate) fn err_upstream_http(status: u16) -> Error {
+    let status = status.to_string();
+    Error::Network(i18n::tf(
+        "platform.err.upstream_http",
+        &[("status", &status)],
+    ))
+}
+
+pub(crate) fn err_cookie_empty(env_var: &str) -> Error {
+    Error::Config(i18n::tf(
+        "platform.err.cookie_empty",
+        &[("env_var", env_var)],
+    ))
+}
+
+pub(crate) fn err_redirect_disallowed(platform: PlatformId) -> Error {
+    Error::Network(i18n::tf(
+        "platform.err.redirect_disallowed",
+        &[("platform", platform.display_name())],
+    ))
+}
+
+pub(crate) fn err_redirect_too_many(platform: PlatformId) -> Error {
+    Error::Network(i18n::tf(
+        "platform.err.redirect_too_many",
+        &[("platform", platform.display_name())],
+    ))
+}
+
+pub(crate) fn err_short_url_redirect_disallowed(platform: PlatformId) -> Error {
+    Error::Network(i18n::tf(
+        "platform.err.short_url_redirect_disallowed",
+        &[("platform", platform.display_name())],
+    ))
+}
+
+pub(crate) fn err_short_url_redirect_too_many(platform: PlatformId) -> Error {
+    Error::Network(i18n::tf(
+        "platform.err.short_url_redirect_too_many",
+        &[("platform", platform.display_name())],
+    ))
 }
 
 /// Wraps a resolver future with a wall-clock timeout.

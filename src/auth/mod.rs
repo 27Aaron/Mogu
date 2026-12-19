@@ -55,15 +55,15 @@ impl CookieCredential {
     pub fn parse_flexible(raw: impl AsRef<str>) -> Result<Self> {
         let trimmed = raw.as_ref().trim();
         if trimmed.is_empty() {
-            return Err(Error::Config("Cookie 不可為空".into()));
+            return Err(Error::Config(crate::i18n::t("auth.cookie.empty").into()));
         }
 
         if trimmed.starts_with('{') {
             let value: serde_json::Value = serde_json::from_str(trimmed)
-                .map_err(|_| Error::Config("Cookie JSON 格式無效".into()))?;
-            let object = value
-                .as_object()
-                .ok_or_else(|| Error::Config("Cookie JSON 必須是物件格式".into()))?;
+                .map_err(|_| Error::Config(crate::i18n::t("auth.cookie.json_invalid").into()))?;
+            let object = value.as_object().ok_or_else(|| {
+                Error::Config(crate::i18n::t("auth.cookie.json_not_object").into())
+            })?;
             let mut pairs = Vec::with_capacity(object.len());
             for (key, val) in object {
                 let key = key.trim();
@@ -79,7 +79,7 @@ impl CookieCredential {
             }
             let joined = pairs.join("; ");
             return Self::new(joined)
-                .ok_or_else(|| Error::Config("Cookie 包含無效字元或為空".into()));
+                .ok_or_else(|| Error::Config(crate::i18n::t("auth.cookie.invalid").into()));
         }
 
         let stripped = if trimmed
@@ -98,7 +98,8 @@ impl CookieCredential {
             .collect::<Vec<_>>()
             .join("; ");
 
-        Self::new(normalized).ok_or_else(|| Error::Config("Cookie 包含無效字元或為空".into()))
+        Self::new(normalized)
+            .ok_or_else(|| Error::Config(crate::i18n::t("auth.cookie.invalid").into()))
     }
 
     /// Returns the raw Cookie header value.
@@ -281,7 +282,7 @@ fn validate_dotenv_input(key: &str, value: &str) -> io::Result<()> {
     if value.bytes().any(|byte| matches!(byte, b'\0' | b'\r')) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "dotenv 值不可包含 NUL 或歸位字元",
+            crate::i18n::t("auth.dotenv.invalid_value"),
         ));
     }
     Ok(())
@@ -298,7 +299,7 @@ fn validate_dotenv_key(key: &str) -> io::Result<()> {
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "無效的 dotenv 變數名稱",
+            crate::i18n::t("auth.dotenv.invalid_key"),
         ))
     }
 }
@@ -312,7 +313,7 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "dotenv 檔案必須是普通檔案",
+            crate::i18n::t("auth.dotenv.not_regular_file"),
         ));
     }
     #[cfg(unix)]
@@ -321,7 +322,7 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
         if metadata.nlink() != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "dotenv 檔案不可有多個硬連結",
+                crate::i18n::t("auth.dotenv.multi_hardlink"),
             ));
         }
     }
@@ -335,9 +336,12 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
 /// leave a truncated file behind. The credentials file holds every login at
 /// once, which makes that guarantee load-bearing.
 pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "dotenv 路徑必須指向檔案"))?;
+    let file_name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            crate::i18n::t("auth.dotenv.not_file_path"),
+        )
+    })?;
     let mut temporary_name = OsString::from(".");
     temporary_name.push(file_name);
     temporary_name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));

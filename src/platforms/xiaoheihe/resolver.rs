@@ -61,7 +61,7 @@ impl XiaoheiheResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化小黑盒 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Xiaoheihe),
         )?;
         Ok(Self {
             client,
@@ -80,7 +80,7 @@ impl XiaoheiheResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "小黑盒解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Xiaoheihe),
         )
         .await
     }
@@ -122,20 +122,30 @@ impl XiaoheiheResolver {
             .header(COOKIE, format!("x_xhh_tokenid={did}"))
             .send()
             .await
-            .map_err(|error| map_network_error(&error, "小黑盒請求逾時", "小黑盒請求失敗"))?;
+            .map_err(|error| {
+                map_network_error(
+                    &error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Xiaoheihe),
+                    &crate::platforms::util::err_request_failed(crate::PlatformId::Xiaoheihe),
+                )
+            })?;
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "小黑盒 API 回傳 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_api_http(
+                    crate::PlatformId::Xiaoheihe,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "讀取小黑盒回應逾時", "讀取小黑盒回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Xiaoheihe),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Xiaoheihe),
+            )
         })
         .await?;
         let payload: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -179,7 +189,9 @@ impl XiaoheiheResolver {
         let mut current = url.clone();
         for _ in 0..MAX_REDIRECTS {
             if !is_allowed_xiaoheihe_host(&current) {
-                return Err(Error::Network("小黑盒連結重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    crate::PlatformId::Xiaoheihe,
+                ));
             }
             let response = self
                 .client
@@ -188,7 +200,15 @@ impl XiaoheiheResolver {
                 .send()
                 .await
                 .map_err(|error| {
-                    map_network_error(&error, "小黑盒跳轉請求逾時", "小黑盒跳轉請求失敗")
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_short_url_request_timeout(
+                            crate::PlatformId::Xiaoheihe,
+                        ),
+                        &crate::platforms::util::err_short_url_request_failed(
+                            crate::PlatformId::Xiaoheihe,
+                        ),
+                    )
                 })?;
             if !response.status().is_redirection() {
                 return Ok(response.url().clone());
@@ -203,13 +223,17 @@ impl XiaoheiheResolver {
                 let _ = current.set_scheme("https");
             }
             if !is_allowed_xiaoheihe_host(&current) {
-                return Err(Error::Network("小黑盒連結重新導向至未允許的主機".into()));
+                return Err(crate::platforms::util::err_redirect_disallowed(
+                    crate::PlatformId::Xiaoheihe,
+                ));
             }
             if extract_link_id(&current).is_some() {
                 return Ok(current);
             }
         }
-        Err(Error::Network("小黑盒連結重新導向次數過多".into()))
+        Err(crate::platforms::util::err_redirect_too_many(
+            crate::PlatformId::Xiaoheihe,
+        ))
     }
 }
 

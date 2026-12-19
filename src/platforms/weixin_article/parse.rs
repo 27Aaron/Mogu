@@ -584,7 +584,7 @@ fn article_body(container: ElementRef<'_>) -> (Option<String>, Vec<Url>) {
                 if !images.iter().any(|existing| existing == &url) {
                     images.push(url.clone());
                 }
-                Some(format!("![圖片]({url})").into())
+                Some(format!("![{}]({url})", crate::i18n::t("markdown.image_alt")).into())
             },
         )
         .build();

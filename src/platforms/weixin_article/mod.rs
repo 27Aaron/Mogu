@@ -18,7 +18,7 @@ pub use share::extract_share_url;
 /// Static Weixin Official Account article registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::WeixinArticle,
-    "public article page (no login)",
+    "platform.capability.weixin_article",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

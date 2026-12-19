@@ -87,17 +87,28 @@ pub async fn start_web_qr_login_with_proxy(proxy: Option<&Url>) -> Result<QrLogi
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登入請求逾時", "無法連線嗶哩嗶哩登入服務"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.bilibili.login_request_timeout"),
+                crate::i18n::t("platform.bilibili.login_connect_failed"),
+            )
+        })?;
 
     if !response.status().is_success() {
-        return Err(Error::Network(format!(
-            "登入介面回傳 HTTP {}",
-            response.status().as_u16()
+        let code = response.status().as_u16().to_string();
+        return Err(Error::Network(crate::i18n::tf(
+            "platform.bilibili.login_http",
+            &[("status", &code)],
         )));
     }
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登入請求逾時", "無法連線嗶哩嗶哩登入服務")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.bilibili.login_request_timeout"),
+            crate::i18n::t("platform.bilibili.login_connect_failed"),
+        )
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -141,11 +152,14 @@ pub async fn poll_web_qr_login_with_proxy(
 ) -> Result<QrPollStatus> {
     let qrcode_key = qrcode_key.trim();
     if !valid_qrcode_key(qrcode_key) {
-        return Err(Error::Config("qrcode_key 格式無效".into()));
+        return Err(Error::Config(
+            crate::i18n::t("platform.bilibili.login_qrcode_key_invalid").into(),
+        ));
     }
     let client = passport_client_with_proxy(proxy)?;
-    let mut endpoint =
-        Url::parse(POLL_URL).map_err(|_| Error::Config("嗶哩嗶哩 poll API 位址無效".into()))?;
+    let mut endpoint = Url::parse(POLL_URL).map_err(|_| {
+        Error::Config(crate::i18n::t("platform.bilibili.login_poll_url_invalid").into())
+    })?;
     endpoint
         .query_pairs_mut()
         .append_pair("qrcode_key", qrcode_key)
@@ -159,12 +173,19 @@ pub async fn poll_web_qr_login_with_proxy(
         .header(REFERER, "https://www.bilibili.com/")
         .send()
         .await
-        .map_err(|error| map_network_error(&error, "登入輪詢逾時", "無法連線嗶哩嗶哩登入服務"))?;
+        .map_err(|error| {
+            map_network_error(
+                &error,
+                crate::i18n::t("platform.bilibili.login_poll_timeout"),
+                crate::i18n::t("platform.bilibili.login_connect_failed"),
+            )
+        })?;
 
     if !response.status().is_success() {
-        return Err(Error::Network(format!(
-            "登入輪詢回傳 HTTP {}",
-            response.status().as_u16()
+        let code = response.status().as_u16().to_string();
+        return Err(Error::Network(crate::i18n::tf(
+            "platform.bilibili.login_poll_http",
+            &[("status", &code)],
         )));
     }
 
@@ -172,7 +193,11 @@ pub async fn poll_web_qr_login_with_proxy(
     let mut pairs = set_cookie_pairs(response.headers());
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-        map_network_error(error, "登入輪詢逾時", "無法連線嗶哩嗶哩登入服務")
+        map_network_error(
+            error,
+            crate::i18n::t("platform.bilibili.login_poll_timeout"),
+            crate::i18n::t("platform.bilibili.login_connect_failed"),
+        )
     })
     .await?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
@@ -254,9 +279,9 @@ enum PollStep {
 fn poll_step(outcome: Result<QrPollStatus>, consecutive_failures: u32) -> PollStep {
     match outcome {
         Ok(QrPollStatus::Success(cookie)) => PollStep::Finish(Ok(cookie)),
-        Ok(QrPollStatus::Expired) => {
-            PollStep::Finish(Err(Error::Network("QR Code 已過期，請重新執行登入".into())))
-        }
+        Ok(QrPollStatus::Expired) => PollStep::Finish(Err(Error::Network(
+            crate::i18n::t("platform.bilibili.login_qr_expired").into(),
+        ))),
         Ok(QrPollStatus::WaitingScan | QrPollStatus::WaitingConfirm) => PollStep::Continue(None),
         Err(error)
             if is_transient_poll_error(&error)
@@ -286,8 +311,11 @@ where
 {
     let deadline = tokio::time::Instant::now()
         .checked_add(overall_timeout)
-        .ok_or_else(|| Error::Config("QR Code 掃描逾時時間過大".into()))?;
-    let scan_timeout = || Error::Network("QR Code 掃描逾時".into());
+        .ok_or_else(|| {
+            Error::Config(crate::i18n::t("platform.bilibili.login_qr_timeout_overflow").into())
+        })?;
+    let scan_timeout =
+        || Error::Network(crate::i18n::t("platform.bilibili.login_qr_timeout").into());
     let mut confirmed = false;
     let mut consecutive_failures = 0;
     let mut last_error = None;
@@ -338,7 +366,11 @@ async fn exchange_success_url_for_cookies(
             .send()
             .await
             .map_err(|error| {
-                map_network_error(&error, "登入換票逾時", "無法完成嗶哩嗶哩登入換票")
+                map_network_error(
+                    &error,
+                    crate::i18n::t("platform.bilibili.login_exchange_timeout"),
+                    crate::i18n::t("platform.bilibili.login_exchange_failed"),
+                )
             })?;
 
         merge_pairs(pairs, set_cookie_pairs(response.headers()));
@@ -453,7 +485,7 @@ fn has_sessdata(pairs: &[(String, String)]) -> bool {
 fn credential_from_pairs(pairs: &[(String, String)]) -> Result<CookieCredential> {
     if !has_sessdata(pairs) {
         return Err(Error::Network(
-            "登入成功但未拿到 SESSDATA（cookie 交換失敗，請重試）".into(),
+            crate::i18n::t("platform.bilibili.login_missing_sessdata").into(),
         ));
     }
     if pairs.iter().any(|(name, value)| {
@@ -511,15 +543,18 @@ fn is_allowed_bilibili_url(url: &Url) -> bool {
 
 fn passport_client_with_proxy(proxy: Option<&Url>) -> Result<Client> {
     if let Some(proxy_url) = proxy {
-        let parsed =
-            Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+        let parsed = Proxy::all(proxy_url.as_str()).map_err(|_| {
+            Error::Config(crate::i18n::t("platform.err.proxy_invalid_format").into())
+        })?;
         return Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .redirect(Policy::none())
             .proxy(parsed)
             .build()
-            .map_err(|_| Error::Config("無法初始化嗶哩嗶哩登入 HTTP 用戶端".into()));
+            .map_err(|_| {
+                Error::Config(crate::i18n::t("platform.bilibili.login_client_init").into())
+            });
     }
     static CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
@@ -532,7 +567,7 @@ fn passport_client_with_proxy(proxy: Option<&Url>) -> Result<Client> {
         .redirect(Policy::none())
         .no_proxy()
         .build()
-        .map_err(|_| Error::Config("無法初始化嗶哩嗶哩登入 HTTP 用戶端".into()))?;
+        .map_err(|_| Error::Config(crate::i18n::t("platform.bilibili.login_client_init").into()))?;
     Ok(CLIENT.get_or_init(|| client).clone())
 }
 

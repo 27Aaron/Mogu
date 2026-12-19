@@ -186,7 +186,9 @@ impl DownloadedMedia {
                     Ok(_) => {
                         return Err(Error::Storage {
                             path: target,
-                            source: std::io::Error::other("目標不是普通檔案"),
+                            source: std::io::Error::other(crate::i18n::t(
+                                "media.dl.target_not_regular",
+                            )),
                         });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -288,7 +290,9 @@ impl MediaDownloader {
         request_identity: DownloadRequestIdentity,
     ) -> Result<Self> {
         if request_timeout.is_zero() {
-            return Err(Error::Config("媒體下載逾時必須大於零".to_owned()));
+            return Err(Error::Config(
+                crate::i18n::t("media.dl.timeout_positive").to_owned(),
+            ));
         }
         let allowed_hosts = normalize_allowed_hosts(allowed_hosts)?;
         validate_request_identity(&request_identity)?;
@@ -366,7 +370,9 @@ impl MediaDownloader {
     /// Clones the downloader with a timeout no greater than the current limit.
     pub fn with_timeout(&self, request_timeout: Duration) -> Result<Self> {
         if request_timeout.is_zero() {
-            return Err(Error::Config("媒體下載逾時必須大於零".to_owned()));
+            return Err(Error::Config(
+                crate::i18n::t("media.dl.timeout_positive").to_owned(),
+            ));
         }
         Ok(Self {
             workspace_dir: Arc::clone(&self.workspace_dir),
@@ -416,8 +422,9 @@ impl MediaDownloader {
                 .into_iter()
                 .enumerate()
                 .map(|(index, source)| {
-                    let sequence = u32::try_from(index)
-                        .map_err(|_| Error::Config("媒體源數量超出支援範圍".into()))?;
+                    let sequence = u32::try_from(index).map_err(|_| {
+                        Error::Config(crate::i18n::t("media.dl.source_count_overflow").into())
+                    })?;
                     Ok((sequence, source.clone()))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -451,10 +458,9 @@ impl MediaDownloader {
                 let downloader = self.clone();
                 let permit_pool = Arc::clone(&semaphore);
                 join_set.spawn(async move {
-                    let _permit = permit_pool
-                        .acquire_owned()
-                        .await
-                        .map_err(|_| Error::Download("並行下載控制器已關閉".into()))?;
+                    let _permit = permit_pool.acquire_owned().await.map_err(|_| {
+                        Error::Download(crate::i18n::t("media.dl.concurrency_closed").into())
+                    })?;
                     let media = downloader
                         .download_source_with_callback(&source, None, sequence)
                         .await?;
@@ -482,8 +488,10 @@ impl MediaDownloader {
                     }
                     Err(join_err) => {
                         if first_error.is_none() {
-                            first_error =
-                                Some(Error::Download(format!("並行下載任務中止：{join_err}")));
+                            first_error = Some(Error::Download(crate::i18n::tf(
+                                "media.dl.concurrency_task_aborted",
+                                &[("error", &join_err.to_string())],
+                            )));
                             join_set.abort_all();
                         }
                     }
@@ -655,7 +663,7 @@ impl MediaDownloader {
             ),
         )
         .await
-        .map_err(|_| Error::Download("等待同名媒體下載完成逾時".to_owned()))??
+        .map_err(|_| Error::Download(crate::i18n::t("media.dl.lock_wait_timeout").to_owned()))??
         .map(Arc::new);
 
         let final_path = media_task_path(
@@ -746,7 +754,9 @@ impl MediaDownloader {
         .await
         {
             Ok(result) => result,
-            Err(_) => Err(Error::Download("媒體下載總逾時".to_owned())),
+            Err(_) => Err(Error::Download(
+                crate::i18n::t("media.dl.total_timeout").to_owned(),
+            )),
         };
 
         if result.is_err() {
@@ -863,7 +873,9 @@ impl MediaDownloader {
                 (content_length, None)
             };
             if total_hint == Some(0) {
-                return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
+                return Err(Error::InvalidMedia(
+                    crate::i18n::t("media.dl.empty_response").to_owned(),
+                ));
             }
 
             let accepts_bytes = response
@@ -905,7 +917,9 @@ impl MediaDownloader {
                 reject_encoded_response(&fallback_response)?;
                 let fallback_length = checked_content_length(&fallback_response)?;
                 if fallback_length == Some(0) {
-                    return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
+                    return Err(Error::InvalidMedia(
+                        crate::i18n::t("media.dl.empty_response").to_owned(),
+                    ));
                 }
                 let media = self
                     .stream_response(
@@ -940,7 +954,9 @@ impl MediaDownloader {
             let media = decrypt_downloaded_media(media, decode_key, self.decrypt).await?;
             return media.relocate(completed_path).await;
         }
-        Err(Error::Download("媒體下載重試邏輯失敗".into()))
+        Err(Error::Download(
+            crate::i18n::t("media.dl.retry_failed").into(),
+        ))
     }
 
     /// Returns `Ok(None)` when the origin refuses `206 Partial Content` or
@@ -1042,7 +1058,9 @@ impl MediaDownloader {
                 let mut checked_disk_space = false;
                 while let Some(chunk) = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
                     .await
-                    .map_err(|_| Error::Network("分段下載逾時".to_owned()))?
+                    .map_err(|_| {
+                        Error::Network(crate::i18n::t("media.dl.segment_timeout").to_owned())
+                    })?
                     .map_err(map_reqwest_download_error)?
                 {
                     if chunk.is_empty() {
@@ -1051,7 +1069,9 @@ impl MediaDownloader {
                     let chunk_len = chunk.len() as u64;
                     written = written.saturating_add(chunk_len);
                     if written > expected {
-                        return Err(Error::Download("分段下載位元組數超出預期範圍".to_owned()));
+                        return Err(Error::Download(
+                            crate::i18n::t("media.dl.segment_overflow").to_owned(),
+                        ));
                     }
                     enforce_disk_write_budget(
                         parent_dir.as_path(),
@@ -1083,7 +1103,9 @@ impl MediaDownloader {
                     source,
                 })?;
                 if written != expected {
-                    return Err(Error::Download("分段下載未完整接收".to_owned()));
+                    return Err(Error::Download(
+                        crate::i18n::t("media.dl.segment_incomplete").to_owned(),
+                    ));
                 }
                 Ok(true)
             });
@@ -1105,7 +1127,10 @@ impl MediaDownloader {
                     break;
                 }
                 Err(join_err) => {
-                    first_error = Some(Error::Download(format!("分段下載任務中止：{join_err}")));
+                    first_error = Some(Error::Download(crate::i18n::tf(
+                        "media.dl.segment_task_aborted",
+                        &[("error", &join_err.to_string())],
+                    )));
                     join_set.abort_all();
                     break;
                 }
@@ -1166,7 +1191,9 @@ impl MediaDownloader {
         })?;
         drop(merged);
         if total_written != total_bytes {
-            return Err(Error::Download("分段合併後的檔案大小不符".to_owned()));
+            return Err(Error::Download(
+                crate::i18n::t("media.dl.segment_merged_mismatch").to_owned(),
+            ));
         }
 
         merge_guard.armed = false;
@@ -1201,9 +1228,9 @@ impl MediaDownloader {
                     let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
                     pinned_clients.insert(client_key.clone(), client);
                 }
-                pinned_clients
-                    .get(&client_key)
-                    .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?
+                pinned_clients.get(&client_key).ok_or_else(|| {
+                    Error::Download(crate::i18n::t("media.dl.http_client_init_failed").to_owned())
+                })?
             };
 
             let mut request = client
@@ -1232,19 +1259,27 @@ impl MediaDownloader {
                 return Ok(response);
             }
             if redirect_count == MAX_REDIRECTS {
-                return Err(Error::Download("媒體重新導向次數過多".to_owned()));
+                return Err(Error::Download(
+                    crate::i18n::t("media.dl.redirect_too_many").to_owned(),
+                ));
             }
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
-                .ok_or_else(|| Error::Download("媒體重新導向缺少 Location".to_owned()))?
+                .ok_or_else(|| {
+                    Error::Download(crate::i18n::t("media.dl.redirect_missing_location").to_owned())
+                })?
                 .to_str()
-                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
-            current = current
-                .join(location)
-                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
+                .map_err(|_| {
+                    Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
+                })?;
+            current = current.join(location).map_err(|_| {
+                Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
+            })?;
         }
-        Err(Error::Download("媒體重新導向次數過多".to_owned()))
+        Err(Error::Download(
+            crate::i18n::t("media.dl.redirect_too_many").to_owned(),
+        ))
     }
 
     async fn follow_redirects(&self, initial_url: Url, resume_from: u64) -> Result<Response> {
@@ -1268,9 +1303,9 @@ impl MediaDownloader {
                     let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
                     pinned_clients.insert(client_key.clone(), client);
                 }
-                pinned_clients
-                    .get(&client_key)
-                    .ok_or_else(|| Error::Download("媒體 HTTP 用戶端初始化失敗".to_owned()))?
+                pinned_clients.get(&client_key).ok_or_else(|| {
+                    Error::Download(crate::i18n::t("media.dl.http_client_init_failed").to_owned())
+                })?
             };
 
             let response = self
@@ -1282,22 +1317,30 @@ impl MediaDownloader {
             }
 
             if redirect_count == MAX_REDIRECTS {
-                return Err(Error::Download("媒體重新導向次數過多".to_owned()));
+                return Err(Error::Download(
+                    crate::i18n::t("media.dl.redirect_too_many").to_owned(),
+                ));
             }
 
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
-                .ok_or_else(|| Error::Download("媒體重新導向缺少 Location".to_owned()))?
+                .ok_or_else(|| {
+                    Error::Download(crate::i18n::t("media.dl.redirect_missing_location").to_owned())
+                })?
                 .to_str()
-                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
+                .map_err(|_| {
+                    Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
+                })?;
 
-            current = current
-                .join(location)
-                .map_err(|_| Error::Download("媒體重新導向位址無效".to_owned()))?;
+            current = current.join(location).map_err(|_| {
+                Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
+            })?;
         }
 
-        Err(Error::Download("媒體重新導向次數過多".to_owned()))
+        Err(Error::Download(
+            crate::i18n::t("media.dl.redirect_too_many").to_owned(),
+        ))
     }
 
     async fn request_with_client(
@@ -1380,19 +1423,23 @@ impl MediaDownloader {
             loop {
                 let chunk = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
                     .await
-                    .map_err(|_| Error::Network("媒體回應讀取逾時".to_owned()))?
+                    .map_err(|_| {
+                        Error::Network(crate::i18n::t("media.dl.read_timeout").to_owned())
+                    })?
                     .map_err(map_reqwest_download_error)?;
                 let Some(chunk) = chunk else {
                     break;
                 };
-                streamed_bytes = streamed_bytes
-                    .checked_add(chunk.len() as u64)
-                    .ok_or_else(|| Error::Download("媒體大小計算溢出".into()))?;
+                streamed_bytes =
+                    streamed_bytes
+                        .checked_add(chunk.len() as u64)
+                        .ok_or_else(|| {
+                            Error::Download(crate::i18n::t("media.dl.size_overflow").into())
+                        })?;
 
-                sender
-                    .send(chunk)
-                    .await
-                    .map_err(|_| Error::Download("媒體檔案寫入失敗".to_owned()))?;
+                sender.send(chunk).await.map_err(|_| {
+                    Error::Download(crate::i18n::t("media.dl.write_failed").to_owned())
+                })?;
             }
             Ok(())
         }
@@ -1403,7 +1450,9 @@ impl MediaDownloader {
             Ok(result) => result,
             Err(_) => {
                 let _ = tokio::fs::remove_file(&path).await;
-                return Err(Error::Download("媒體檔案寫入任務失敗".to_owned()));
+                return Err(Error::Download(
+                    crate::i18n::t("media.dl.write_task_failed").to_owned(),
+                ));
             }
         };
 
@@ -1418,7 +1467,9 @@ impl MediaDownloader {
         }
 
         if outcome.media.bytes != streamed_bytes {
-            return Err(Error::Download("媒體檔案寫入不完整".to_owned()));
+            return Err(Error::Download(
+                crate::i18n::t("media.dl.write_incomplete").to_owned(),
+            ));
         }
         if let Some(expected) = ranged_response_length {
             let transferred = streamed_bytes.saturating_sub(resume_from);
@@ -1427,7 +1478,7 @@ impl MediaDownloader {
                     let _ = outcome.media.into_path();
                 }
                 return Err(Error::Network(
-                    "媒體分段回應大小與 Content-Range 不一致".to_owned(),
+                    crate::i18n::t("media.dl.content_range_mismatch").to_owned(),
                 ));
             }
         }
@@ -1450,11 +1501,15 @@ impl MediaDownloader {
             }
         };
         if disk_bytes != outcome.media.bytes {
-            return Err(Error::Download("媒體檔案寫入大小不一致".to_owned()));
+            return Err(Error::Download(
+                crate::i18n::t("media.dl.write_size_mismatch").to_owned(),
+            ));
         }
 
         if disk_bytes == 0 {
-            return Err(Error::InvalidMedia("媒體回應為空".to_owned()));
+            return Err(Error::InvalidMedia(
+                crate::i18n::t("media.dl.empty_response").to_owned(),
+            ));
         }
 
         if let Some(expected) = content_length
@@ -1464,7 +1519,7 @@ impl MediaDownloader {
                 let _ = outcome.media.into_path();
             }
             return Err(Error::Network(
-                "媒體檔案大小與 Content-Length 不一致".to_owned(),
+                crate::i18n::t("media.dl.content_length_mismatch").to_owned(),
             ));
         }
 
@@ -1492,7 +1547,7 @@ async fn decrypt_downloaded_media(
     let Some(decrypt) = decrypt else {
         let _ = media.cleanup().await;
         return Err(Error::Config(
-            "媒體需要解密，但下載器未設定解密器".to_owned(),
+            crate::i18n::t("media.dl.decryptor_missing").to_owned(),
         ));
     };
     match decrypt(&media.path, key).await {
@@ -1501,7 +1556,7 @@ async fn decrypt_downloaded_media(
             Ok(false) => {
                 let _ = media.cleanup().await;
                 Err(Error::InvalidMedia(
-                    "decodeKey 與媒體不匹配，解密後沒有有效 BMFF 檔案標頭".into(),
+                    crate::i18n::t("media.dl.decode_key_mismatch").into(),
                 ))
             }
             Err(error) => {
@@ -1534,7 +1589,7 @@ fn validate_request_identity(identity: &DownloadRequestIdentity) -> Result<()> {
     .flatten()
     {
         HeaderValue::try_from(value)
-            .map_err(|_| Error::Config("媒體請求識別碼包含無效 HTTP 標頭值".to_owned()))?;
+            .map_err(|_| Error::Config(crate::i18n::t("media.dl.invalid_header_id").to_owned()))?;
     }
     Ok(())
 }

@@ -56,7 +56,7 @@ impl JandanResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化煎蛋 HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Jandan),
         )?;
         Ok(Self { client, timeout })
     }
@@ -71,7 +71,7 @@ impl JandanResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(normalized),
-            "煎蛋解析總逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Jandan),
         )
         .await
     }
@@ -95,7 +95,13 @@ impl JandanResolver {
                 .header(USER_AGENT, USER_AGENT_VALUE)
                 .send()
                 .await
-                .map_err(|error| map_network_error(&error, "煎蛋請求逾時", "無法連線煎蛋"))?;
+                .map_err(|error| {
+                    map_network_error(
+                        &error,
+                        &crate::platforms::util::err_request_timeout(crate::PlatformId::Jandan),
+                        &crate::platforms::util::err_connect_failed(crate::PlatformId::Jandan),
+                    )
+                })?;
 
             if response.status().is_redirection() {
                 if redirects == MAX_REDIRECTS {
@@ -113,7 +119,11 @@ impl JandanResolver {
 
             map_status(response.status())?;
             let bytes = read_body_limited(response, MAX_HTML_BYTES, |error| {
-                map_network_error(error, "煎蛋請求逾時", "無法連線煎蛋")
+                map_network_error(
+                    error,
+                    &crate::platforms::util::err_request_timeout(crate::PlatformId::Jandan),
+                    &crate::platforms::util::err_connect_failed(crate::PlatformId::Jandan),
+                )
             })
             .await?;
             return String::from_utf8(bytes).map_err(|_| Error::UpstreamChanged);
@@ -145,6 +155,6 @@ pub(super) fn map_status(status: StatusCode) -> Result<()> {
         status if status.is_success() => Ok(()),
         StatusCode::NOT_FOUND | StatusCode::GONE => Err(Error::NotFound),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(Error::RateLimited),
-        status => Err(Error::Network(format!("上游回傳 HTTP {}", status.as_u16()))),
+        status => Err(crate::platforms::util::err_upstream_http(status.as_u16())),
     }
 }

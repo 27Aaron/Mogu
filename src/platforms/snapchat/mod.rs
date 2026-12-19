@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Snapchat,
-    "public spotlight and user videos via yt-dlp",
+    "platform.capability.snapchat",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

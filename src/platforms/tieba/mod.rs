@@ -19,7 +19,7 @@ pub use share::extract_share_url;
 /// Static Tieba adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Tieba,
-    "public thread page (no login)",
+    "platform.capability.tieba",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

@@ -19,7 +19,7 @@ pub use share::extract_share_url;
 /// Static Toutiao adapter registration.
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Toutiao,
-    "public page (no login)",
+    "platform.capability.toutiao",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

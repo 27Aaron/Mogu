@@ -15,7 +15,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Youtube,
-    "videos, shorts, and YouTube Music via yt-dlp (optional cookie)",
+    "platform.capability.youtube",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

@@ -61,7 +61,14 @@ pub struct PlatformAuthSpec {
     pub required_cookie_keys: &'static [&'static str],
     pub any_cookie_keys: &'static [&'static str],
     pub qr_mode: QrLoginMode,
-    pub cookie_guide: &'static str,
+    pub cookie_guide_key: &'static str,
+}
+
+impl PlatformAuthSpec {
+    /// Returns the localized cookie acquisition guide in the active locale.
+    pub fn cookie_guide(&self) -> &'static str {
+        crate::i18n::t(self.cookie_guide_key)
+    }
 }
 
 pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
@@ -71,7 +78,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &["SESSDATA"],
         any_cookie_keys: &[],
         qr_mode: QrLoginMode::Native,
-        cookie_guide: "從 bilibili.com 登入後的瀏覽器 Cookie 取得，需包含 SESSDATA",
+        cookie_guide_key: "auth.guide.bilibili",
     },
     PlatformAuthSpec {
         platform: PlatformId::Douban,
@@ -79,7 +86,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["dbcl2", "bid"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 douban.com 登入後的瀏覽器 Cookie 取得，建議包含 dbcl2",
+        cookie_guide_key: "auth.guide.douban",
     },
     PlatformAuthSpec {
         platform: PlatformId::Douyin,
@@ -87,7 +94,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["sessionid", "sessionid_ss", "ttwid"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "從 douyin.com 登入後的瀏覽器 Cookie 取得，建議包含 sessionid 或 ttwid",
+        cookie_guide_key: "auth.guide.douyin",
     },
     PlatformAuthSpec {
         platform: PlatformId::Instagram,
@@ -95,7 +102,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["sessionid", "ds_user_id", "csrftoken"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 instagram.com 登入後的瀏覽器 Cookie 取得，建議包含 sessionid",
+        cookie_guide_key: "auth.guide.instagram",
     },
     PlatformAuthSpec {
         platform: PlatformId::Kuaishou,
@@ -103,7 +110,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["did", "userId", "kuaishou.server.web_st"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 kuaishou.com 登入後的瀏覽器 Cookie 取得，建議包含 did",
+        cookie_guide_key: "auth.guide.kuaishou",
     },
     PlatformAuthSpec {
         platform: PlatformId::Threads,
@@ -111,7 +118,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["sessionid", "ds_user_id", "csrftoken"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 threads.com 登入後的瀏覽器 Cookie 取得，用於登入牆內貼文",
+        cookie_guide_key: "auth.guide.threads",
     },
     PlatformAuthSpec {
         platform: PlatformId::Tiktok,
@@ -119,7 +126,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["sessionid", "sessionid_ss", "tt_webid"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 tiktok.com 登入後的瀏覽器 Cookie 取得，建議包含 sessionid",
+        cookie_guide_key: "auth.guide.tiktok",
     },
     PlatformAuthSpec {
         platform: PlatformId::Twitter,
@@ -127,7 +134,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &["ct0", "auth_token"],
         any_cookie_keys: &[],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 x.com 登入後的瀏覽器 Cookie 取得，需同時包含 ct0 與 auth_token",
+        cookie_guide_key: "auth.guide.twitter",
     },
     PlatformAuthSpec {
         platform: PlatformId::WeixinChannels,
@@ -135,7 +142,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &["hy_user"],
         any_cookie_keys: &["hy_token", "token"],
         qr_mode: QrLoginMode::Native,
-        cookie_guide: "需使用騰訊元寶（yuanbao.tencent.com）登入後的 Cookie，包含 hy_user 與 hy_token/token",
+        cookie_guide_key: "auth.guide.weixin_channels",
     },
     PlatformAuthSpec {
         platform: PlatformId::Xhs,
@@ -143,7 +150,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["web_session", "a1"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 xiaohongshu.com 登入後的瀏覽器 Cookie 取得，建議包含 web_session 或 a1",
+        cookie_guide_key: "auth.guide.xhs",
     },
     PlatformAuthSpec {
         platform: PlatformId::Youtube,
@@ -151,7 +158,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &[],
         any_cookie_keys: &["SID", "HSID", "SAPISID", "__Secure-3PSID"],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "可選：從 youtube.com 登入後的瀏覽器 Cookie 取得，用於年齡限制或會員影片",
+        cookie_guide_key: "auth.guide.youtube",
     },
     PlatformAuthSpec {
         platform: PlatformId::Zhihu,
@@ -159,7 +166,7 @@ pub const PLATFORM_AUTH_SPECS: &[PlatformAuthSpec] = &[
         required_cookie_keys: &["d_c0"],
         any_cookie_keys: &[],
         qr_mode: QrLoginMode::BridgeOnly,
-        cookie_guide: "從 zhihu.com 登入後的瀏覽器 Cookie 取得，需包含 d_c0（用於介面簽名）",
+        cookie_guide_key: "auth.guide.zhihu",
     },
 ];
 

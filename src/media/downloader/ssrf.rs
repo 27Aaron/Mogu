@@ -20,26 +20,40 @@ pub(super) fn validate_media_url<'a>(
     allowed_hosts: &HashSet<String>,
 ) -> Result<&'a str> {
     if url.scheme() != "https" {
-        return Err(Error::Download("媒體位址必須使用 HTTPS".to_owned()));
+        return Err(Error::Download(
+            crate::i18n::t("media.dl.ssrf_https_required").to_owned(),
+        ));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(Error::Download("媒體位址不能包含使用者憑證".to_owned()));
+        return Err(Error::Download(
+            crate::i18n::t("media.dl.ssrf_userinfo").to_owned(),
+        ));
     }
     // Reviewed CDN hosts may use non-default HTTPS ports.
     if url.fragment().is_some() {
-        return Err(Error::Download("媒體位址不能包含片段識別碼".to_owned()));
+        return Err(Error::Download(
+            crate::i18n::t("media.dl.ssrf_fragment").to_owned(),
+        ));
     }
     if url.port() == Some(0) {
-        return Err(Error::Download("媒體位址連接埠無效".to_owned()));
+        return Err(Error::Download(
+            crate::i18n::t("media.dl.ssrf_invalid_port").to_owned(),
+        ));
     }
 
     let host = match url.host() {
         Some(Host::Domain(host)) if !host.ends_with('.') => host,
-        _ => return Err(Error::Download("媒體位址主機無效".to_owned())),
+        _ => {
+            return Err(Error::Download(
+                crate::i18n::t("media.dl.ssrf_invalid_host").to_owned(),
+            ));
+        }
     };
     let normalized = host.to_ascii_lowercase();
     if !host_is_allowed(&normalized, allowed_hosts) {
-        return Err(Error::Download("媒體位址主機不在允許列表中".to_owned()));
+        return Err(Error::Download(
+            crate::i18n::t("media.dl.ssrf_host_not_allowed").to_owned(),
+        ));
     }
 
     Ok(host)
@@ -53,19 +67,21 @@ pub(super) fn host_is_allowed(host: &str, allowed_hosts: &HashSet<String>) -> bo
 pub(super) async fn resolve_public_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     let addresses = timeout(DNS_TIMEOUT, tokio::net::lookup_host((host, port)))
         .await
-        .map_err(|_| Error::Network("媒體主機 DNS 解析逾時".to_owned()))?
-        .map_err(|_| Error::Network("媒體主機 DNS 解析失敗".to_owned()))?
+        .map_err(|_| Error::Network(crate::i18n::t("media.dl.dns_timeout").to_owned()))?
+        .map_err(|_| Error::Network(crate::i18n::t("media.dl.dns_failed").to_owned()))?
         .collect::<Vec<_>>();
 
     if addresses.is_empty() {
-        return Err(Error::Network("媒體主機沒有可用 DNS 位址".to_owned()));
+        return Err(Error::Network(
+            crate::i18n::t("media.dl.dns_no_addr").to_owned(),
+        ));
     }
     if addresses
         .iter()
         .any(|address| is_forbidden_ip(address.ip()))
     {
         return Err(Error::Download(
-            "媒體主機解析到了不允許的網路位址".to_owned(),
+            crate::i18n::t("media.dl.ssrf_disallowed_ip").to_owned(),
         ));
     }
 
@@ -160,7 +176,9 @@ pub(super) fn normalize_allowed_hosts(
             .iter()
             .any(|host| !valid_allowlist_entry(host))
     {
-        return Err(Error::Config("媒體主機允許列表無效".to_owned()));
+        return Err(Error::Config(
+            crate::i18n::t("media.dl.ssrf_allowlist_invalid").to_owned(),
+        ));
     }
     Ok(allowed_hosts)
 }

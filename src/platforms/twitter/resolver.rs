@@ -61,7 +61,7 @@ impl TwitterResolver {
 
     pub fn with_cookie(cookie: impl Into<String>) -> Result<Self> {
         let cred = CookieCredential::new(cookie)
-            .ok_or_else(|| Error::Config("TWITTER_COOKIE 不能為空".into()))?;
+            .ok_or_else(|| crate::platforms::util::err_cookie_empty("TWITTER_COOKIE"))?;
         Self::with_options(ResolverOptions::default().with_cookie(Some(cred)))
     }
 
@@ -70,7 +70,7 @@ impl TwitterResolver {
         let client = resolver_http_client_with_proxy(
             timeout,
             options.proxy.as_ref(),
-            "無法初始化 Twitter/X HTTP 用戶端",
+            &crate::platforms::util::err_http_init(crate::PlatformId::Twitter),
         )?;
         Ok(Self {
             client,
@@ -97,7 +97,7 @@ impl TwitterResolver {
         resolve_with_timeout(
             self.timeout,
             self.resolve_normalized(&url),
-            "Twitter/X 解析逾時",
+            &crate::platforms::util::err_resolve_timeout(crate::PlatformId::Twitter),
         )
         .await
     }
@@ -165,22 +165,30 @@ impl TwitterResolver {
         }
 
         let response = req.send().await.map_err(|error| {
-            map_network_error(&error, "Twitter/X 請求逾時", "Twitter/X 請求失敗")
+            map_network_error(
+                &error,
+                &crate::platforms::util::err_request_timeout(crate::PlatformId::Twitter),
+                &crate::platforms::util::err_request_failed(crate::PlatformId::Twitter),
+            )
         })?;
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Error::LoginRequired),
             StatusCode::NOT_FOUND => return Err(Error::NotFound),
             status if !status.is_success() => {
-                return Err(Error::Network(format!(
-                    "Twitter/X GraphQL 回傳 HTTP {}",
-                    status.as_u16()
-                )));
+                return Err(crate::platforms::util::err_graphql_http(
+                    crate::PlatformId::Twitter,
+                    status.as_u16(),
+                ));
             }
             _ => {}
         }
         let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
-            map_network_error(error, "讀取 Twitter/X 回應逾時", "讀取 Twitter/X 回應失敗")
+            map_network_error(
+                error,
+                &crate::platforms::util::err_read_timeout(crate::PlatformId::Twitter),
+                &crate::platforms::util::err_read_failed(crate::PlatformId::Twitter),
+            )
         })
         .await?;
         serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)

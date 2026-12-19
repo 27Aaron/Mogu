@@ -16,7 +16,7 @@ pub use share::extract_share_url;
 
 pub const SPEC: PlatformSpec = PlatformSpec::new(
     PlatformId::Xhs,
-    "notes, videos, watermark-free images, and Live Photos (PC/H5/guest fallback; optional cookie)",
+    "platform.capability.xhs",
     extract_share_url,
     REVIEWED_MEDIA_HOSTS,
     download_identity,

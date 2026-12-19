@@ -19,9 +19,9 @@ pub(super) fn print_qr_payload(payload: &QrPayload, fallback_url: Option<&str>) 
                 QrPayload::Url(url) => Some(url.as_str()),
                 _ => None,
             }) {
-                ui::note(format!("終端機無法繪製 QR Code，請直接開啟連結：{url}"));
+                ui::note(mogu::tf("cli.qr.render_url_fallback", &[("url", url)]));
             } else {
-                ui::note("終端機無法繪製 QR Code 圖片");
+                ui::note(mogu::t("cli.qr.render_image_failed"));
             }
         }
     }
