@@ -1,0 +1,11 @@
+{
+  "__typename": "GraphImage",
+  "shortcode": "C8image001",
+  "edge_media_to_caption": {
+    "edges": [
+      { "node": { "text": "Single still image post" } }
+    ]
+  },
+  "display_url": "https://scontent.cdninstagram.com/v/still.jpg",
+  "dimensions": { "width": 1440, "height": 1800 }
+}

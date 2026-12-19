@@ -1,35 +1,51 @@
-use crate::{ContentKind, Error, MediaItem, PlatformId};
+use serde_json::Value;
+
+use crate::{ContentKind, CredentialStatus, Error, MediaItem, PlatformId};
 
 use super::{
-    extract_share_url,
+    DoubanResolver, extract_share_url,
     parse::{build_topic_post, parse_duration_secs},
 };
 
+const TOPIC_MIXED_FIXTURE: &str = include_str!("../../../tests/fixtures/douban/topic_mixed.json");
+const TOPIC_TEXT_FIXTURE: &str = include_str!("../../../tests/fixtures/douban/topic_text.json");
+const TOPIC_UNREVIEWED_FIXTURE: &str =
+    include_str!("../../../tests/fixtures/douban/topic_unreviewed_media.json");
+
 #[test]
-fn extracts_douban_topic_and_short_links() {
-    let topic = extract_share_url("https://www.douban.com/group/topic/301234567/?_i=abc").unwrap();
+fn extracts_douban_topic_mobile_and_short_links() {
+    let topic = extract_share_url("https://www.douban.com/group/topic/508881448/?_i=abc").unwrap();
     assert_eq!(
         topic.as_str(),
-        "https://www.douban.com/group/topic/301234567/"
+        "https://www.douban.com/group/topic/508881448/"
     );
 
-    let mobile = extract_share_url("https://m.douban.com/topic/301234567/").unwrap();
+    let mobile = extract_share_url("https://m.douban.com/topic/508881448/").unwrap();
     assert_eq!(
         mobile.as_str(),
-        "https://www.douban.com/group/topic/301234567/"
+        "https://www.douban.com/group/topic/508881448/"
     );
 
     let short = extract_share_url("https://douc.cc/AbCdEf").unwrap();
     assert_eq!(short.host_str(), Some("douc.cc"));
-
-    assert!(matches!(
-        extract_share_url("https://www.douban.com/gallery/topic/12345/"),
-        Err(Error::UnsupportedUrl)
-    ));
 }
 
 #[test]
-fn parses_mixed_topic_animations_duration_and_pure_text() {
+fn rejects_unsupported_douban_urls() {
+    for raw in [
+        "https://www.douban.com/gallery/topic/12345/",
+        "https://www.douban.com/group/explore",
+        "https://example.com/group/topic/12345/",
+    ] {
+        assert!(
+            matches!(extract_share_url(raw), Err(Error::UnsupportedUrl)),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn parses_duration_strings_and_integers() {
     assert_eq!(
         parse_duration_secs(Some(&serde_json::json!("01:02:03"))),
         Some(3723)
@@ -38,40 +54,43 @@ fn parses_mixed_topic_animations_duration_and_pure_text() {
         parse_duration_secs(Some(&serde_json::json!("02:30"))),
         Some(150)
     );
+    assert_eq!(parse_duration_secs(Some(&serde_json::json!(42))), Some(42));
+    assert_eq!(parse_duration_secs(Some(&serde_json::json!(0))), None);
+    assert_eq!(parse_duration_secs(Some(&serde_json::json!(""))), None);
+}
 
-    let payload = serde_json::json!({
-        "title": "小組測試話題",
-        "content": "<p>正文段落</p>",
-        "photos": [
-            {
-                "image": {
-                    "is_animated": false,
-                    "large": {"url": "https://img1.doubanio.com/view/group_topic/l/public/p1.jpg", "width": 1000, "height": 800}
-                }
-            },
-            {
-                "image": {
-                    "is_animated": true,
-                    "normal": {"url": "https://img1.doubanio.com/view/group_topic/m/public/p2.jpg"},
-                    "video": {"url": "https://img1.doubanio.com/view/group_topic/raw/public/p2.mp4", "width": 480, "height": 360}
-                }
-            }
-        ]
-    });
-    let post = build_topic_post("301234567", &payload).unwrap();
+#[test]
+fn parses_mixed_topic_fixture_into_video_image_and_animation() {
+    let payload: Value = serde_json::from_str(TOPIC_MIXED_FIXTURE).unwrap();
+    let post = build_topic_post("508881448", &payload).unwrap();
     assert_eq!(post.platform, PlatformId::Douban);
     assert_eq!(post.kind, ContentKind::Mixed);
-    assert_eq!(post.media.len(), 2);
-    assert!(matches!(post.media[0], MediaItem::Image { .. }));
-    assert!(matches!(post.media[1], MediaItem::Animation { .. }));
-    assert_eq!(post.content.as_deref(), Some("正文段落"));
+    assert_eq!(post.media.len(), 3);
+    assert!(matches!(post.media[0], MediaItem::Video { .. }));
+    assert!(matches!(post.media[1], MediaItem::Image { .. }));
+    assert!(matches!(post.media[2], MediaItem::Animation { .. }));
+    assert_eq!(post.primary_video().unwrap().duration_secs, Some(42));
+    assert!(post.content.as_deref().unwrap().contains("**影片**"));
+}
 
-    let text_only = serde_json::json!({
-        "title": "純文字話題",
-        "content": "<p>沒有圖片的正文</p>",
-        "photos": []
-    });
-    let text_post = build_topic_post("301234568", &text_only).unwrap();
+#[test]
+fn parses_pure_text_and_filters_unreviewed_hosts() {
+    let text_payload: Value = serde_json::from_str(TOPIC_TEXT_FIXTURE).unwrap();
+    let text_post = build_topic_post("508881449", &text_payload).unwrap();
     assert_eq!(text_post.kind, ContentKind::RichText);
     assert!(text_post.media.is_empty());
+    assert!(text_post.content.as_deref().unwrap().contains("筆記段落"));
+
+    let unreviewed: Value = serde_json::from_str(TOPIC_UNREVIEWED_FIXTURE).unwrap();
+    let filtered = build_topic_post("508881450", &unreviewed).unwrap();
+    assert_eq!(filtered.kind, ContentKind::RichText);
+    assert!(filtered.media.is_empty());
+}
+
+#[test]
+fn resolver_reports_credential_status_and_redacts_debug() {
+    let resolver = DoubanResolver::with_cookie("dbcl2=\"123456:secret_token\"; bid=abc").unwrap();
+    assert_eq!(resolver.credential_status(), CredentialStatus::Present);
+    let dbg = format!("{resolver:?}");
+    assert!(!dbg.contains("secret_token"));
 }

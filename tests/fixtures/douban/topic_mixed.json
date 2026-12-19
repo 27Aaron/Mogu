@@ -1,0 +1,27 @@
+{
+  "title": "豆瓣小組混排話題",
+  "content": "<p>這是一篇包含<strong>影片</strong>、圖片與動圖的測試話題。</p>",
+  "video_info": {
+    "video_url": "https://vt1.doubanio.com/20260101/clip.mp4",
+    "cover_url": "https://img1.doubanio.com/view/group_topic/l/public/vcover.jpg",
+    "video_width": 720,
+    "video_height": 1280,
+    "duration": "00:42"
+  },
+  "photos": [
+    {
+      "image": {
+        "is_animated": false,
+        "normal": { "url": "https://img1.doubanio.com/view/group_topic/m/public/p1.jpg", "width": 600, "height": 480 },
+        "large": { "url": "https://img1.doubanio.com/view/group_topic/l/public/p1.jpg", "width": 1200, "height": 960 }
+      }
+    },
+    {
+      "image": {
+        "is_animated": true,
+        "normal": { "url": "https://img2.doubanio.com/view/group_topic/m/public/gif2.jpg" },
+        "video": { "url": "https://img2.doubanio.com/view/group_topic/raw/public/gif2.mp4", "width": 480, "height": 360 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "data": {
+    "data": {
+      "edges": [
+        {
+          "node": {
+            "thread_items": [
+              {
+                "post": {
+                  "code": "C8txt",
+                  "caption": { "text": "Pure text thread post" },
+                  "media_type": 19
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

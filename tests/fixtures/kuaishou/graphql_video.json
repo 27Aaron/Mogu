@@ -1,0 +1,30 @@
+{
+  "data": {
+    "visionVideoDetail": {
+      "photo": {
+        "id": "3xmp7ekxhsw3i9s",
+        "caption": "快手測試影片標題",
+        "coverUrl": "https://p1.a.yximgs.com/cover.jpg",
+        "manifestH265": {
+          "adaptationSet": [
+            {
+              "duration": 15000,
+              "representation": [
+                {
+                  "url": "https://v2.kwaicdn.com/ignored.mp4",
+                  "backupUrl": [
+                    "https://txmov2.a.yximgs.com/video-h265.mp4"
+                  ],
+                  "codecs": "hevc",
+                  "width": 720,
+                  "height": 1280,
+                  "avgBitrate": 1400000
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "7106594312292453675",
+  "title": "TikTok Fallback Clip",
+  "description": "Via yt-dlp fallback",
+  "webpage_url": "https://www.tiktok.com/@tiktok/video/7106594312292453675",
+  "thumbnail": "https://p16-sign.tiktokcdn-us.com/cover.jpg",
+  "duration": 25,
+  "width": 1080,
+  "height": 1920,
+  "vcodec": "h264",
+  "acodec": "aac"
+}

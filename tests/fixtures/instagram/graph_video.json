@@ -1,0 +1,13 @@
+{
+  "__typename": "GraphVideo",
+  "shortcode": "C8video001",
+  "edge_media_to_caption": {
+    "edges": [
+      { "node": { "text": "GraphQL video caption" } }
+    ]
+  },
+  "display_url": "https://scontent.cdninstagram.com/v/poster.jpg",
+  "video_url": "https://video.cdninstagram.com/v/reel.mp4",
+  "video_duration": 22.4,
+  "dimensions": { "width": 1080, "height": 1920 }
+}

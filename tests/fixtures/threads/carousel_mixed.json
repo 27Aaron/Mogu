@@ -1,0 +1,42 @@
+{
+  "data": {
+    "data": {
+      "edges": [
+        {
+          "node": {
+            "thread_items": [
+              {
+                "post": {
+                  "code": "DhD-7YKEjlC",
+                  "caption": { "text": "Threads carousel caption\nExtra line" },
+                  "media_type": 8,
+                  "carousel_media": [
+                    {
+                      "image_versions2": {
+                        "candidates": [
+                          { "url": "https://scontent.cdninstagram.com/v/img1.jpg", "width": 1080, "height": 1080 }
+                        ]
+                      }
+                    },
+                    {
+                      "original_width": 720,
+                      "original_height": 1280,
+                      "image_versions2": {
+                        "candidates": [
+                          { "url": "https://scontent.cdninstagram.com/v/thumb.jpg" }
+                        ]
+                      },
+                      "video_versions": [
+                        { "url": "https://video.fbcdn.net/v/clip.mp4" }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

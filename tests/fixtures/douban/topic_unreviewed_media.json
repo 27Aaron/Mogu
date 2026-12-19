@@ -1,0 +1,12 @@
+{
+  "title": "過濾未授權網域",
+  "content": "<p>保留正文但過濾外部圖床</p>",
+  "photos": [
+    {
+      "image": {
+        "is_animated": false,
+        "large": { "url": "https://untrusted.example.com/pic.jpg", "width": 800, "height": 600 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "data": {
+      "post": {
+        "title": "Pure Text Essay",
+        "isLocked": false,
+        "content": {
+          "bodyModel": {
+            "paragraphs": [
+              { "type": "P", "text": "First paragraph without images.", "markups": [] },
+              {
+                "type": "MIXTAPE_EMBED",
+                "text": "Reference",
+                "markups": [],
+                "mixtapeMetadata": { "href": "https://www.rust-lang.org/" }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+]

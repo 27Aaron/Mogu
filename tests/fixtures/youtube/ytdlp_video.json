@@ -1,0 +1,13 @@
+{
+  "id": "dQw4w9WgXcQ",
+  "title": "Demo 4K Video",
+  "description": "Official video description",
+  "webpage_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+  "duration": 212,
+  "width": 3840,
+  "height": 2160,
+  "filesize": 243793920,
+  "vcodec": "avc1.640033",
+  "acodec": "mp4a.40.2"
+}

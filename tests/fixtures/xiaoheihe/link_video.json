@@ -1,0 +1,9 @@
+{
+  "link": {
+    "title": "小黑盒測試影片",
+    "text": "影片說明文字",
+    "has_video": true,
+    "video_url": "https://cdn.max-c.com/v/clip.mp4",
+    "video_thumb": "https://imgheybox.max-c.com/v/thumb.jpg"
+  }
+}

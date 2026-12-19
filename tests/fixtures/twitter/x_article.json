@@ -1,0 +1,49 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "rest_id": "1900000000000000002",
+        "legacy": { "full_text": "" },
+        "article": {
+          "article_results": {
+            "result": {
+              "title": "My X Article",
+              "cover_media": {
+                "media_info": {
+                  "original_img_url": "https://pbs.twimg.com/media/cover.jpg"
+                }
+              },
+              "media_entities": [
+                {
+                  "media_id": "img-1",
+                  "media_info": {
+                    "__typename": "ApiImage",
+                    "original_img_url": "https://pbs.twimg.com/media/body1.jpg",
+                    "original_img_width": 1600,
+                    "original_img_height": 900
+                  }
+                }
+              ],
+              "content_state": {
+                "blocks": [
+                  { "type": "header-one", "text": "Intro", "inlineStyleRanges": [], "entityRanges": [] },
+                  {
+                    "type": "unstyled",
+                    "text": "Hello Rust link",
+                    "inlineStyleRanges": [{ "style": "Bold", "offset": 6, "length": 4 }],
+                    "entityRanges": [{ "offset": 11, "length": 4, "key": 0 }]
+                  },
+                  { "type": "unordered-list-item", "text": "Bullet", "inlineStyleRanges": [], "entityRanges": [] },
+                  { "type": "ordered-list-item", "text": "Numbered", "inlineStyleRanges": [], "entityRanges": [] }
+                ],
+                "entityMap": [
+                  { "key": "0", "value": { "type": "LINK", "data": { "url": "https://www.rust-lang.org/" } } }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

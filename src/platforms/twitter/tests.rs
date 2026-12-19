@@ -1,106 +1,96 @@
+use serde_json::Value;
 use url::Url;
 
-use crate::{ContentKind, CredentialStatus, MediaItem, PlatformId};
+use crate::{ContentKind, CredentialStatus, Error, MediaItem, PlatformId};
 
 use super::{TwitterResolver, extract_share_url, parse::parse_tweet_graphql};
+
+const TWEET_MIXED_FIXTURE: &str = include_str!("../../../tests/fixtures/twitter/tweet_mixed.json");
+const TWEET_VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/twitter/tweet_video.json");
+const TWEET_NOTE_FIXTURE: &str = include_str!("../../../tests/fixtures/twitter/tweet_note.json");
+const X_ARTICLE_FIXTURE: &str = include_str!("../../../tests/fixtures/twitter/x_article.json");
+const TWEET_TOMBSTONE_FIXTURE: &str =
+    include_str!("../../../tests/fixtures/twitter/tweet_tombstone.json");
 
 #[test]
 fn normalizes_twitter_and_mirror_hosts_to_x_com() {
     let url =
-        extract_share_url("https://fixupx.com/rustlang/status/1800000000000000001?s=20").unwrap();
+        extract_share_url("https://fixupx.com/rustlang/status/1908479478159818903?s=20").unwrap();
     assert_eq!(
         url.as_str(),
-        "https://x.com/rustlang/status/1800000000000000001"
+        "https://x.com/rustlang/status/1908479478159818903"
     );
+
+    let vx = extract_share_url("https://vxtwitter.com/user/status/123456").unwrap();
+    assert_eq!(vx.as_str(), "https://x.com/user/status/123456");
 
     let article = extract_share_url("https://twitter.com/i/article/1900000000000000002").unwrap();
     assert_eq!(
         article.as_str(),
         "https://x.com/i/article/1900000000000000002"
     );
+
+    assert!(matches!(
+        extract_share_url("https://x.com/rustlang"),
+        Err(Error::UnsupportedUrl)
+    ));
 }
 
 #[test]
-fn parses_tweet_mixed_media_and_x_article_markdown() {
+fn parses_mixed_media_and_expands_tco_links() {
     let url = Url::parse("https://x.com/rustlang/status/1800000000000000001").unwrap();
-    let tweet_payload = serde_json::json!({
-        "data": {
-            "tweetResult": {
-                "result": {
-                    "rest_id": "1800000000000000001",
-                    "legacy": {
-                        "full_text": "Check https://t.co/link1 https://t.co/pic1",
-                        "entities": {
-                            "urls": [{"url": "https://t.co/link1", "expanded_url": "https://rust-lang.org"}],
-                            "media": [{"url": "https://t.co/pic1"}]
-                        },
-                        "extended_entities": {
-                            "media": [
-                                {
-                                    "type": "photo",
-                                    "url": "https://t.co/pic1",
-                                    "media_url_https": "https://pbs.twimg.com/media/abc.jpg",
-                                    "original_info": {"width": 1200, "height": 800}
-                                },
-                                {
-                                    "type": "animated_gif",
-                                    "url": "https://t.co/pic1",
-                                    "media_url_https": "https://pbs.twimg.com/tweet_video_thumb/g.jpg",
-                                    "original_info": {"width": 480, "height": 480},
-                                    "video_info": {
-                                        "variants": [{"content_type": "video/mp4", "bit_rate": 0, "url": "https://video.twimg.com/tweet_video/g.mp4"}]
-                                    }
-                                }
-                            ]
-                        }
-                    }
-                }
-            }
-        }
-    });
-    let post = parse_tweet_graphql(&url, "1800000000000000001", &tweet_payload).unwrap();
+    let payload: Value = serde_json::from_str(TWEET_MIXED_FIXTURE).unwrap();
+    let post = parse_tweet_graphql(&url, "1800000000000000001", &payload).unwrap();
     assert_eq!(post.platform, PlatformId::Twitter);
     assert_eq!(post.kind, ContentKind::Mixed);
     assert_eq!(post.content.as_deref(), Some("Check https://rust-lang.org"));
     assert!(matches!(post.media[0], MediaItem::Image { .. }));
     assert!(matches!(post.media[1], MediaItem::Animation { .. }));
+}
 
-    let article_payload = serde_json::json!({
-        "data": {
-            "tweetResult": {
-                "result": {
-                    "rest_id": "1900000000000000002",
-                    "legacy": {"full_text": ""},
-                    "article": {
-                        "article_results": {
-                            "result": {
-                                "title": "My X Article",
-                                "cover_media": {"media_info": {"original_img_url": "https://pbs.twimg.com/media/cover.jpg"}},
-                                "content_state": {
-                                    "blocks": [
-                                        {"type": "header-one", "text": "Intro", "inlineStyleRanges": [], "entityRanges": []},
-                                        {"type": "unstyled", "text": "Hello Rust", "inlineStyleRanges": [{"style": "Bold", "offset": 6, "length": 4}], "entityRanges": []}
-                                    ],
-                                    "entityMap": []
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    });
-    let article_post = parse_tweet_graphql(&url, "1900000000000000002", &article_payload).unwrap();
-    assert_eq!(article_post.title.as_deref(), Some("My X Article"));
-    assert!(article_post.content.as_deref().unwrap().contains("# Intro"));
-    assert!(
-        article_post
-            .content
-            .as_deref()
-            .unwrap()
-            .contains("Hello **Rust**")
+#[test]
+fn parses_video_variants_and_long_note_tweets() {
+    let url = Url::parse("https://x.com/rustlang/status/1908479478159818904").unwrap();
+    let vid_val: Value = serde_json::from_str(TWEET_VIDEO_FIXTURE).unwrap();
+    let video = parse_tweet_graphql(&url, "1908479478159818904", &vid_val).unwrap();
+    assert_eq!(video.kind, ContentKind::Video);
+    let primary = video.primary_video().unwrap();
+    assert_eq!(primary.bitrate_bps, Some(2_176_000));
+    assert_eq!(primary.duration_secs, Some(32));
+    assert_eq!(video.video_fallbacks().len(), 1);
+
+    let note_val: Value = serde_json::from_str(TWEET_NOTE_FIXTURE).unwrap();
+    let note = parse_tweet_graphql(&url, "1908479478159818903", &note_val).unwrap();
+    assert_eq!(note.kind, ContentKind::Text);
+    assert_eq!(
+        note.content.as_deref(),
+        Some("Full long-form note tweet pointing to https://www.rust-lang.org/community")
     );
+}
 
-    let resolver = TwitterResolver::with_cookie("ct0=abc; auth_token=def").unwrap();
+#[test]
+fn parses_x_article_draft_js_and_tombstone_errors() {
+    let url = Url::parse("https://x.com/i/article/1900000000000000002").unwrap();
+    let art_val: Value = serde_json::from_str(X_ARTICLE_FIXTURE).unwrap();
+    let article = parse_tweet_graphql(&url, "1900000000000000002", &art_val).unwrap();
+    assert_eq!(article.title.as_deref(), Some("My X Article"));
+    assert_eq!(article.kind, ContentKind::ImageSet);
+    let md = article.content.as_deref().unwrap();
+    assert!(md.contains("# Intro"));
+    assert!(md.contains("Hello **Rust** [link](https://www.rust-lang.org/)"));
+    assert!(md.contains("- Bullet"));
+    assert!(md.contains("1. Numbered"));
+
+    let tomb: Value = serde_json::from_str(TWEET_TOMBSTONE_FIXTURE).unwrap();
+    assert!(matches!(
+        parse_tweet_graphql(&url, "missing", &tomb),
+        Err(Error::LoginRequired)
+    ));
+}
+
+#[test]
+fn resolver_reports_credential_status_and_redacts_debug() {
+    let resolver = TwitterResolver::with_cookie("ct0=abc; auth_token=def_secret").unwrap();
     assert_eq!(resolver.credential_status(), CredentialStatus::Present);
+    assert!(!format!("{resolver:?}").contains("def_secret"));
 }

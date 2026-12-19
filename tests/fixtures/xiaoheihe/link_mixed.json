@@ -1,0 +1,7 @@
+{
+  "link": {
+    "title": "圖文與動圖混排",
+    "text": "[{\"type\":\"html\",\"text\":\"<p>正文介紹</p>\"},{\"type\":\"img\",\"url\":\"https://imgheybox.max-c.com/p/1/thumb.jpg?q=80\",\"width\":1000,\"height\":800},{\"type\":\"img\",\"url\":\"https://imgheybox.max-c.com/p/2.gif\",\"width\":400,\"height\":400}]",
+    "has_video": false
+  }
+}

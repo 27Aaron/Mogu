@@ -1,12 +1,19 @@
+use serde_json::Value;
 use url::Url;
 
-use crate::{ContentKind, CredentialStatus, PlatformId};
+use crate::{ContentKind, CredentialStatus, Error, MediaItem, PlatformId};
 
 use super::{
     ZhihuResolver, extract_share_url,
     parse::{extract_daily_origin_url, parse_pin, parse_qa_answer, parse_zhuanlan},
     sign::sign_x_zse_96_with_iv,
 };
+
+const QA_ANSWER_FIXTURE: &str = include_str!("../../../tests/fixtures/zhihu/qa_answer.json");
+const ZHUANLAN_TEXT_FIXTURE: &str =
+    include_str!("../../../tests/fixtures/zhihu/zhuanlan_text.json");
+const PIN_MIXED_FIXTURE: &str = include_str!("../../../tests/fixtures/zhihu/pin_mixed.json");
+const DAILY_STORY_FIXTURE: &str = include_str!("../../../tests/fixtures/zhihu/daily_story.html");
 
 #[test]
 fn x_zse_96_matches_golden_vector_bit_for_bit() {
@@ -35,59 +42,55 @@ fn extracts_qa_zhuanlan_pin_and_daily_urls() {
         "https://www.zhihu.com/question/12345/answer/67890"
     );
 
-    let zl = extract_share_url("https://zhuanlan.zhihu.com/p/555555").unwrap();
+    let zl = extract_share_url("https://zhuanlan.zhihu.com/p/555555?utm_psn=1").unwrap();
     assert_eq!(zl.as_str(), "https://zhuanlan.zhihu.com/p/555555");
 
     let pin = extract_share_url("https://www.zhihu.com/pin/99999999").unwrap();
     assert_eq!(pin.as_str(), "https://www.zhihu.com/pin/99999999");
 
-    let daily = extract_share_url("https://daily.zhihu.com/story/9777777").unwrap();
-    assert_eq!(daily.as_str(), "https://daily.zhihu.com/story/9777777");
+    let daily = extract_share_url("https://daily.zhihu.com/story/9794807").unwrap();
+    assert_eq!(daily.as_str(), "https://daily.zhihu.com/story/9794807");
+
+    assert!(matches!(
+        extract_share_url("https://www.zhihu.com/people/someone"),
+        Err(Error::UnsupportedUrl)
+    ));
 }
 
 #[test]
-fn parses_qa_zhuanlan_pin_and_daily_origin_link() {
-    let url = Url::parse("https://www.zhihu.com/question/123/answer/456").unwrap();
-    let qa_data = serde_json::json!({
-        "question": {"title": "為什麼 Rust 很快？"},
-        "content": "<p>零成本抽象</p><img src=\"https://picx.zhimg.com/v2-abc.jpg\" /><img src=\"data:image/svg+xml;base64,xxx\" />"
-    });
-    let qa = parse_qa_answer(&url, "456", &qa_data).unwrap();
+fn parses_qa_zhuanlan_pin_mixed_and_daily_story_fixtures() {
+    let qa_url = Url::parse("https://www.zhihu.com/question/123/answer/456").unwrap();
+    let qa_data: Value = serde_json::from_str(QA_ANSWER_FIXTURE).unwrap();
+    let qa = parse_qa_answer(&qa_url, "456", &qa_data).unwrap();
     assert_eq!(qa.platform, PlatformId::Zhihu);
     assert_eq!(qa.kind, ContentKind::ImageSet);
     assert_eq!(qa.media.len(), 1);
     assert!(qa.content.as_deref().unwrap().contains("零成本抽象"));
 
     let zl_url = Url::parse("https://zhuanlan.zhihu.com/p/555").unwrap();
-    let zl = parse_zhuanlan(
-        &zl_url,
-        "555",
-        &serde_json::json!({"title": "專欄", "content": "<p>純文字專欄</p>"}),
-    )
-    .unwrap();
+    let zl_data: Value = serde_json::from_str(ZHUANLAN_TEXT_FIXTURE).unwrap();
+    let zl = parse_zhuanlan(&zl_url, "555", &zl_data).unwrap();
     assert_eq!(zl.kind, ContentKind::RichText);
+    assert!(zl.media.is_empty());
 
     let pin_url = Url::parse("https://www.zhihu.com/pin/777").unwrap();
-    let pin = parse_pin(
-        &pin_url,
-        "777",
-        &serde_json::json!({
-            "content": [
-                {"type": "text", "title": "", "content": "想法文字"},
-                {"type": "image", "original_url": "https://pic1.zhimg.com/orig.jpg", "url": "https://pic1.zhimg.com/thumb.jpg", "width": 1000, "height": 800}
-            ]
-        }),
-    )
-    .unwrap();
-    assert_eq!(pin.kind, ContentKind::ImageSet);
-    assert_eq!(pin.content.as_deref(), Some("想法文字"));
+    let pin_data: Value = serde_json::from_str(PIN_MIXED_FIXTURE).unwrap();
+    let pin = parse_pin(&pin_url, "777", &pin_data).unwrap();
+    assert_eq!(pin.kind, ContentKind::Mixed);
+    assert_eq!(pin.title.as_deref(), Some("想法標題"));
+    assert_eq!(pin.media.len(), 2);
+    assert!(matches!(pin.media[0], MediaItem::Image { .. }));
+    assert!(matches!(pin.media[1], MediaItem::Video { .. }));
 
-    let origin = extract_daily_origin_url(
-        r#"<div><a href="https://www.zhihu.com/question/1/answer/2">查看知乎原文</a></div>"#,
-    )
-    .unwrap();
-    assert_eq!(origin.as_str(), "https://www.zhihu.com/question/1/answer/2");
+    let origin = extract_daily_origin_url(DAILY_STORY_FIXTURE).unwrap();
+    assert_eq!(
+        origin.as_str(),
+        "https://www.zhihu.com/question/123456/answer/789012"
+    );
+}
 
+#[test]
+fn resolver_reports_credential_status_and_redacts_debug() {
     let resolver = ZhihuResolver::with_cookie("d_c0=secret_token_value").unwrap();
     assert_eq!(resolver.credential_status(), CredentialStatus::Present);
     assert!(!format!("{resolver:?}").contains("secret_token_value"));

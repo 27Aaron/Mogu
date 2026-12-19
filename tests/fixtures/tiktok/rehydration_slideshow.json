@@ -1,0 +1,24 @@
+{
+  "webapp.video-detail": {
+    "statusCode": 0,
+    "itemInfo": {
+      "itemStruct": {
+        "desc": "TikTok photo slideshow",
+        "imagePost": {
+          "images": [
+            {
+              "imageWidth": 1080,
+              "imageHeight": 1440,
+              "imageURL": { "urlList": ["https://p16.tiktokcdn.com/slide1.jpg"] }
+            },
+            {
+              "imageWidth": 1080,
+              "imageHeight": 1440,
+              "imageURL": { "urlList": ["https://p16.tiktokcdn.com/slide2.jpg"] }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,6 @@
-use crate::{ContentKind, MediaItem, PlatformId};
+use serde_json::Value;
+
+use crate::{ContentKind, Error, MediaItem, PlatformId};
 
 use super::{
     extract_share_url,
@@ -6,6 +8,11 @@ use super::{
     share::extract_link_id,
     sign::compute_hkey,
 };
+
+const LINK_VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/xiaoheihe/link_video.json");
+const LINK_MIXED_FIXTURE: &str = include_str!("../../../tests/fixtures/xiaoheihe/link_mixed.json");
+const LINK_TEXT_FIXTURE: &str =
+    include_str!("../../../tests/fixtures/xiaoheihe/link_text_only.json");
 
 #[test]
 fn hkey_matches_golden_vector_bit_for_bit() {
@@ -20,47 +27,34 @@ fn hkey_matches_golden_vector_bit_for_bit() {
 #[test]
 fn extracts_xiaoheihe_urls_and_recovers_original_images() {
     let url =
-        extract_share_url("https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=123456789")
+        extract_share_url("https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=199979149")
             .unwrap();
-    assert_eq!(extract_link_id(&url).as_deref(), Some("123456789"));
+    assert_eq!(extract_link_id(&url).as_deref(), Some("199979149"));
 
-    let direct = extract_share_url("https://www.xiaoheihe.cn/app/bbs/link/987654321").unwrap();
-    assert_eq!(extract_link_id(&direct).as_deref(), Some("987654321"));
+    let direct = extract_share_url("https://www.xiaoheihe.cn/app/bbs/link/199979149").unwrap();
+    assert_eq!(extract_link_id(&direct).as_deref(), Some("199979149"));
 
     assert_eq!(
         original_image_url("https://imgheybox.max-c.com/bbs/2026/a/thumb.jpg?x-oss=1"),
         "https://imgheybox.max-c.com/bbs/2026/a.jpg"
     );
+
+    assert!(matches!(
+        extract_share_url("https://www.xiaoheihe.cn/app/bbs/home"),
+        Err(Error::UnsupportedUrl)
+    ));
 }
 
 #[test]
-fn parses_video_and_mixed_image_gif_posts() {
-    let video_res = serde_json::json!({
-        "link": {
-            "title": "小黑盒影片",
-            "text": "影片說明",
-            "has_video": true,
-            "video_url": "https://cdn.max-c.com/v/clip.mp4",
-            "video_thumb": "https://imgheybox.max-c.com/v/thumb.jpg"
-        }
-    });
-    let video = parse_link_tree("100", &video_res).unwrap();
+fn parses_video_mixed_gif_and_text_only_fixtures() {
+    let video_res: Value = serde_json::from_str(LINK_VIDEO_FIXTURE).unwrap();
+    let video = parse_link_tree("199979149", &video_res).unwrap();
     assert_eq!(video.platform, PlatformId::Xiaoheihe);
     assert_eq!(video.kind, ContentKind::Video);
+    assert_eq!(video.title.as_deref(), Some("小黑盒測試影片"));
 
-    let blocks = serde_json::json!([
-        {"type": "html", "text": "<p>正文介紹</p>"},
-        {"type": "img", "url": "https://imgheybox.max-c.com/p/1/thumb.jpg?q=80", "width": 1000, "height": 800},
-        {"type": "img", "url": "https://imgheybox.max-c.com/p/2.gif", "width": 400, "height": 400}
-    ]);
-    let mixed_res = serde_json::json!({
-        "link": {
-            "title": "圖文混排",
-            "text": blocks.to_string(),
-            "has_video": false
-        }
-    });
-    let mixed = parse_link_tree("101", &mixed_res).unwrap();
+    let mixed_res: Value = serde_json::from_str(LINK_MIXED_FIXTURE).unwrap();
+    let mixed = parse_link_tree("199979150", &mixed_res).unwrap();
     assert_eq!(mixed.kind, ContentKind::Mixed);
     assert!(matches!(mixed.media[0], MediaItem::Image { .. }));
     assert!(matches!(mixed.media[1], MediaItem::Animation { .. }));
@@ -68,4 +62,10 @@ fn parses_video_and_mixed_image_gif_posts() {
         mixed.media_sources().next().unwrap().url.as_str(),
         "https://imgheybox.max-c.com/p/1.jpg"
     );
+
+    let text_res: Value = serde_json::from_str(LINK_TEXT_FIXTURE).unwrap();
+    let text = parse_link_tree("199979151", &text_res).unwrap();
+    assert_eq!(text.kind, ContentKind::RichText);
+    assert!(text.media.is_empty());
+    assert_eq!(text.content.as_deref(), Some("只有正文沒有圖片"));
 }

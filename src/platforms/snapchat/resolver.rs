@@ -7,11 +7,13 @@ use crate::{
     media::{YtDlpConfig, ytdlp},
     platforms::{
         PlatformResolver, PlatformSpec,
-        util::{DEFAULT_RESOLVE_TIMEOUT, ResolverOptions, resolve_with_timeout},
+        util::{ResolverOptions, resolve_with_timeout},
     },
 };
 
 use super::{SPEC, extract_share_url, parse::build_post_from_ytdlp};
+
+const DEFAULT_YTDLP_RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct SnapchatResolver {
@@ -36,7 +38,7 @@ impl SnapchatResolver {
 
     pub fn with_options(options: ResolverOptions) -> Result<Self> {
         Ok(Self {
-            timeout: options.timeout.unwrap_or(DEFAULT_RESOLVE_TIMEOUT),
+            timeout: options.timeout.unwrap_or(DEFAULT_YTDLP_RESOLVE_TIMEOUT),
             proxy: options.proxy,
         })
     }

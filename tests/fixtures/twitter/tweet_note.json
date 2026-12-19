@@ -1,0 +1,24 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "rest_id": "1908479478159818903",
+        "legacy": {
+          "full_text": "Short truncated text https://t.co/more"
+        },
+        "note_tweet": {
+          "note_tweet_results": {
+            "result": {
+              "text": "Full long-form note tweet pointing to https://t.co/site",
+              "entity_set": {
+                "urls": [
+                  { "url": "https://t.co/site", "expanded_url": "https://www.rust-lang.org/community" }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

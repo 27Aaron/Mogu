@@ -1,0 +1,35 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "title": "想法標題",
+      "content": "<p>想法正文段落</p>"
+    },
+    {
+      "type": "image",
+      "original_url": "https://pic1.zhimg.com/orig.jpg",
+      "url": "https://pic1.zhimg.com/thumb.jpg",
+      "width": 1000,
+      "height": 800
+    },
+    {
+      "type": "video",
+      "video_info": {
+        "thumbnail": "https://pic2.zhimg.com/vcover.jpg",
+        "duration": 18,
+        "playlist": {
+          "hd": {
+            "url": "https://vdn1.vzuu.com/ignored.mp4",
+            "width": 1280,
+            "height": 720
+          },
+          "sd": {
+            "url": "https://www.zhihu.com/video/sample.mp4",
+            "width": 854,
+            "height": 480
+          }
+        }
+      }
+    }
+  ]
+}

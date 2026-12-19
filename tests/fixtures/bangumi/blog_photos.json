@@ -1,0 +1,6 @@
+{
+  "data": [
+    { "target": "ab/cd/inline1.jpg" },
+    { "target": "ef/gh/attached2.jpg" }
+  ]
+}

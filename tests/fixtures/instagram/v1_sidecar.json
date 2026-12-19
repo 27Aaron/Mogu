@@ -1,0 +1,32 @@
+{
+  "code": "C8sidecar01",
+  "media_type": 8,
+  "caption": {
+    "text": "Carousel post caption\nSecond detail line"
+  },
+  "carousel_media": [
+    {
+      "original_width": 1080,
+      "original_height": 1350,
+      "image_versions2": {
+        "candidates": [
+          { "url": "https://scontent.cdninstagram.com/v/p1.jpg" }
+        ]
+      }
+    },
+    {
+      "original_width": 720,
+      "original_height": 1280,
+      "video_duration": 14.6,
+      "image_versions2": {
+        "candidates": [
+          { "url": "https://scontent.cdninstagram.com/v/thumb.jpg" }
+        ]
+      },
+      "video_versions": [
+        { "url": "https://video.fbcdn.net/v/clip.mp4" },
+        { "url": "https://video.cdninstagram.com/v/clip-backup.mp4" }
+      ]
+    }
+  ]
+}

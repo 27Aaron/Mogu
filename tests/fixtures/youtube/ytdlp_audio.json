@@ -1,0 +1,9 @@
+{
+  "id": "music_track_1",
+  "title": "YouTube Music Track",
+  "webpage_url": "https://music.youtube.com/watch?v=music_track_1",
+  "thumbnail": "https://lh3.googleusercontent.com/cover.jpg",
+  "vcodec": "none",
+  "acodec": "opus",
+  "duration": 180
+}

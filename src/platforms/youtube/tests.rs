@@ -1,3 +1,4 @@
+use serde_json::Value;
 use url::Url;
 
 use crate::{
@@ -6,6 +7,10 @@ use crate::{
 };
 
 use super::{YouTubeResolver, extract_share_url, parse::build_post_from_ytdlp};
+
+const VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/youtube/ytdlp_video.json");
+const AUDIO_FIXTURE: &str = include_str!("../../../tests/fixtures/youtube/ytdlp_audio.json");
+const LIVE_FIXTURE: &str = include_str!("../../../tests/fixtures/youtube/ytdlp_live.json");
 
 #[test]
 fn extracts_and_cleans_youtube_urls_and_rejects_channels_and_live() {
@@ -41,37 +46,27 @@ fn extracts_and_cleans_youtube_urls_and_rejects_channels_and_live() {
 }
 
 #[test]
-fn maps_ytdlp_metadata_for_video_and_audio_only() {
+fn maps_video_audio_and_live_fixtures() {
     let url = Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
-    let video_json = serde_json::json!({
-        "id": "dQw4w9WgXcQ",
-        "title": "Demo Video",
-        "description": "Demo description",
-        "webpage_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
-        "duration": 212,
-        "width": 1920,
-        "height": 1080,
-        "vcodec": "avc1.640028",
-        "acodec": "mp4a.40.2"
-    });
+    let video_json: Value = serde_json::from_str(VIDEO_FIXTURE).unwrap();
     let video = build_post_from_ytdlp(&url, parse_info_json(&video_json).unwrap()).unwrap();
     assert_eq!(video.platform, PlatformId::Youtube);
     assert_eq!(video.kind, ContentKind::Video);
-    assert_eq!(
-        video.primary_video().unwrap().provenance,
-        MediaSourceKind::External
-    );
+    let primary = video.primary_video().unwrap();
+    assert_eq!(primary.provenance, MediaSourceKind::External);
+    assert_eq!(primary.width, Some(3840));
+    assert_eq!(primary.duration_secs, Some(212));
 
-    let audio_json = serde_json::json!({
-        "id": "music123",
-        "title": "Track",
-        "vcodec": "none",
-        "acodec": "opus",
-        "duration": 180
-    });
+    let audio_json: Value = serde_json::from_str(AUDIO_FIXTURE).unwrap();
     let audio = build_post_from_ytdlp(&url, parse_info_json(&audio_json).unwrap()).unwrap();
     assert_eq!(audio.kind, ContentKind::Audio);
+    assert!(audio.cover_url.is_some());
+
+    let live_json: Value = serde_json::from_str(LIVE_FIXTURE).unwrap();
+    assert!(matches!(
+        build_post_from_ytdlp(&url, parse_info_json(&live_json).unwrap()),
+        Err(Error::UnsupportedContent(_))
+    ));
 }
 
 #[test]

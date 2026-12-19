@@ -1,0 +1,31 @@
+{
+  "data": {
+    "data": {
+      "edges": [
+        {
+          "node": {
+            "thread_items": [
+              {
+                "post": {
+                  "code": "C8vid",
+                  "caption": { "text": "Single video thread" },
+                  "media_type": 2,
+                  "original_width": 1080,
+                  "original_height": 1920,
+                  "image_versions2": {
+                    "candidates": [
+                      { "url": "https://scontent.cdninstagram.com/v/vthumb.jpg" }
+                    ]
+                  },
+                  "video_versions": [
+                    { "url": "https://video.cdninstagram.com/v/single.mp4" }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

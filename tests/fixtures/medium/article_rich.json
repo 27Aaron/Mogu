@@ -1,0 +1,44 @@
+[
+  {
+    "data": {
+      "post": {
+        "title": "Rust Guide",
+        "isLocked": false,
+        "content": {
+          "bodyModel": {
+            "paragraphs": [
+              { "type": "H2", "text": "Rust Guide", "markups": [] },
+              {
+                "type": "P",
+                "text": "🦀 Rust & cargo",
+                "markups": [
+                  { "type": "STRONG", "start": 3, "end": 7 },
+                  { "type": "CODE", "start": 10, "end": 15 }
+                ]
+              },
+              {
+                "type": "IMG",
+                "text": "Architecture diagram",
+                "metadata": {
+                  "id": "1*abc.png",
+                  "originalWidth": 1200,
+                  "originalHeight": 630
+                }
+              },
+              {
+                "type": "PRE",
+                "text": "fn main() {}",
+                "codeBlockMetadata": { "lang": "rust" }
+              },
+              { "type": "BQ", "text": "Zero-cost abstractions", "markups": [] },
+              { "type": "ULI", "text": "Fast", "markups": [] },
+              { "type": "ULI", "text": "Safe", "markups": [] },
+              { "type": "OLI", "text": "Step one", "markups": [] },
+              { "type": "OLI", "text": "Step two", "markups": [] }
+            ]
+          }
+        }
+      }
+    }
+  }
+]

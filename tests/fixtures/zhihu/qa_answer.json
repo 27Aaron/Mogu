@@ -1,0 +1,6 @@
+{
+  "question": {
+    "title": "為什麼 Rust 很快？"
+  },
+  "content": "<p>零成本抽象與無執行期 GC。</p><img src=\"https://picx.zhimg.com/v2-abc.jpg\" /><img src=\"data:image/svg+xml;base64,xxx\" />"
+}

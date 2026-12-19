@@ -1,0 +1,41 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "rest_id": "1800000000000000001",
+        "legacy": {
+          "full_text": "Check https://t.co/link1 https://t.co/pic1",
+          "entities": {
+            "urls": [
+              { "url": "https://t.co/link1", "expanded_url": "https://rust-lang.org" }
+            ],
+            "media": [
+              { "url": "https://t.co/pic1" }
+            ]
+          },
+          "extended_entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/pic1",
+                "media_url_https": "https://pbs.twimg.com/media/abc.jpg",
+                "original_info": { "width": 1200, "height": 800 }
+              },
+              {
+                "type": "animated_gif",
+                "url": "https://t.co/pic1",
+                "media_url_https": "https://pbs.twimg.com/tweet_video_thumb/g.jpg",
+                "original_info": { "width": 480, "height": 480 },
+                "video_info": {
+                  "variants": [
+                    { "content_type": "video/mp4", "bit_rate": 0, "url": "https://video.twimg.com/tweet_video/g.mp4" }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

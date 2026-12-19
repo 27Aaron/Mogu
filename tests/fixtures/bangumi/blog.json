@@ -1,0 +1,4 @@
+{
+  "title": "Bangumi 日誌測試",
+  "content": "歡迎來到測試日誌！[b]粗體文字[/b] 與 [i]斜體文字[/i]，附上 [url=https://bgm.tv/group/topic/478624]參考連結[/url]。\n\n[photo]ab/cd/inline1.jpg[/photo]\n\n[quote]引用段落文字[/quote]\n\n[code]println!(\"hello\");[/code]\n\n感謝 @[user]demo_user[/user]！"
+}
