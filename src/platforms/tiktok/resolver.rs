@@ -110,8 +110,12 @@ impl TikTokResolver {
                 if matches!(primary_error, Error::NotFound | Error::LoginRequired) {
                     return Err(primary_error);
                 }
+                let ytdlp_timeout = self
+                    .timeout
+                    .saturating_sub(Duration::from_secs(3))
+                    .max(Duration::from_secs(5));
                 let config = YtDlpConfig::new()
-                    .with_metadata_timeout(self.timeout)
+                    .with_metadata_timeout(ytdlp_timeout)
                     .with_proxy(self.proxy.clone())
                     .with_cookie_header(
                         self.cookie.as_ref().map(CookieCredential::as_str),

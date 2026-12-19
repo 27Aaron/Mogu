@@ -51,7 +51,7 @@ impl SnapchatResolver {
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
-            self.timeout,
+            self.timeout.saturating_add(Duration::from_secs(5)),
             self.resolve_normalized(&url),
             "Snapchat 解析逾時",
         )

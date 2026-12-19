@@ -282,8 +282,12 @@ impl BilibiliResolver {
     }
 
     async fn resolve_via_ytdlp(&self, target: &Url) -> Result<ResolvedPost> {
+        let ytdlp_timeout = self
+            .timeout
+            .saturating_sub(Duration::from_secs(3))
+            .max(Duration::from_secs(5));
         let mut cfg = YtDlpConfig::new()
-            .with_metadata_timeout(self.timeout)
+            .with_metadata_timeout(ytdlp_timeout)
             .with_proxy(self.proxy.clone());
         // Only send mainland bilibili.com cookies to bilibili.com targets; never leak them to bilibili.tv.
         if is_mainland_bilibili_host(target) {

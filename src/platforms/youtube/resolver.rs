@@ -67,8 +67,10 @@ impl YouTubeResolver {
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         let url = extract_share_url(url.as_str())?;
+        // Leave a small grace window beyond `metadata_timeout` so `ytdlp::fetch_info`
+        // can cleanly SIGTERM/SIGKILL its process group before cancellation.
         resolve_with_timeout(
-            self.timeout,
+            self.timeout.saturating_add(Duration::from_secs(5)),
             self.resolve_normalized(&url),
             "YouTube 解析逾時",
         )

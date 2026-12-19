@@ -23,6 +23,8 @@ use crate::{Error, Result, media::DownloadProgress, model::VideoCodec};
 const DEFAULT_YTDLP_BINARY: &str = "yt-dlp";
 const DEFAULT_METADATA_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
+const MAX_YTDLP_JSON_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_YTDLP_STDERR_BYTES: u64 = 256 * 1024;
 const PROGRESS_PREFIX: &str = "__MOGU_YTDLP_PROGRESS__";
 const PROGRESS_TEMPLATE: &str = "download:__MOGU_YTDLP_PROGRESS__%(progress.status)s\t%(progress.downloaded_bytes)s\t%(progress.total_bytes)s\t%(progress.total_bytes_estimate)s\t%(progress.fragment_index)s\t%(progress.fragment_count)s";
 const TAIL_MAX_LINES: usize = 80;
@@ -416,22 +418,26 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
     let stdout = child.child_mut().stdout.take();
     let stderr = child.child_mut().stderr.take();
 
-    let wait_future = async {
-        let out_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            if let Some(mut reader) = stdout {
-                let _ = tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf).await;
-            }
-            buf
-        });
-        let err_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            if let Some(mut reader) = stderr {
-                let _ = tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf).await;
-            }
-            buf
-        });
+    let out_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(reader) = stdout {
+            let mut limited = tokio::io::AsyncReadExt::take(reader, MAX_YTDLP_JSON_BYTES + 1);
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut limited, &mut buf).await;
+        }
+        buf
+    });
+    let err_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(reader) = stderr {
+            let mut limited = tokio::io::AsyncReadExt::take(reader, MAX_YTDLP_STDERR_BYTES);
+            let _ = tokio::io::AsyncReadExt::read_to_end(&mut limited, &mut buf).await;
+        }
+        buf
+    });
+    let out_abort = out_task.abort_handle();
+    let err_abort = err_task.abort_handle();
 
+    let wait_future = async {
         let status = child.child_mut().wait().await.map_err(|error| {
             Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}"))
         })?;
@@ -445,12 +451,18 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
         Ok(result) => result?,
         Err(_) => {
             terminate_child_group(&mut child).await;
+            out_abort.abort();
+            err_abort.abort();
             return Err(Error::Network("yt-dlp 解析逾時".into()));
         }
     };
 
     drop(cookie_file);
     drop(proxy_file);
+
+    if out_bytes.len() as u64 > MAX_YTDLP_JSON_BYTES {
+        return Err(Error::UpstreamChanged);
+    }
 
     let stdout_text = String::from_utf8_lossy(&out_bytes);
     let stderr_text = String::from_utf8_lossy(&err_bytes);
@@ -502,7 +514,8 @@ where
         safe_stem
     };
 
-    let output_template = output_dir.join(format!("{safe_stem}.%(ext)s"));
+    // Pass `output_dir` via `-P` so `%` in directory names is never expanded as a template.
+    let output_template = format!("{safe_stem}.%(ext)s");
     let cookie_file = match config.cookie_netscape.as_deref() {
         Some(content) => Some(TempSecretFile::create(".cookies.txt", content)?),
         None => None,
@@ -518,6 +531,8 @@ where
         .arg(PROGRESS_TEMPLATE)
         .arg("--print")
         .arg("after_move:filepath")
+        .arg("-P")
+        .arg(output_dir)
         .arg("-o")
         .arg(&output_template)
         .arg("--")
@@ -635,14 +650,20 @@ where
         ));
     }
 
-    let path = reported_filepath
+    let raw_path = reported_filepath
         .ok_or_else(|| Error::ExternalToolFailed("yt-dlp 未回傳輸出檔案路徑".into()))?;
-    let metadata = tokio::fs::metadata(&path)
+    let path = verify_output_contained(output_dir, raw_path).await?;
+    let metadata = tokio::fs::symlink_metadata(&path)
         .await
         .map_err(|source| Error::Storage {
             path: path.clone(),
             source,
         })?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(Error::ExternalToolFailed(
+            "yt-dlp 輸出的路徑不是有效普通檔案".into(),
+        ));
+    }
 
     Ok(YtDlpDownloadResult {
         path,
@@ -650,23 +671,44 @@ where
     })
 }
 
+async fn verify_output_contained(output_dir: &Path, reported: PathBuf) -> Result<PathBuf> {
+    let candidate = if reported.is_absolute() {
+        reported
+    } else {
+        output_dir.join(reported)
+    };
+    let canonical_dir = tokio::fs::canonicalize(output_dir)
+        .await
+        .map_err(|source| Error::Storage {
+            path: output_dir.to_path_buf(),
+            source,
+        })?;
+    let canonical_file = tokio::fs::canonicalize(&candidate)
+        .await
+        .map_err(|source| Error::Storage {
+            path: candidate.clone(),
+            source,
+        })?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err(Error::ExternalToolFailed(
+            "yt-dlp 輸出的檔案路徑超出目標目錄範圍".into(),
+        ));
+    }
+    Ok(candidate)
+}
+
 pub fn parse_progress_line(line: &str) -> Option<YtDlpProgressLine> {
     let idx = line.find(PROGRESS_PREFIX)?;
     let payload = line[idx + PROGRESS_PREFIX.len()..].trim();
-    let mut parts = payload.split('\t');
-    let status = parts.next()?.trim().to_owned();
-    let downloaded_bytes = parse_optional_u64(parts.next()?);
-    let total_bytes =
-        parse_optional_u64(parts.next()?).or_else(|| parts.next().and_then(parse_optional_u64));
-    // Re-parse consistently from fixed indices so total_bytes_estimate doesn't shift fragment fields.
     let fields: Vec<&str> = payload.split('\t').collect();
     if fields.len() < 6 {
         return None;
     }
+    let status = fields[0].trim().to_owned();
+    let downloaded_bytes = parse_optional_u64(fields[1]);
     let total = parse_optional_u64(fields[2]).or_else(|| parse_optional_u64(fields[3]));
     let fragment_index = parse_optional_u64(fields[4]);
     let fragment_count = parse_optional_u64(fields[5]);
-    let _ = total_bytes;
     Some(YtDlpProgressLine {
         status,
         downloaded_bytes,
@@ -709,16 +751,13 @@ fn handle_stream_line<F>(
 
     let trimmed = line.trim();
     if is_stdout && !trimmed.is_empty() {
-        let candidate = PathBuf::from(trimmed);
-        if candidate.is_absolute() || candidate.exists() {
-            *reported_filepath = Some(candidate);
-        }
+        *reported_filepath = Some(PathBuf::from(trimmed));
     }
 
     if tail.len() == TAIL_MAX_LINES {
         tail.pop_front();
     }
-    tail.push_back(line.to_owned());
+    tail.push_back(truncate_tail(line, TAIL_MAX_CHARS));
 }
 
 fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile>> {
@@ -1154,5 +1193,34 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(direct_args.windows(2).any(|pair| pair == ["--proxy", ""]));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_media_rejects_reported_path_outside_output_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("mogu-ytdlp-contain-{}", Uuid::new_v4()));
+        let out_dir = base.join("out%20dir");
+        let outside = base.join("escape.mp4");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::write(&outside, b"outside-data").unwrap();
+
+        let script = base.join("fake-yt-dlp-escape.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho '{}'\n", outside.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = YtDlpConfig::new().with_binary(&script);
+        let url = Url::parse("https://www.youtube.com/watch?v=abc123").unwrap();
+        let err = download_media(&url, &out_dir, "clip", &cfg, |_| {})
+            .await
+            .expect_err("path outside output_dir must be rejected");
+        assert!(matches!(err, Error::ExternalToolFailed(_)));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
