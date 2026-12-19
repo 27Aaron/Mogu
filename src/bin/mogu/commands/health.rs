@@ -22,6 +22,7 @@ pub fn platforms(check: bool) -> Result<()> {
         ui::platform_row(id.as_str(), id.display_name(), spec.capability_note());
     }
     if check {
+        ui::section(mogu::t("cli.doctor.section_auth"));
         print_health()?;
     }
     Ok(())
@@ -42,7 +43,9 @@ pub async fn doctor() -> Result<()> {
             mogu::t("cli.doctor.registered"),
         );
     }
+    ui::section(mogu::t("cli.doctor.section_auth"));
     print_health()?;
+    ui::section(mogu::t("cli.doctor.section_tools"));
     print_external_tools().await;
     Ok(())
 }
@@ -141,7 +144,7 @@ pub fn auth_set(platform_raw: &str) -> Result<()> {
     config::save_platform_cookie(platform, credential.as_str())?;
     let path = config::db_path();
     ui::ok(
-        "auth",
+        mogu::t("cli.label.auth"),
         mogu::tf(
             "cli.auth.db_saved",
             &[
@@ -187,10 +190,12 @@ pub fn auth_status(platform_raw: Option<&str>) -> Result<()> {
 
 fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
     let Some(spec) = platform_auth_spec(platform) else {
-        ui::note(mogu::tf(
-            "cli.auth.not_required_short",
-            &[("platform", platform.as_str())],
-        ));
+        ui::platform_status_row(
+            ui::RowTone::Note,
+            platform.as_str(),
+            platform.display_name(),
+            mogu::t("cli.auth.not_required_short"),
+        );
         return Ok(());
     };
     let cookie = config::load_platform_cookie(platform)?;
@@ -199,26 +204,26 @@ fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
         QrLoginMode::BridgeOnly => mogu::t("cli.auth.mode_bridge"),
     };
     match assess_cookie_for_platform(platform, cookie.as_deref()) {
-        CredentialStatus::Present => ui::ok(
+        CredentialStatus::Present => ui::platform_status_row(
+            ui::RowTone::Ok,
             platform.as_str(),
-            mogu::tf(
-                "cli.auth.status_present",
-                &[("platform", platform.display_name()), ("mode", mode_label)],
-            ),
+            platform.display_name(),
+            &mogu::tf("cli.auth.status_present", &[("mode", mode_label)]),
         ),
-        CredentialStatus::Incomplete => ui::err(
+        CredentialStatus::Incomplete => ui::platform_status_row(
+            ui::RowTone::Err,
             platform.as_str(),
-            mogu::tf(
+            platform.display_name(),
+            &mogu::tf(
                 "cli.auth.status_incomplete",
-                &[
-                    ("platform", platform.display_name()),
-                    ("guide", spec.cookie_guide()),
-                ],
+                &[("guide", spec.cookie_guide())],
             ),
         ),
-        CredentialStatus::Absent => ui::note_row(
+        CredentialStatus::Absent => ui::platform_status_row(
+            ui::RowTone::Note,
             platform.as_str(),
-            mogu::tf("cli.auth.not_logged_in", &[("platform", platform.as_str())]),
+            platform.display_name(),
+            &mogu::tf("cli.auth.not_logged_in", &[("platform", platform.as_str())]),
         ),
     }
     Ok(())
@@ -231,7 +236,7 @@ pub fn set_lang(lang: Option<&str>, clear: bool) -> Result<()> {
             return Err(Error::Config(mogu::t("cli.lang.clear_with_value").into()));
         }
         if store.clear_lang()? {
-            ui::ok("lang", mogu::t("cli.lang.cleared"));
+            ui::ok(mogu::t("cli.label.lang"), mogu::t("cli.lang.cleared"));
         } else {
             ui::note(mogu::t("cli.lang.not_set"));
         }
@@ -240,7 +245,7 @@ pub fn set_lang(lang: Option<&str>, clear: bool) -> Result<()> {
     let Some(raw) = lang else {
         let current = mogu::current_locale();
         ui::ok(
-            "lang",
+            mogu::t("cli.label.lang"),
             mogu::tf(
                 "cli.lang.current",
                 &[("code", current.code()), ("name", current.native_name())],
@@ -252,7 +257,7 @@ pub fn set_lang(lang: Option<&str>, clear: bool) -> Result<()> {
     store.set_lang(locale)?;
     mogu::set_locale(locale);
     ui::ok(
-        "lang",
+        mogu::t("cli.label.lang"),
         mogu::tf(
             "cli.lang.set_ok",
             &[("code", locale.code()), ("name", locale.native_name())],
@@ -276,16 +281,16 @@ pub fn set_proxy(
         }
         if store.clear_proxy(platform, target)? {
             ui::ok(
-                "proxy",
+                mogu::t("cli.label.proxy"),
                 mogu::tf(
                     "cli.proxy.cleared",
-                    &[("platform", platform.as_str()), ("target", label)],
+                    &[("platform", platform.display_name()), ("target", label)],
                 ),
             );
         } else {
             ui::note(mogu::tf(
                 "cli.proxy.not_set",
-                &[("platform", platform.as_str()), ("target", label)],
+                &[("platform", platform.display_name()), ("target", label)],
             ));
         }
         return Ok(());
@@ -298,11 +303,11 @@ pub fn set_proxy(
     })?;
     let saved = store.set_proxy(platform, raw, target)?;
     ui::ok(
-        "proxy",
+        mogu::t("cli.label.proxy"),
         mogu::tf(
             "cli.proxy.set_ok",
             &[
-                ("platform", platform.as_str()),
+                ("platform", platform.display_name()),
                 ("target", label),
                 ("scheme", saved.scheme()),
                 ("host", saved.host_str().unwrap_or("-")),
@@ -355,7 +360,14 @@ pub fn set_list(json: bool, pretty: bool) -> Result<()> {
         ui::platform_row(
             id,
             name,
-            &format!("parse_proxy:{parse_mark}  download_proxy:{dl_mark}  cookie:{ck_mark}"),
+            &mogu::tf(
+                "cli.set.list_row",
+                &[
+                    ("parse", parse_mark),
+                    ("download", dl_mark),
+                    ("cookie", ck_mark),
+                ],
+            ),
         );
     }
     Ok(())
@@ -376,23 +388,23 @@ pub fn set_show(platform_raw: &str, json: bool, pretty: bool) -> Result<()> {
         return print_json_value(&row, pretty);
     }
     ui::ok(
-        "platform",
-        format!("{} ({})", platform.as_str(), platform.display_name()),
+        mogu::t("cli.label.platform"),
+        format!("{} ({})", platform.display_name(), platform.as_str()),
     );
     ui::ok(
-        "parse_proxy",
+        mogu::t("cli.label.parse_proxy"),
         row["parse_proxy"]
             .as_str()
             .unwrap_or_else(|| mogu::t("cli.show.not_set")),
     );
     ui::ok(
-        "download_proxy",
+        mogu::t("cli.label.download_proxy"),
         row["download_proxy"]
             .as_str()
             .unwrap_or_else(|| mogu::t("cli.show.not_set")),
     );
     ui::ok(
-        "cookie",
+        mogu::t("cli.label.cookie"),
         if has_cookie {
             mogu::t("cli.show.saved")
         } else {
@@ -472,13 +484,17 @@ async fn print_external_tools() {
     );
     for (tool, status) in [ffprobe, ffmpeg, ytdlp] {
         match status {
-            ToolStatus::Available(version) => ui::ok(tool, version),
-            ToolStatus::Timeout => {
-                ui::note_row(tool, mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)]))
-            }
-            ToolStatus::Missing => {
-                ui::note_row(tool, mogu::tf("cli.doctor.tool_missing", &[("tool", tool)]))
-            }
+            ToolStatus::Available(version) => ui::status_row(ui::RowTone::Ok, tool, version),
+            ToolStatus::Timeout => ui::status_row(
+                ui::RowTone::Note,
+                tool,
+                mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)]),
+            ),
+            ToolStatus::Missing => ui::status_row(
+                ui::RowTone::Note,
+                tool,
+                mogu::tf("cli.doctor.tool_missing", &[("tool", tool)]),
+            ),
         }
     }
 }

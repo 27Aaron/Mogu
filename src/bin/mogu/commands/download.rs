@@ -311,10 +311,13 @@ fn report_results(
         Ok(())
     } else {
         if let Some(text_path) = text_path {
-            ui::ok("text", text_path.display().to_string());
+            ui::ok(mogu::t("cli.label.text"), text_path.display().to_string());
         }
         if let Some(metadata_path) = metadata_path {
-            ui::ok("metadata", metadata_path.display().to_string());
+            ui::ok(
+                mogu::t("cli.label.metadata"),
+                metadata_path.display().to_string(),
+            );
         }
         Ok(())
     }

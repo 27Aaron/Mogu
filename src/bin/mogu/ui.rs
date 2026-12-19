@@ -102,16 +102,25 @@ pub fn note(message: impl AsRef<str>) {
     }
 }
 
-pub fn note_row(action: &str, detail: impl AsRef<str>) {
+pub fn status_row(tone: RowTone, action: &str, detail: impl AsRef<str>) {
     let action_aligned = pad_display(action, ACTION_WIDTH);
-    if stderr_color() {
-        eprintln!(
-            "{DIM}·{RESET}  {action_aligned}  {}",
-            sanitize(detail.as_ref())
-        );
+    let detail = sanitize(detail.as_ref());
+    if stdout_color() {
+        let icon = match tone {
+            RowTone::Ok => format!("{GREEN}{ICON_OK}{RESET}"),
+            RowTone::Err => format!("{RED}{ICON_ERR}{RESET}"),
+            RowTone::Note => format!("{DIM}·{RESET}"),
+        };
+        println!("{icon}  {action_aligned}  {detail}");
     } else {
-        eprintln!("·  {action_aligned}  {}", sanitize(detail.as_ref()));
+        let icon = match tone {
+            RowTone::Ok => ICON_OK,
+            RowTone::Err => ICON_ERR,
+            RowTone::Note => "·",
+        };
+        println!("{icon}  {action_aligned}  {detail}");
     }
+    let _ = io::stdout().flush();
 }
 
 pub fn sub(detail: impl AsRef<str>) {
@@ -162,7 +171,23 @@ pub async fn reveal_sub(detail: impl AsRef<str>) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowTone {
+    Ok,
+    Err,
+    Note,
+}
+
+pub fn section(title: &str) {
+    println!("\n{}", sanitize(title));
+    let _ = io::stdout().flush();
+}
+
 pub fn platform_row(id: &str, name: &str, note: &str) {
+    platform_status_row(RowTone::Ok, id, name, note);
+}
+
+pub fn platform_status_row(tone: RowTone, id: &str, name: &str, note: &str) {
     let name_width = mogu::PlatformId::ALL
         .iter()
         .map(|platform| display_width(platform.display_name()))
@@ -171,11 +196,26 @@ pub fn platform_row(id: &str, name: &str, note: &str) {
         .max(14);
     let id_aligned = pad_display(id, ACTION_WIDTH);
     let name_aligned = pad_display(name, name_width);
+    let note = sanitize(note);
     if stdout_color() {
-        println!("{GREEN}{ICON_OK}{RESET}  {id_aligned}  {name_aligned}  ·  {DIM}{note}{RESET}");
+        let (icon, note_styled) = match tone {
+            RowTone::Ok => (
+                format!("{GREEN}{ICON_OK}{RESET}"),
+                format!("{DIM}{note}{RESET}"),
+            ),
+            RowTone::Err => (format!("{RED}{ICON_ERR}{RESET}"), note),
+            RowTone::Note => (format!("{DIM}·{RESET}"), format!("{DIM}{note}{RESET}")),
+        };
+        println!("{icon}  {id_aligned}  {name_aligned}  ·  {note_styled}");
     } else {
-        println!("{ICON_OK}  {id_aligned}  {name_aligned}  ·  {note}");
+        let icon = match tone {
+            RowTone::Ok => ICON_OK,
+            RowTone::Err => ICON_ERR,
+            RowTone::Note => "·",
+        };
+        println!("{icon}  {id_aligned}  {name_aligned}  ·  {note}");
     }
+    let _ = io::stdout().flush();
 }
 
 /// Returns the Unicode terminal width of `text`.

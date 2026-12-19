@@ -1,6 +1,6 @@
 //! Render human-readable and JSON output.
 
-use mogu::{Error, MediaSource, ResolvedPost, Result};
+use mogu::{ContentKind, Error, MediaSource, ResolvedPost, Result};
 
 use crate::{sources::source_kind_label, ui};
 
@@ -12,11 +12,15 @@ pub fn print_post_summary(post: &ResolvedPost) {
     let total = post.media_sources().count();
     let count = total.to_string();
     ui::ok(
-        "sources",
+        mogu::t("cli.label.sources"),
         mogu::tf("cli.output.sources_default_best", &[("count", &count)]),
     );
     for (index, source) in post.media_sources().enumerate() {
-        ui::ok(&format!("source[{index}]"), source.quality_summary());
+        let index_str = index.to_string();
+        ui::ok(
+            &mogu::tf("cli.label.source_index", &[("index", &index_str)]),
+            source.quality_summary(),
+        );
         ui::sub(source.url.as_str());
     }
     if total > 1 {
@@ -28,7 +32,12 @@ pub fn print_post_summary(post: &ResolvedPost) {
 pub async fn stream_post_summary(post: &ResolvedPost) {
     stream_post_header(post).await;
     for (index, source) in post.media_sources().enumerate() {
-        ui::reveal_ok(&format!("source[{index}]"), source.quality_summary()).await;
+        let index_str = index.to_string();
+        ui::reveal_ok(
+            &mogu::tf("cli.label.source_index", &[("index", &index_str)]),
+            source.quality_summary(),
+        )
+        .await;
         ui::reveal_sub(source.url.as_str()).await;
     }
     if post.media_sources().count() > 1 {
@@ -42,22 +51,53 @@ pub async fn stream_post_header(post: &ResolvedPost) {
     let total = post.media_sources().count();
     let count = total.to_string();
     ui::reveal_ok(
-        "sources",
+        mogu::t("cli.label.sources"),
         mogu::tf("cli.output.sources_available", &[("count", &count)]),
     )
     .await;
 }
 
+fn content_kind_label(kind: ContentKind) -> &'static str {
+    match kind {
+        ContentKind::Audio => mogu::t("cli.kind.audio"),
+        ContentKind::ImageSet => mogu::t("cli.kind.image_set"),
+        ContentKind::Mixed => mogu::t("cli.kind.mixed"),
+        ContentKind::RichText => mogu::t("cli.kind.rich_text"),
+        ContentKind::Text => mogu::t("cli.kind.text"),
+        ContentKind::Unknown => mogu::t("cli.kind.unknown"),
+        ContentKind::Video => mogu::t("cli.kind.video"),
+    }
+}
+
 fn summary_rows(post: &ResolvedPost) -> Vec<(String, String)> {
     let mut rows = vec![
-        ("platform".into(), post.platform.to_string()),
-        ("post_id".into(), post.post_id.clone()),
-        ("title".into(), ui::one_line(&post.display_title(), 100)),
-        ("kind".into(), format!("{:?}", post.kind)),
-        ("canonical".into(), post.canonical_url.as_str().to_owned()),
+        (
+            mogu::t("cli.label.platform").into(),
+            format!(
+                "{} ({})",
+                post.platform.display_name(),
+                post.platform.as_str()
+            ),
+        ),
+        (mogu::t("cli.label.post_id").into(), post.post_id.clone()),
+        (
+            mogu::t("cli.label.title").into(),
+            ui::one_line(&post.display_title(), 100),
+        ),
+        (
+            mogu::t("cli.label.kind").into(),
+            content_kind_label(post.kind).into(),
+        ),
+        (
+            mogu::t("cli.label.canonical").into(),
+            post.canonical_url.as_str().to_owned(),
+        ),
     ];
     if let Some(content) = post.content.as_deref() {
-        rows.push(("content".into(), ui::one_line(content, 100)));
+        rows.push((
+            mogu::t("cli.label.content").into(),
+            ui::one_line(content, 100),
+        ));
     }
     rows
 }
