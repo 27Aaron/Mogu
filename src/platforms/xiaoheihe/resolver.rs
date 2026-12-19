@@ -202,6 +202,9 @@ impl XiaoheiheResolver {
             if current.scheme() == "http" {
                 let _ = current.set_scheme("https");
             }
+            if !is_allowed_xiaoheihe_host(&current) {
+                return Err(Error::Network("小黑盒連結重新導向至未允許的主機".into()));
+            }
             if extract_link_id(&current).is_some() {
                 return Ok(current);
             }

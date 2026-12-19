@@ -128,7 +128,10 @@ pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Res
     if info.is_live {
         return Err(Error::UnsupportedContent("不支援直播串流".into()));
     }
-    let canonical_url = info.webpage_url.unwrap_or_else(|| requested_url.clone());
+    let canonical_url = info
+        .webpage_url
+        .filter(super::share::is_allowed_tiktok_host)
+        .unwrap_or_else(|| requested_url.clone());
     let cover_url = info
         .thumbnail_url
         .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));

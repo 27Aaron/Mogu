@@ -195,6 +195,9 @@ impl TikTokResolver {
             if current.scheme() == "http" {
                 let _ = current.set_scheme("https");
             }
+            if !is_allowed_tiktok_host(&current) {
+                return Err(Error::Network("TikTok 短網址重新導向至未允許的主機".into()));
+            }
             if extract_item_id(&current).is_some() {
                 return Ok(current);
             }

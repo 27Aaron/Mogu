@@ -282,11 +282,16 @@ impl BilibiliResolver {
     }
 
     async fn resolve_via_ytdlp(&self, target: &Url) -> Result<ResolvedPost> {
-        let domain = target.host_str().unwrap_or("bilibili.com");
-        let cfg = YtDlpConfig::new()
+        let mut cfg = YtDlpConfig::new()
             .with_metadata_timeout(self.timeout)
-            .with_proxy(self.proxy.clone())
-            .with_cookie_header(self.cookie.as_ref().map(CookieCredential::as_str), domain);
+            .with_proxy(self.proxy.clone());
+        // Only send mainland bilibili.com cookies to bilibili.com targets; never leak them to bilibili.tv.
+        if is_mainland_bilibili_host(target) {
+            cfg = cfg.with_cookie_header(
+                self.cookie.as_ref().map(CookieCredential::as_str),
+                "bilibili.com",
+            );
+        }
         let info = ytdlp::fetch_info(target, &cfg).await?;
         build_post_from_ytdlp(target, info)
     }
@@ -530,6 +535,13 @@ fn cookie_header_with_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Opti
         header.push_str(&buvid.b4);
     }
     (!header.is_empty()).then_some(header)
+}
+
+fn is_mainland_bilibili_host(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let h = host.to_ascii_lowercase();
+        h == "bilibili.com" || h.ends_with(".bilibili.com")
+    })
 }
 
 fn cookie_header_with_fresh_buvid(cookie: Option<&str>, buvid: Option<&Buvid>) -> Option<String> {

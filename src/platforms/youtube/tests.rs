@@ -77,3 +77,13 @@ fn resolver_debug_redacts_cookie_and_reports_credential_status() {
     assert!(!debug.contains("super-secret-value"));
     assert!(debug.contains("has_cookie: true"));
 }
+
+#[test]
+fn ignores_unreviewed_ytdlp_webpage_url() {
+    let url = Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
+    let mut video_json: Value = serde_json::from_str(VIDEO_FIXTURE).unwrap();
+    video_json["webpage_url"] = Value::String("https://attacker.example/watch?v=evil".into());
+    let post = build_post_from_ytdlp(&url, parse_info_json(&video_json).unwrap()).unwrap();
+    assert_eq!(post.canonical_url, url);
+    assert_eq!(post.primary_video().unwrap().url, url);
+}

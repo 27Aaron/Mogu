@@ -379,6 +379,11 @@ impl InstagramResolver {
             if current.scheme() == "http" {
                 let _ = current.set_scheme("https");
             }
+            if !is_allowed_instagram_host(&current) {
+                return Err(Error::Network(
+                    "Instagram 分享連結重新導向至未允許的主機".into(),
+                ));
+            }
             if extract_shortcode(&current).is_some() {
                 return Ok(current);
             }

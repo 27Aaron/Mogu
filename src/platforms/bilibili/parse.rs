@@ -636,7 +636,10 @@ pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Res
     if info.is_live {
         return Err(Error::UnsupportedContent("不支援直播串流".into()));
     }
-    let canonical_url = info.webpage_url.unwrap_or_else(|| requested_url.clone());
+    let canonical_url = info
+        .webpage_url
+        .filter(is_allowed_bilibili_webpage)
+        .unwrap_or_else(|| requested_url.clone());
     let cover_url = info
         .thumbnail_url
         .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));
@@ -669,4 +672,18 @@ pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Res
     };
     post.content = info.description;
     Ok(post)
+}
+
+fn is_allowed_bilibili_webpage(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port_or_known_default() == Some(443)
+        && url.host_str().is_some_and(|host| {
+            let h = host.to_ascii_lowercase();
+            h == "bilibili.com"
+                || h.ends_with(".bilibili.com")
+                || h == "bilibili.tv"
+                || h.ends_with(".bilibili.tv")
+        })
 }

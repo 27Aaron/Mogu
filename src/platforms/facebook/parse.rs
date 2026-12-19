@@ -6,13 +6,16 @@ use crate::{
     model::{MediaSource, MediaSourceKind, ResolvedPost},
 };
 
-use super::REVIEWED_MEDIA_HOSTS;
+use super::{REVIEWED_MEDIA_HOSTS, share::is_supported_facebook_url};
 
 pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
     if info.is_live {
         return Err(Error::UnsupportedContent("不支援直播串流".into()));
     }
-    let canonical_url = info.webpage_url.unwrap_or_else(|| requested_url.clone());
+    let canonical_url = info
+        .webpage_url
+        .filter(is_supported_facebook_url)
+        .unwrap_or_else(|| requested_url.clone());
     let cover_url = info
         .thumbnail_url
         .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));

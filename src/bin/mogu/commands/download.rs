@@ -413,10 +413,10 @@ async fn download_units(
             } else {
                 format!("{}_{sequence}", post.download_file_stem())
             };
-            let domain = external_src.url.host_str().unwrap_or("youtube.com");
-            let mut ytdlp_cfg = YtDlpConfig::new()
-                .with_proxy(download_proxy.cloned())
-                .with_cookie_header(external_cookie, domain);
+            let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy.cloned());
+            if let Some(domain) = external_cookie_domain(post.platform, &external_src.url) {
+                ytdlp_cfg = ytdlp_cfg.with_cookie_header(external_cookie, domain);
+            }
             if post.platform == PlatformId::Youtube {
                 ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
             }
@@ -663,6 +663,24 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     })
 }
 
+/// Returns the apex cookie domain only when `url` belongs to that platform's
+/// credentialed origin, preventing cross-domain cookie leakage and subdomain mis-scoping.
+fn external_cookie_domain(platform: PlatformId, url: &Url) -> Option<&'static str> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let matches_apex = |apex: &str| host == apex || host.ends_with(&format!(".{apex}"));
+    match platform {
+        PlatformId::Bilibili if matches_apex("bilibili.com") => Some("bilibili.com"),
+        PlatformId::Facebook if matches_apex("facebook.com") => Some("facebook.com"),
+        PlatformId::Instagram if matches_apex("instagram.com") => Some("instagram.com"),
+        PlatformId::Snapchat if matches_apex("snapchat.com") => Some("snapchat.com"),
+        PlatformId::Tiktok if matches_apex("tiktok.com") => Some("tiktok.com"),
+        PlatformId::Youtube if matches_apex("youtube.com") || host == "youtu.be" => {
+            Some("youtube.com")
+        }
+        _ => None,
+    }
+}
+
 async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
     for media in downloads.drain(..) {
         if let Err(error) = media.cleanup().await {
@@ -785,5 +803,37 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "KEEP\n");
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn external_cookie_domain_scopes_to_apex_and_rejects_foreign_hosts() {
+        assert_eq!(
+            external_cookie_domain(
+                PlatformId::Bilibili,
+                &Url::parse("https://www.bilibili.com/video/BV1GJ411x7h7").unwrap(),
+            ),
+            Some("bilibili.com")
+        );
+        assert_eq!(
+            external_cookie_domain(
+                PlatformId::Bilibili,
+                &Url::parse("https://www.bilibili.tv/en/video/12345").unwrap(),
+            ),
+            None
+        );
+        assert_eq!(
+            external_cookie_domain(
+                PlatformId::Youtube,
+                &Url::parse("https://youtu.be/dQw4w9WgXcQ").unwrap(),
+            ),
+            Some("youtube.com")
+        );
+        assert_eq!(
+            external_cookie_domain(
+                PlatformId::Tiktok,
+                &Url::parse("https://attacker.example/video/123").unwrap(),
+            ),
+            None
+        );
     }
 }

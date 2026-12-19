@@ -157,6 +157,9 @@ impl KuaishouResolver {
             if current.scheme() == "http" {
                 let _ = current.set_scheme("https");
             }
+            if !is_allowed_kuaishou_host(&current) {
+                return Err(Error::Network("快手短網址重新導向至未允許的主機".into()));
+            }
             if !is_short_link(&current) && extract_photo_id(&current).is_some() {
                 return Ok(current);
             }
