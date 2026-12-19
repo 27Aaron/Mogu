@@ -1455,7 +1455,7 @@ async fn rejects_a_transfer_that_cannot_fit_before_writing() {
     .unwrap_err();
 
     assert!(
-        matches!(&error, Error::Storage { source, .. } if source.to_string().contains("磁碟可用空間不足")),
+        matches!(&error, Error::Storage { source, .. } if source.to_string().contains("Insufficient disk space")),
         "{error:?}"
     );
     assert!(partial_files(&dir).is_empty());

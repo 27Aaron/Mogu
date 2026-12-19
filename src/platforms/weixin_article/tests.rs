@@ -118,7 +118,7 @@ fn parses_ordered_deduplicated_images_and_keeps_cover_separate() {
     assert!(content.contains("第一段正文內容。"), "content: {content}");
     assert!(
         content
-            .contains("![圖片](https://mmbiz.qpic.cn/mmbiz_jpg/one/640?wx_fmt=jpeg&from=appmsg)"),
+            .contains("![Image](https://mmbiz.qpic.cn/mmbiz_jpg/one/640?wx_fmt=jpeg&from=appmsg)"),
         "content: {content}"
     );
     assert!(

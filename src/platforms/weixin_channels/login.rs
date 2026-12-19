@@ -830,7 +830,7 @@ mod tests {
         assert!(matches!(
             login_response_error(&json!({"code": 500})),
             Some(Error::PlatformUnavailable(message))
-                if message == "元寶登入失敗，請稍後重試"
+                if message == "Yuanbao login failed; please try again later"
         ));
         assert!(matches!(
             login_response_error(&json!({"error": {"message": "登入碼無效"}})),
@@ -845,18 +845,18 @@ mod tests {
         let unregistered = json!({"data": {"registrered": false}});
         assert!(matches!(
             missing_cookie_error(&unregistered),
-            Error::PlatformUnavailable(message) if message.contains("尚未完成元寶帳號註冊")
+            Error::PlatformUnavailable(message) if message.contains("not yet bound to Yuanbao")
         ));
 
         let needs_identity = json!({"data": {"subToken": "sub-token"}});
         assert!(matches!(
             missing_cookie_error(&needs_identity),
-            Error::PlatformUnavailable(message) if message.contains("選擇登入身分")
+            Error::PlatformUnavailable(message) if message.contains("choose a login identity")
         ));
 
         assert!(matches!(
             missing_cookie_error(&json!({"code": 0})),
-            Error::PlatformUnavailable(message) if message.contains("未拿到元寶登入 Cookie")
+            Error::PlatformUnavailable(message) if message.contains("no Yuanbao login cookie")
         ));
     }
 
@@ -898,7 +898,7 @@ mod tests {
         assert!(matches!(
             state(500),
             Err(Error::PlatformUnavailable(message))
-                if message == "QR Code 狀態異常，請重新執行登入"
+                if message == "Abnormal QR code status; please run login again"
         ));
         assert!(matches!(state(503), Err(Error::UpstreamChanged)));
     }
@@ -924,7 +924,7 @@ mod tests {
         assert!(matches!(
             tracker.decide(PollOutcome::Status(QrPollStatus::Expired), interval),
             PollDecision::Stop(Err(Error::PlatformUnavailable(message)))
-                if message == "QR Code 已過期，請重新執行登入"
+                if message == "QR code expired; please run login again"
         ));
         assert!(matches!(
             tracker.decide(
@@ -1025,7 +1025,7 @@ mod tests {
     fn tracker_reports_the_last_unreadable_poll_at_the_deadline() {
         let interval = Duration::from_secs(1);
         // The prefix comes from the variant, so this also pins the variant.
-        const SCAN_TIMEOUT: &str = "平台暫不可用：QR Code 掃描逾時";
+        const SCAN_TIMEOUT: &str = "Platform unavailable: QR code scan timed out";
 
         let mut tracker = PollTracker::default();
         assert_eq!(tracker.deadline_error().to_string(), SCAN_TIMEOUT);
@@ -1035,7 +1035,7 @@ mod tests {
         tracker.decide(unreadable(), interval);
         assert_eq!(
             tracker.deadline_error().to_string(),
-            "上游介面結構可能已經變化"
+            "Upstream API structure may have changed"
         );
         // Reporting it consumes it.
         assert_eq!(tracker.deadline_error().to_string(), SCAN_TIMEOUT);
@@ -1109,7 +1109,7 @@ mod tests {
         assert!(matches!(
             result,
             Err(Error::PlatformUnavailable(message))
-                if message == "QR Code 已過期，請重新執行登入"
+                if message == "QR code expired; please run login again"
         ));
         assert_eq!(attempts, 30);
     }
@@ -1146,7 +1146,7 @@ mod tests {
             matches!(
                 result,
                 Err(Error::PlatformUnavailable(ref message))
-                    if message == "QR Code 掃描逾時"
+                    if message == "QR code scan timed out"
             ),
             "{result:?}"
         );

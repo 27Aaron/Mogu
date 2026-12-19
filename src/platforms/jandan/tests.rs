@@ -112,7 +112,7 @@ fn parses_ordered_deduplicated_images_and_content() {
     assert!(content.contains("第一段正文內容。"), "content: {content}");
     assert!(content.contains("## 小標題"), "content: {content}");
     assert!(
-        content.contains("![圖片](https://img.wangmoyu.com/mw1024/one.jpg)"),
+        content.contains("![Image](https://img.wangmoyu.com/mw1024/one.jpg)"),
         "content: {content}"
     );
     assert!(

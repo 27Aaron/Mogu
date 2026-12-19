@@ -11,29 +11,7 @@ use mogu::{
 
 #[test]
 fn switching_locales_updates_errors_platforms_and_guides() {
-    assert_eq!(current_locale(), Locale::ZhTw);
-    assert_eq!(Error::NotFound.to_string(), "內容不存在、已刪除或不可見");
-    assert_eq!(PlatformId::Bilibili.display_name(), "嗶哩嗶哩");
-    assert_eq!(PlatformId::Bilibili.default_title(), "嗶哩嗶哩影片");
-
-    set_locale(Locale::ZhCn);
-    assert_eq!(current_locale(), Locale::ZhCn);
-    assert_eq!(Error::NotFound.to_string(), "内容不存在、已删除或不可见");
-    assert_eq!(PlatformId::Bilibili.display_name(), "哔哩哔哩");
-    assert_eq!(PlatformId::Bilibili.default_title(), "哔哩哔哩视频");
-    assert!(
-        platform_spec(PlatformId::Bilibili)
-            .capability_note()
-            .contains("扫码登录")
-    );
-    assert!(
-        platform_auth_spec(PlatformId::Bilibili)
-            .unwrap()
-            .cookie_guide()
-            .contains("登录")
-    );
-
-    set_locale(Locale::En);
+    assert_eq!(current_locale(), Locale::En);
     assert_eq!(
         Error::NotFound.to_string(),
         "Content not found, deleted, or unavailable"
@@ -58,6 +36,29 @@ fn switching_locales_updates_errors_platforms_and_guides() {
             .contains("yt-dlp")
     );
 
+    set_locale(Locale::ZhTw);
+    assert_eq!(current_locale(), Locale::ZhTw);
+    assert_eq!(Error::NotFound.to_string(), "內容不存在、已刪除或不可見");
+    assert_eq!(PlatformId::Bilibili.display_name(), "嗶哩嗶哩");
+    assert_eq!(PlatformId::Bilibili.default_title(), "嗶哩嗶哩影片");
+
+    set_locale(Locale::ZhCn);
+    assert_eq!(current_locale(), Locale::ZhCn);
+    assert_eq!(Error::NotFound.to_string(), "内容不存在、已删除或不可见");
+    assert_eq!(PlatformId::Bilibili.display_name(), "哔哩哔哩");
+    assert_eq!(PlatformId::Bilibili.default_title(), "哔哩哔哩视频");
+    assert!(
+        platform_spec(PlatformId::Bilibili)
+            .capability_note()
+            .contains("扫码登录")
+    );
+    assert!(
+        platform_auth_spec(PlatformId::Bilibili)
+            .unwrap()
+            .cookie_guide()
+            .contains("登录")
+    );
+
     set_locale(Locale::Ru);
     assert_eq!(
         Error::NotFound.to_string(),
@@ -80,5 +81,5 @@ fn switching_locales_updates_errors_platforms_and_guides() {
     );
 
     // Restore default at the end.
-    set_locale(Locale::ZhTw);
+    set_locale(Locale::En);
 }

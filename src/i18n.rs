@@ -1,9 +1,9 @@
 //! Internationalization (i18n) catalog and locale management.
 //!
 //! Supported locales:
-//! - `zh-TW`: Traditional Chinese (Taiwan terminology, default)
+//! - `en`: English (default)
+//! - `zh-TW`: Traditional Chinese (Taiwan terminology)
 //! - `zh-CN`: Simplified Chinese (Mainland China terminology)
-//! - `en`: English
 //! - `ru`: Russian
 //! - `ja`: Japanese
 //!
@@ -31,14 +31,14 @@ const JA_JSON: &str = include_str!("../locales/ja.json");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Locale {
-    /// Traditional Chinese (Taiwan). Default locale.
-    #[default]
+    /// Traditional Chinese (Taiwan).
     #[serde(rename = "zh-TW")]
     ZhTw = 0,
     /// Simplified Chinese (Mainland China).
     #[serde(rename = "zh-CN")]
     ZhCn = 1,
-    /// English.
+    /// English. Default locale.
+    #[default]
     #[serde(rename = "en")]
     En = 2,
     /// Russian.
@@ -51,7 +51,7 @@ pub enum Locale {
 
 impl Locale {
     /// Every supported locale in canonical display order.
-    pub const ALL: [Self; 5] = [Self::ZhTw, Self::ZhCn, Self::En, Self::Ru, Self::Ja];
+    pub const ALL: [Self; 5] = [Self::En, Self::ZhTw, Self::ZhCn, Self::Ru, Self::Ja];
 
     /// Canonical BCP 47 locale tag.
     pub const fn code(self) -> &'static str {
@@ -121,7 +121,7 @@ impl Locale {
     }
 
     /// Detects the preferred locale from `MOGU_LANG`, `LC_ALL`, `LC_MESSAGES`,
-    /// and `LANG` in priority order, falling back to `Locale::ZhTw`.
+    /// and `LANG` in priority order, falling back to `Locale::En`.
     pub fn detect_from_env() -> Self {
         for var in ["MOGU_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
             if let Ok(value) = env::var(var) {
@@ -152,7 +152,7 @@ impl Locale {
             2 => Self::En,
             3 => Self::Ru,
             4 => Self::Ja,
-            _ => Self::ZhTw,
+            _ => Self::En,
         }
     }
 }
@@ -163,7 +163,7 @@ impl fmt::Display for Locale {
     }
 }
 
-static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::ZhTw as u8);
+static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
 static CATALOGS: LazyLock<[HashMap<String, String>; 5]> = LazyLock::new(|| {
     [
@@ -197,17 +197,17 @@ pub fn init_locale_from_env() -> Locale {
     locale
 }
 
-/// Looks up a translation key in the active locale, falling back to `zh-TW`.
+/// Looks up a translation key in the active locale, falling back to `en`.
 pub fn try_t(key: &str) -> Option<&'static str> {
     try_t_for(current_locale(), key)
 }
 
-/// Looks up a translation key in a specific `locale`, falling back to `zh-TW`.
+/// Looks up a translation key in a specific `locale`, falling back to `en`.
 pub fn try_t_for(locale: Locale, key: &str) -> Option<&'static str> {
     let catalogs = &*CATALOGS;
     catalogs[locale.index()]
         .get(key)
-        .or_else(|| catalogs[Locale::ZhTw.index()].get(key))
+        .or_else(|| catalogs[Locale::En.index()].get(key))
         .map(String::as_str)
 }
 

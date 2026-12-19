@@ -239,7 +239,7 @@ pub fn parse_locale(raw: &str) -> Result<Locale> {
 }
 
 /// Resolves the active display locale with priority:
-/// `--lang` > saved `config.toml` > `MOGU_LANG`/`LC_ALL`/`LC_MESSAGES`/`LANG` > `zh-TW`.
+/// `--lang` > saved `config.toml` > `MOGU_LANG`/`LC_ALL`/`LC_MESSAGES`/`LANG` > `en`.
 pub fn resolve_initial_locale(cli_lang: Option<&str>) -> Result<Locale> {
     if let Some(raw) = cli_lang {
         return parse_locale(raw);
@@ -590,7 +590,7 @@ mod tests {
             dotenvy::Error::LineParse("YUANBAO_COOKIE=secret".into(), 7),
             missing,
         );
-        assert_eq!(detail, "格式錯誤（位置 7）");
+        assert_eq!(detail, "syntax error (offset 7)");
         assert!(!detail.contains("secret"));
     }
 
@@ -609,12 +609,15 @@ mod tests {
         // The CLI loader reports the same detail.
         assert_eq!(
             load_dotenv_file(&path).unwrap_err().to_string(),
-            format!("設定錯誤：無法載入 {}: 格式錯誤（第 4 行）", path.display())
+            format!(
+                "Configuration error: Failed to load {}: syntax error (line 4)",
+                path.display()
+            )
         );
 
         let error = dotenvy::from_path(&path).unwrap_err();
         let detail = dotenv_error_detail(error, &path);
-        assert_eq!(detail, "格式錯誤（第 4 行）");
+        assert_eq!(detail, "syntax error (line 4)");
         assert!(!detail.contains("secret"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -574,11 +574,11 @@ mod tests {
         let rows: Vec<_> = sources.iter().map(source_cols).collect();
         let (header, labels) = align_source_table(&rows);
         assert_eq!(labels.len(), 3);
-        assert!(header.contains("畫質"));
-        assert!(header.contains("解析度"));
-        assert!(header.contains("位元率"));
-        assert!(header.contains("大小"));
-        assert!(header.contains("類型"));
+        assert!(header.contains("Quality"));
+        assert!(header.contains("Resolution"));
+        assert!(header.contains("Bitrate"));
+        assert!(header.contains("Size"));
+        assert!(header.contains("Type"));
         let widths: Vec<_> = labels.iter().map(|l| crate::ui::display_width(l)).collect();
         assert!(widths.iter().all(|w| *w == widths[0]));
         assert_eq!(crate::ui::display_width(&header), widths[0]);

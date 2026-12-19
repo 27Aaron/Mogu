@@ -754,7 +754,7 @@ mod tests {
         let (result, polls) = wait_with(vec![Ok(QrPollStatus::Expired)]).await;
         assert!(matches!(
             result,
-            Err(Error::Network(message)) if message == "QR Code 已過期，請重新執行登入"
+            Err(Error::Network(message)) if message == "QR code expired; please run login again"
         ));
         assert_eq!(polls, 1);
     }
@@ -780,7 +780,7 @@ mod tests {
         .await;
         assert!(matches!(
             result,
-            Err(Error::Network(message)) if message == "QR Code 掃描逾時"
+            Err(Error::Network(message)) if message == "QR code scan timed out"
         ));
     }
 

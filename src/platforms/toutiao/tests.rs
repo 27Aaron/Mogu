@@ -228,7 +228,7 @@ fn article_descriptors_keep_document_order_and_drop_unsafe_urls() {
     assert!(content.contains("第二段正文。"), "content: {content}");
     // Image links use Traditional Chinese like the other article adapters.
     assert!(
-        content.contains("![圖片](https://p3-sign.toutiaoimg.com/img/one.jpg)"),
+        content.contains("![Image](https://p3-sign.toutiaoimg.com/img/one.jpg)"),
         "content: {content}"
     );
     assert!(!content.contains("![图片]("), "content: {content}");
@@ -339,11 +339,11 @@ fn builds_micro_posts_with_ordered_images() {
         "content: {content}"
     );
     assert!(
-        content.contains("![圖片](https://p3-sign.toutiaoimg.com/img/a.jpg)"),
+        content.contains("![Image](https://p3-sign.toutiaoimg.com/img/a.jpg)"),
         "content: {content}"
     );
     assert!(
-        content.contains("![圖片](https://p9-sign.toutiaoimg.com/img/b.jpg)"),
+        content.contains("![Image](https://p9-sign.toutiaoimg.com/img/b.jpg)"),
         "content: {content}"
     );
     assert!(!content.contains("![图片]("), "content: {content}");

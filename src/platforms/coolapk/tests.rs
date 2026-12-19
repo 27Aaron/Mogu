@@ -122,7 +122,7 @@ fn parses_article_style_posts_with_ordered_deduplicated_images() {
     assert!(content.contains("第一段正文內容。"), "content: {content}");
     assert!(content.contains("## 小標題"), "content: {content}");
     assert!(
-        content.contains("![圖片](https://image.coolapk.com/feed/2026/one@1080x1920.jpg)"),
+        content.contains("![Image](https://image.coolapk.com/feed/2026/one@1080x1920.jpg)"),
         "content: {content}"
     );
     // The `.m.jpg` and `.s.jpg` renditions of the first image are the same
@@ -168,11 +168,11 @@ fn parses_short_posts_and_uses_the_first_line_as_the_title() {
     assert!(content.contains("第一行標題"), "content: {content}");
     assert!(content.contains("第二段正文內容。"), "content: {content}");
     assert!(
-        content.contains("![圖片](https://image.coolapk.com/feed/2026/a.jpg)"),
+        content.contains("![Image](https://image.coolapk.com/feed/2026/a.jpg)"),
         "content: {content}"
     );
     assert!(
-        content.contains("![圖片](https://image.coolapk.com/feed/2026/b.png)"),
+        content.contains("![Image](https://image.coolapk.com/feed/2026/b.png)"),
         "content: {content}"
     );
     assert!(
@@ -203,7 +203,7 @@ fn downloads_the_original_behind_derivative_renditions() {
                 "derivative rendition kept as a media source: {url}"
             );
             assert!(
-                content.contains(&format!("![圖片]({url})")),
+                content.contains(&format!("![Image]({url})")),
                 "Markdown link and media source differ: {url}"
             );
         }

@@ -1244,7 +1244,7 @@ mod tests {
             sample_source("a.mp4"),
             Vec::new(),
         );
-        assert_eq!(post.display_title(), "嗶哩嗶哩影片");
+        assert_eq!(post.display_title(), "Bilibili Video");
 
         post.title = Some("界".repeat(200));
         assert_eq!(post.display_title().chars().count(), 180);
