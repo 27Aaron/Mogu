@@ -8,6 +8,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost},
+    platforms::util::convert_html_bounded,
 };
 
 use super::REVIEWED_MEDIA_HOSTS;
@@ -71,7 +72,7 @@ pub(super) fn parse_link_tree(link_id: &str, result: &Value) -> Result<ResolvedP
         let block_text = first.get("text").and_then(Value::as_str).unwrap_or("");
         if !block_text.trim().is_empty() {
             let rendered = if block_type == "html" {
-                htmd::convert(block_text).unwrap_or_else(|_| block_text.to_owned())
+                convert_html_bounded(block_text)?
             } else {
                 block_text.to_owned()
             };

@@ -169,6 +169,13 @@ pub(crate) fn ensure_html_bounded(
     Ok(())
 }
 
+/// Converts an untrusted HTML fragment to Markdown after checking DOM bounds.
+pub(crate) fn convert_html_bounded(html: &str) -> Result<String> {
+    let document = scraper::Html::parse_fragment(html);
+    ensure_html_bounded(document.tree.root(), MAX_HTML_DEPTH, MAX_HTML_NODES)?;
+    Ok(htmd::convert(html).unwrap_or_else(|_| html.to_owned()))
+}
+
 /// Collapses excess blank lines while preserving Markdown block structure.
 pub(crate) fn normalize_markdown(raw: &str) -> String {
     let mut normalized = String::with_capacity(raw.len());

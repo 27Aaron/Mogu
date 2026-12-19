@@ -7,6 +7,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost},
+    platforms::util::convert_html_bounded,
 };
 
 use super::REVIEWED_MEDIA_HOSTS;
@@ -26,7 +27,7 @@ pub(super) fn build_topic_post(topic_id: &str, data: &Value) -> Result<ResolvedP
     let markdown = if html_content.trim().is_empty() {
         None
     } else {
-        let converted = htmd::convert(html_content).unwrap_or_else(|_| html_content.to_owned());
+        let converted = convert_html_bounded(html_content)?;
         let trimmed = converted.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };

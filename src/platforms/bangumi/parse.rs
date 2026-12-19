@@ -25,6 +25,8 @@ enum BbNode {
     },
 }
 
+const MAX_BBCODE_DEPTH: usize = 64;
+
 pub(super) fn convert_bbcode(input: &str) -> (String, Vec<String>) {
     static TAG_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let regex = TAG_RE.get_or_init(|| {
@@ -71,8 +73,10 @@ pub(super) fn convert_bbcode(input: &str) -> (String, Vec<String>) {
                     }
                 }
             }
-        } else {
+        } else if stack.len() <= MAX_BBCODE_DEPTH {
             stack.push((tag, attr, Vec::new()));
+        } else if let Some(top) = stack.last_mut() {
+            top.2.push(BbNode::Text(full.as_str().to_owned()));
         }
         pos = full.end();
     }

@@ -95,3 +95,14 @@ fn resolver_reports_credential_status_and_redacts_debug() {
     assert_eq!(resolver.credential_status(), CredentialStatus::Present);
     assert!(!format!("{resolver:?}").contains("secret_token_value"));
 }
+
+#[test]
+fn deeply_nested_html_returns_typed_error_instead_of_stack_overflow() {
+    let url = Url::parse("https://zhuanlan.zhihu.com/p/555").unwrap();
+    let html = format!("{}x{}", "<div>".repeat(200), "</div>".repeat(200));
+    let data = serde_json::json!({ "title": "deep", "content": html });
+    assert!(matches!(
+        parse_zhuanlan(&url, "555", &data),
+        Err(Error::UpstreamChanged)
+    ));
+}

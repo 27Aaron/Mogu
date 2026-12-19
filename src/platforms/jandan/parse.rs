@@ -13,7 +13,10 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::{normalize_markdown, normalize_whitespace},
+    platforms::util::{
+        MAX_HTML_DEPTH, MAX_HTML_NODES, ensure_html_bounded, normalize_markdown,
+        normalize_whitespace,
+    },
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -25,7 +28,7 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
     let container = find_content_container(&document).ok_or(Error::UpstreamChanged)?;
 
     let title = article_title(&document, container);
-    let (content, image_urls) = article_body(container, &canonical_url);
+    let (content, image_urls) = article_body(container, &canonical_url)?;
     if image_urls.is_empty() {
         return ResolvedPost::new_rich_text(
             PlatformId::Jandan,
@@ -122,7 +125,8 @@ fn first_content_line(container: ElementRef<'_>) -> Option<String> {
 
 /// Converts the post body to Markdown and collects reviewed images in document
 /// order. Inline image links let the downloader rewrite them to local files.
-fn article_body(container: ElementRef<'_>, base_url: &Url) -> (Option<String>, Vec<Url>) {
+fn article_body(container: ElementRef<'_>, base_url: &Url) -> Result<(Option<String>, Vec<Url>)> {
+    ensure_html_bounded(*container, MAX_HTML_DEPTH, MAX_HTML_NODES)?;
     let images = Arc::new(Mutex::new(Vec::<Url>::new()));
     let handler_images = Arc::clone(&images);
     let base_url = base_url.clone();
@@ -159,7 +163,7 @@ fn article_body(container: ElementRef<'_>, base_url: &Url) -> (Option<String>, V
         .ok()
         .map(|markdown| normalize_markdown(&markdown))
         .filter(|content| !content.is_empty());
-    (content, image_urls)
+    Ok((content, image_urls))
 }
 
 /// Resolves relative and protocol-relative media URLs against the post page,

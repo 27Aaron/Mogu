@@ -97,3 +97,10 @@ fn parses_text_only_and_rejects_empty_topic_fixtures() {
         Err(Error::MediaUnavailable)
     ));
 }
+
+#[test]
+fn deeply_nested_bbcode_does_not_overflow_the_stack() {
+    let deep = format!("{}hi{}", "[b]".repeat(5_000), "[/b]".repeat(5_000));
+    let (md, _) = convert_bbcode(&deep);
+    assert!(md.contains("hi"));
+}

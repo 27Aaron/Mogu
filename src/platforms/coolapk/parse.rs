@@ -13,7 +13,10 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::{normalize_markdown, normalize_whitespace},
+    platforms::util::{
+        MAX_HTML_DEPTH, MAX_HTML_NODES, ensure_html_bounded, normalize_markdown,
+        normalize_whitespace,
+    },
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -39,7 +42,7 @@ pub(super) fn build_post(
         let Some(container) = select_first(&document, ".feed-article-message") else {
             return Err(missing_content_error(has_access_params));
         };
-        let (content, images) = markdown_body(container, &canonical_url, true);
+        let (content, images) = markdown_body(container, &canonical_url, true)?;
         return finish_post(canonical_url, post_id, Some(title), content, images);
     }
 
@@ -55,7 +58,7 @@ pub(super) fn build_post(
     let mut title = None;
     if let Some(feed) = feed {
         title = first_content_line(feed);
-        let (feed_content, feed_images) = markdown_body(feed, &canonical_url, false);
+        let (feed_content, feed_images) = markdown_body(feed, &canonical_url, false)?;
         content = feed_content;
         images = feed_images;
     }
@@ -162,7 +165,8 @@ fn markdown_body(
     container: ElementRef<'_>,
     base_url: &Url,
     only_message_images: bool,
-) -> (Option<String>, Vec<Url>) {
+) -> Result<(Option<String>, Vec<Url>)> {
+    ensure_html_bounded(*container, MAX_HTML_DEPTH, MAX_HTML_NODES)?;
     let images = Arc::new(Mutex::new(Vec::<Url>::new()));
     let handler_images = Arc::clone(&images);
     let base_url = base_url.clone();
@@ -200,7 +204,7 @@ fn markdown_body(
         .ok()
         .map(|markdown| normalize_markdown(&markdown))
         .filter(|content| !content.is_empty());
-    (content, image_urls)
+    Ok((content, image_urls))
 }
 
 fn has_message_image_class(element: &Element<'_>) -> bool {

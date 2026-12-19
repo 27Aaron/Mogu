@@ -8,6 +8,7 @@ use crate::{
     Error, PlatformId, Result,
     media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost},
+    platforms::util::convert_html_bounded,
 };
 
 use super::REVIEWED_MEDIA_HOSTS;
@@ -91,7 +92,7 @@ pub(super) fn parse_pin(canonical_url: &Url, pin_id: &str, data: &Value) -> Resu
                 if let Some(raw) = entry.get("content").and_then(Value::as_str)
                     && !raw.trim().is_empty()
                 {
-                    let md = htmd::convert(raw).unwrap_or_else(|_| raw.to_owned());
+                    let md = convert_html_bounded(raw)?;
                     if !md.trim().is_empty() {
                         text_parts.push(md.trim().to_owned());
                     }
@@ -269,7 +270,7 @@ fn build_html_rich_post(
     let markdown = if html.trim().is_empty() {
         None
     } else {
-        let converted = htmd::convert(html).unwrap_or_else(|_| html.to_owned());
+        let converted = convert_html_bounded(html)?;
         let trimmed = converted.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
