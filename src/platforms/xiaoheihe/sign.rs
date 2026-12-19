@@ -372,7 +372,14 @@ pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
         .send()
         .await
         .map_err(|error| map_network_error(&error, "裝置指紋請求逾時", "裝置指紋請求失敗"))?;
-    let resp: Value = response.json().await.map_err(|_| Error::UpstreamChanged)?;
+    if !response.status().is_success() {
+        return Err(Error::UpstreamChanged);
+    }
+    let bytes = crate::platforms::util::read_body_limited(response, 256 * 1024, |error| {
+        map_network_error(error, "裝置指紋讀取逾時", "裝置指紋讀取失敗")
+    })
+    .await?;
+    let resp: Value = serde_json::from_slice(&bytes).map_err(|_| Error::UpstreamChanged)?;
     if resp.get("code").and_then(Value::as_i64) != Some(1100) {
         return Err(Error::UpstreamChanged);
     }

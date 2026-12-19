@@ -8,7 +8,7 @@ use wreq::{Client, StatusCode, header};
 use crate::{
     Error, FallbackStage, PlatformId, ResolvedPost, Result,
     auth::{CookieCredential, CredentialStatus, assess_cookie_for_platform, cookie_value},
-    fallback::{is_definitive_error, run_fallback},
+    fallback::run_fallback,
     media::{YtDlpConfig, ytdlp},
     platforms::{
         PlatformResolver, PlatformSpec,
@@ -67,10 +67,12 @@ impl InstagramResolver {
 
     pub fn with_options(options: ResolverOptions) -> Result<Self> {
         let timeout = options.timeout.unwrap_or(DEFAULT_RESOLVE_TIMEOUT);
+        // Keep the shared client stateless so authenticated Set-Cookie headers
+        // cannot leak into subsequent anonymous stages.
         let client = browser_tls_client(
             timeout,
             options.proxy.as_ref(),
-            true,
+            false,
             "無法初始化 Instagram TLS 用戶端",
         )?;
         Ok(Self {
@@ -142,7 +144,18 @@ impl InstagramResolver {
             ));
         }
 
-        run_fallback(stages, is_definitive_error).await
+        // Do not let an expired cookie's `LoginRequired` halt anonymous fallbacks
+        // that can still resolve public posts.
+        run_fallback(stages, |error| {
+            matches!(
+                error,
+                Error::NotFound
+                    | Error::UnsupportedUrl
+                    | Error::UnsupportedContent(_)
+                    | Error::RateLimited
+            )
+        })
+        .await
     }
 
     async fn fetch_v1_authenticated(
@@ -214,14 +227,20 @@ impl InstagramResolver {
             )));
         }
         let mut csrf = String::new();
+        let mut session_cookies = Vec::new();
         for header in home.headers().get_all(header::SET_COOKIE) {
             if let Ok(raw) = header.to_str()
                 && let Some(first) = raw.split(';').next()
                 && let Some((k, v)) = first.split_once('=')
-                && k.trim() == "csrftoken"
-                && !v.trim().is_empty()
             {
-                csrf = v.trim().to_owned();
+                let key = k.trim();
+                let val = v.trim();
+                if !key.is_empty() && !val.is_empty() {
+                    if key == "csrftoken" {
+                        csrf = val.to_owned();
+                    }
+                    session_cookies.push(format!("{key}={val}"));
+                }
             }
         }
         let home_bytes = read_wreq_body_limited(
@@ -255,7 +274,7 @@ impl InstagramResolver {
             ("doc_id", DOC_ID),
         ];
 
-        let response = self
+        let mut post_req = self
             .client
             .post(GRAPHQL_URL)
             .header("X-IG-App-ID", APP_ID)
@@ -273,7 +292,11 @@ impl InstagramResolver {
             .header(
                 header::REFERER,
                 format!("https://www.instagram.com/p/{shortcode}/"),
-            )
+            );
+        if !session_cookies.is_empty() {
+            post_req = post_req.header(header::COOKIE, session_cookies.join("; "));
+        }
+        let response = post_req
             .form(&form)
             .send()
             .await

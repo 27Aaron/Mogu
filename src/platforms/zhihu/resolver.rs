@@ -149,11 +149,15 @@ impl ZhihuResolver {
                         &d_c0,
                     )
                     .await?;
-                if let Some(first_id) = answers.pointer("/data/0/id").and_then(|v| {
-                    v.as_str()
-                        .map(str::to_owned)
-                        .or_else(|| v.as_u64().map(|n| n.to_string()))
-                }) {
+                if let Some(first_id) = answers
+                    .pointer("/data/0/id")
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })
+                    .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+                {
                     let data = self.fetch_answer(&first_id, cookie.as_str(), &d_c0).await?;
                     return parse_qa_answer(&canonical, &first_id, &data);
                 }

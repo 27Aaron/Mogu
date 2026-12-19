@@ -1,5 +1,6 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    sync::Arc,
     time::Duration,
 };
 
@@ -9,6 +10,7 @@ use mogu::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::{Semaphore, mpsc},
 };
 use uuid::Uuid;
 
@@ -17,13 +19,18 @@ use crate::ui;
 use super::qr;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 const CONNECTION_IO_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_BRIDGE_TIMEOUT: Duration = Duration::from_secs(180);
 
-pub(super) async fn run_local_qr_bridge(
-    spec: &PlatformAuthSpec,
+pub(super) async fn run_local_qr_bridge<F>(
+    spec: &'static PlatformAuthSpec,
     bind_override: Option<&str>,
-) -> Result<CookieCredential> {
+    on_save: F,
+) -> Result<CookieCredential>
+where
+    F: Fn(&CookieCredential) -> Result<()> + Send + Sync + 'static,
+{
     let bind_addr = resolve_bind_addr(bind_override)?;
     let listener = TcpListener::bind(bind_addr)
         .await
@@ -33,7 +40,7 @@ pub(super) async fn run_local_qr_bridge(
         .map_err(|error| Error::Terminal(format!("無法取得本機監聽位址：{error}")))?;
     let display_ip = advertise_ip(local_addr.ip());
     let token = generate_one_time_token();
-    let url = format!("http://{display_ip}:{}/auth/{token}", local_addr.port());
+    let url = format_bridge_url(display_ip, local_addr.port(), &token);
 
     qr::print_qr_or_url(&url);
     ui::note(format!(
@@ -42,40 +49,86 @@ pub(super) async fn run_local_qr_bridge(
     ui::note(spec.cookie_guide);
     ui::note("此服務僅在本機區域網路暫時開啟 180 秒，提交成功後會立即自動關閉…");
 
-    serve_until_cookie(listener, spec, &token, DEFAULT_BRIDGE_TIMEOUT).await
+    serve_until_cookie(
+        listener,
+        spec,
+        &token,
+        DEFAULT_BRIDGE_TIMEOUT,
+        Arc::new(on_save),
+    )
+    .await
 }
 
-async fn serve_until_cookie(
+fn format_bridge_url(ip: IpAddr, port: u16, token: &str) -> String {
+    let authority = SocketAddr::new(ip, port);
+    format!("http://{authority}/auth/{token}")
+}
+
+async fn serve_until_cookie<F>(
     listener: TcpListener,
-    spec: &PlatformAuthSpec,
+    spec: &'static PlatformAuthSpec,
     token: &str,
     timeout: Duration,
-) -> Result<CookieCredential> {
+    on_save: Arc<F>,
+) -> Result<CookieCredential>
+where
+    F: Fn(&CookieCredential) -> Result<()> + Send + Sync + 'static,
+{
     let deadline = tokio::time::Instant::now() + timeout;
-    loop {
+    let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
+    let token: Arc<str> = Arc::from(token);
+    let (tx, mut rx) = mpsc::channel::<CookieCredential>(1);
+    let mut tasks = tokio::task::JoinSet::new();
+
+    let result = loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err(Error::Expired);
+            break Err(Error::Expired);
         }
-        let accept = tokio::time::timeout(remaining, listener.accept()).await;
-        let (stream, _) = match accept {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(error)) => {
-                return Err(Error::Terminal(format!("本機掃碼橋接連線錯誤：{error}")));
+        tokio::select! {
+            maybe_cookie = rx.recv() => {
+                if let Some(cookie) = maybe_cookie {
+                    break Ok(cookie);
+                }
             }
-            Err(_) => return Err(Error::Expired),
-        };
-        if let Some(cookie) = handle_connection(stream, spec, token).await {
-            return Ok(cookie);
+            accept = tokio::time::timeout(remaining, listener.accept()) => {
+                let (stream, _) = match accept {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(error)) => {
+                        break Err(Error::Terminal(format!("本機掃碼橋接連線錯誤：{error}")));
+                    }
+                    Err(_) => break Err(Error::Expired),
+                };
+                let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                    drop(stream);
+                    continue;
+                };
+                let token = Arc::clone(&token);
+                let tx = tx.clone();
+                let on_save = Arc::clone(&on_save);
+                tasks.spawn(async move {
+                    let _permit = permit;
+                    if let Some(cookie) = handle_connection(stream, spec, &token, &*on_save).await {
+                        let _ = tx.try_send(cookie);
+                    }
+                });
+            }
         }
-    }
+    };
+
+    tasks.abort_all();
+    result
 }
 
-async fn handle_connection(
+async fn handle_connection<F>(
     mut stream: TcpStream,
     spec: &PlatformAuthSpec,
     expected_token: &str,
-) -> Option<CookieCredential> {
+    on_save: &F,
+) -> Option<CookieCredential>
+where
+    F: Fn(&CookieCredential) -> Result<()>,
+{
     let raw =
         match tokio::time::timeout(CONNECTION_IO_TIMEOUT, read_http_request(&mut stream)).await {
             Ok(Ok(bytes)) => bytes,
@@ -154,6 +207,17 @@ async fn handle_connection(
                         let _ = write_response(
                             &mut stream,
                             "400 Bad Request",
+                            "text/html; charset=utf-8",
+                            &page,
+                        )
+                        .await;
+                        return None;
+                    }
+                    if let Err(error) = on_save(&credential) {
+                        let page = render_form_html(spec, Some(&format!("儲存憑證失敗：{error}")));
+                        let _ = write_response(
+                            &mut stream,
+                            "500 Internal Server Error",
                             "text/html; charset=utf-8",
                             &page,
                         )
@@ -272,14 +336,19 @@ async fn write_response(
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
+         Referrer-Policy: no-referrer\r\n\
          X-Content-Type-Options: nosniff\r\n\
          Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'\r\n\
          Connection: close\r\n\r\n\
          {body}",
         body.len()
     );
-    stream.write_all(response.as_bytes()).await?;
-    stream.shutdown().await
+    tokio::time::timeout(CONNECTION_IO_TIMEOUT, async {
+        stream.write_all(response.as_bytes()).await?;
+        stream.shutdown().await
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout"))?
 }
 
 fn render_form_html(spec: &PlatformAuthSpec, error_msg: Option<&str>) -> String {
@@ -414,7 +483,14 @@ mod tests {
         let token_clone = token.clone();
 
         let server = tokio::spawn(async move {
-            serve_until_cookie(listener, spec, &token_clone, Duration::from_secs(5)).await
+            serve_until_cookie(
+                listener,
+                spec,
+                &token_clone,
+                Duration::from_secs(5),
+                Arc::new(|_: &CookieCredential| Ok(())),
+            )
+            .await
         });
 
         let mut bad = TcpStream::connect(addr).await.unwrap();
@@ -474,5 +550,13 @@ mod tests {
         assert!(constant_time_eq(b"abcdef", b"abcdef"));
         assert!(!constant_time_eq(b"abcdef", b"abcdeg"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn formats_ipv6_bridge_urls_with_brackets() {
+        let ipv6 = format_bridge_url(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), 8080, "tok");
+        assert_eq!(ipv6, "http://[::1]:8080/auth/tok");
+        let ipv4 = format_bridge_url(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080, "tok");
+        assert_eq!(ipv4, "http://127.0.0.1:8080/auth/tok");
     }
 }

@@ -149,7 +149,14 @@ impl TikTokResolver {
         let response = req.send().await.map_err(|error| {
             map_network_error(&error, "TikTok 頁面請求逾時", "TikTok 頁面請求失敗")
         })?;
-        if response.url().path() == "/login" {
+        if response.status().is_redirection()
+            && response
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|loc| response.url().join(loc).ok())
+                .is_some_and(|dest| dest.path().starts_with("/login"))
+        {
             return Err(Error::LoginRequired);
         }
         match response.status() {

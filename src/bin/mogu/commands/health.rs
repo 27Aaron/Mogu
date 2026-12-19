@@ -94,8 +94,11 @@ pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&st
         "啟動 {} 本機一次性掃碼橋接登入…",
         platform.display_name()
     ));
-    let cookie = qr_bridge::run_local_qr_bridge(spec, bind).await?;
-    let env_key = config::save_platform_cookie(platform, cookie.as_str())?;
+    let _cookie = qr_bridge::run_local_qr_bridge(spec, bind, move |credential| {
+        config::save_platform_cookie(platform, credential.as_str()).map(|_| ())
+    })
+    .await?;
+    let env_key = spec.env_var;
     let path = config::env_local_path();
     ui::ok("login", format!("已儲存 {env_key} 至 {}", path.display()));
     ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");

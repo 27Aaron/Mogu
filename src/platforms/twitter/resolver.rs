@@ -111,9 +111,13 @@ impl TwitterResolver {
             }
         };
 
-        let variables = format!(
-            r#"{{"tweetId":"{tweet_id}","withCommunity":false,"includePromotedContent":false,"withVoice":false}}"#
-        );
+        let variables = serde_json::json!({
+            "tweetId": tweet_id,
+            "withCommunity": false,
+            "includePromotedContent": false,
+            "withVoice": false,
+        })
+        .to_string();
         let mut endpoint = Url::parse(TWEET_GRAPHQL_URL).map_err(|_| Error::UpstreamChanged)?;
         endpoint
             .query_pairs_mut()
@@ -126,7 +130,7 @@ impl TwitterResolver {
     }
 
     async fn resolve_article_tweet_id(&self, article_id: &str) -> Result<String> {
-        let variables = format!(r#"{{"articleEntityId":"{article_id}"}}"#);
+        let variables = serde_json::json!({ "articleEntityId": article_id }).to_string();
         let mut endpoint = Url::parse(ARTICLE_REDIRECT_URL).map_err(|_| Error::UpstreamChanged)?;
         endpoint
             .query_pairs_mut()
@@ -135,7 +139,7 @@ impl TwitterResolver {
         payload
             .pointer("/data/article_result_by_rest_id/result/metadata/tweet_results/rest_id")
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
             .map(str::to_owned)
             .ok_or(Error::UpstreamChanged)
     }
