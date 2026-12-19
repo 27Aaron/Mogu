@@ -514,8 +514,15 @@ fn login_client(cookies: Arc<Jar>, proxy: Option<&Url>) -> Result<Client> {
     let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(35))
+        .https_only(true)
         .redirect(Policy::custom(|attempt| {
-            if attempt.previous().len() >= 4 || !is_allowed_login_url(attempt.url()) {
+            let same_host = attempt
+                .previous()
+                .first()
+                .and_then(Url::host_str)
+                .zip(attempt.url().host_str())
+                .is_some_and(|(initial, next)| initial.eq_ignore_ascii_case(next));
+            if attempt.previous().len() >= 4 || !same_host || !is_allowed_login_url(attempt.url()) {
                 attempt.stop()
             } else {
                 attempt.follow()

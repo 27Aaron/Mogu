@@ -2,7 +2,7 @@ use crate::media::DownloadRequestIdentity;
 
 pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 
-pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[".medium.com"];
+pub const REVIEWED_MEDIA_HOSTS: &[&str] = &["miro.medium.com"];
 
 pub fn download_identity() -> DownloadRequestIdentity {
     DownloadRequestIdentity {

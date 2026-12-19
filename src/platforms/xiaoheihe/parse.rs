@@ -165,16 +165,20 @@ fn parse_dim(value: Option<&Value>) -> Option<u32> {
     if let Some(n) = val.as_u64() {
         return u32::try_from(n).ok().filter(|v| *v > 0);
     }
-    if let Some(f) = val.as_f64()
-        && f.is_finite()
-        && f > 0.0
-    {
-        return Some(f.round() as u32);
+    if let Some(f) = val.as_f64() {
+        return float_to_positive_u32(f);
     }
     val.as_str()
         .and_then(|s| s.parse::<f64>().ok())
-        .filter(|f| f.is_finite() && *f > 0.0)
-        .map(|f| f.round() as u32)
+        .and_then(float_to_positive_u32)
+}
+
+fn float_to_positive_u32(f: f64) -> Option<u32> {
+    if !f.is_finite() || f <= 0.0 || f > f64::from(u32::MAX) {
+        return None;
+    }
+    let rounded = f.round();
+    (rounded >= 1.0 && rounded <= f64::from(u32::MAX)).then_some(rounded as u32)
 }
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {

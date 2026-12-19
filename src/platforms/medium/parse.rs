@@ -124,6 +124,15 @@ fn render_paragraphs(paragraphs: &[Value], title: &str) -> (String, Vec<MediaSou
     (out.trim().to_owned(), images)
 }
 
+fn is_valid_medium_image_id(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.len() <= 128
+        && !candidate.contains("..")
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'*' | b'_' | b'-' | b'.'))
+}
+
 fn render_paragraph(
     para: &Value,
     images: &mut Vec<MediaSource>,
@@ -135,7 +144,7 @@ fn render_paragraph(
     if p_type == "IMG" {
         let meta = para.get("metadata")?;
         let image_id = meta.get("id").and_then(Value::as_str)?.trim();
-        if image_id.is_empty() {
+        if !is_valid_medium_image_id(image_id) {
             return None;
         }
         let raw_url = format!("https://miro.medium.com/v2/{image_id}");

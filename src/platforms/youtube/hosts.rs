@@ -4,10 +4,10 @@ pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 
 pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[
     ".ggpht.com",
-    ".googleusercontent.com",
     ".googlevideo.com",
-    ".youtube.com",
     ".ytimg.com",
+    "lh3.googleusercontent.com",
+    "yt3.googleusercontent.com",
 ];
 
 pub fn download_identity() -> DownloadRequestIdentity {

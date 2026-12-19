@@ -203,7 +203,9 @@ impl KuaishouResolver {
                 ACCEPT,
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             );
-        if let Some(cookie) = &self.cookie {
+        if let Some(cookie) = &self.cookie
+            && is_kuaishou_cookie_host(url)
+        {
             req = req.header(COOKIE, cookie.as_str());
         }
         let response = req.send().await.map_err(|error| {
@@ -292,4 +294,12 @@ impl PlatformResolver for KuaishouResolver {
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         Self::resolve_url(self, url).await
     }
+}
+
+fn is_kuaishou_cookie_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            let h = host.to_ascii_lowercase();
+            h == "kuaishou.com" || h.ends_with(".kuaishou.com")
+        })
 }

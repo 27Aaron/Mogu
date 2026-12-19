@@ -12,12 +12,20 @@ use crate::{
 
 use super::REVIEWED_MEDIA_HOSTS;
 
+fn is_valid_shortcode(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.len() <= 64
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 pub(super) fn parse_v1_post(shortcode: &str, item: &Value) -> Result<ResolvedPost> {
     let code = item
         .get("code")
         .or_else(|| item.get("shortcode"))
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| is_valid_shortcode(s))
         .unwrap_or(shortcode);
     let caption = extract_caption(item.get("caption"));
     let title = item
@@ -60,7 +68,7 @@ pub(super) fn parse_graph_node(shortcode: &str, node: &Value) -> Result<Resolved
         .get("shortcode")
         .or_else(|| node.get("code"))
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| is_valid_shortcode(s))
         .unwrap_or(shortcode);
     let caption = node
         .pointer("/edge_media_to_caption/edges/0/node/text")

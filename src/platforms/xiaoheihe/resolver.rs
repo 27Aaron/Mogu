@@ -119,11 +119,13 @@ impl XiaoheiheResolver {
             .append_pair("_time", &sig.time)
             .append_pair("nonce", &sig.nonce);
 
+        let cookie_header = reqwest::header::HeaderValue::from_str(&format!("x_xhh_tokenid={did}"))
+            .map_err(|_| Error::UpstreamChanged)?;
         let response = self
             .client
             .get(endpoint)
             .header(USER_AGENT, USER_AGENT_VALUE)
-            .header(COOKIE, format!("x_xhh_tokenid={did}"))
+            .header(COOKIE, cookie_header)
             .send()
             .await
             .map_err(|error| {

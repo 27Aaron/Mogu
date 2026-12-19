@@ -77,14 +77,58 @@ fn sanitize_js_state(raw: &str) -> String {
                 continue;
             }
         }
+        if raw[i..].starts_with("new Set([")
+            && (i == 0 || !is_js_ident_byte(bytes[i - 1]))
+            && let Some(end_offset) = find_js_array_literal_end(raw, i + "new Set(".len())
+            && raw[end_offset..].starts_with(')')
+        {
+            out.push_str(&raw[i + "new Set(".len()..end_offset]);
+            i = end_offset + 1;
+            continue;
+        }
         let ch = raw[i..].chars().next().expect("valid utf-8 boundary");
         out.push(ch);
         i += ch.len_utf8();
     }
 
-    static SET_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let set = SET_RE.get_or_init(|| Regex::new(r"new Set\((\[[^\]]*\])\)").expect("set regex"));
-    set.replace_all(&out, "$1").into_owned()
+    out
+}
+
+fn find_js_array_literal_end(raw: &str, start: usize) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    if bytes.get(start) != Some(&b'[') {
+        return None;
+    }
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            return None;
+        }
+        if b == b']' {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
 }
 
 fn is_js_ident_byte(b: u8) -> bool {
@@ -209,12 +253,11 @@ pub(super) fn parse_initial_state(note_id: &str, state: &Value) -> Result<Resolv
         let Some(raw_img) = pick_image_url(img) else {
             continue;
         };
-        let orig_img_raw = watermark_free_image_url(&raw_img);
-        let Some(still_url) =
-            parse_reviewed_https(&orig_img_raw).or_else(|| parse_reviewed_https(&raw_img))
-        else {
+        let Some(reviewed_raw) = parse_reviewed_https(&raw_img) else {
             continue;
         };
+        let orig_img_raw = watermark_free_image_url(reviewed_raw.as_str());
+        let still_url = parse_reviewed_https(&orig_img_raw).unwrap_or(reviewed_raw);
 
         if img.get("livePhoto").and_then(Value::as_bool) == Some(true)
             && let Some(stream_map) = img.get("stream")

@@ -49,8 +49,9 @@ pub(super) fn is_api_redirect_host(url: &Url) -> bool {
 
 pub(super) fn extract_link_id(url: &Url) -> Option<String> {
     for (k, v) in url.query_pairs() {
-        if k == "link_id" && !v.trim().is_empty() {
-            return Some(v.trim().to_owned());
+        let trimmed = v.trim();
+        if k == "link_id" && is_valid_link_id(trimmed) {
+            return Some(trimmed.to_owned());
         }
     }
     let segments: Vec<&str> = url
@@ -60,9 +61,17 @@ pub(super) fn extract_link_id(url: &Url) -> Option<String> {
         .filter(|s| !s.is_empty())
         .collect();
     for pair in segments.windows(2) {
-        if pair[0] == "link" && !pair[1].is_empty() {
+        if pair[0] == "link" && is_valid_link_id(pair[1]) {
             return Some(pair[1].to_owned());
         }
     }
     None
+}
+
+fn is_valid_link_id(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.len() <= 64
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }

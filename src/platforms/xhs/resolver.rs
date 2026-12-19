@@ -179,7 +179,9 @@ impl XhsResolver {
                 .header(USER_AGENT, ua)
                 .header(ACCEPT, accept)
                 .header(REFERER, "https://www.xiaohongshu.com/");
-            if let Some(c) = cookie {
+            if let Some(c) = cookie
+                && is_xhs_cookie_host(&current)
+            {
                 req = req.header(COOKIE, c);
             }
             let response = req.send().await.map_err(|error| {
@@ -259,7 +261,17 @@ impl XhsResolver {
                 })?;
             if !response.status().is_redirection() {
                 check_redirect_path(response.url().path())?;
-                return Ok(response.url().clone());
+                match response.status() {
+                    StatusCode::NOT_FOUND | StatusCode::GONE => return Err(Error::NotFound),
+                    StatusCode::TOO_MANY_REQUESTS => return Err(Error::RateLimited),
+                    status if !status.is_success() => {
+                        return Err(crate::platforms::util::err_page_http(
+                            crate::PlatformId::Xhs,
+                            status.as_u16(),
+                        ));
+                    }
+                    _ => return Ok(response.url().clone()),
+                }
             }
             let location = response
                 .headers()
@@ -270,6 +282,11 @@ impl XhsResolver {
             if current.scheme() == "http" {
                 let _ = current.set_scheme("https");
             }
+            if !is_allowed_xhs_host(&current) {
+                return Err(crate::platforms::util::err_short_url_redirect_disallowed(
+                    crate::PlatformId::Xhs,
+                ));
+            }
             check_redirect_path(current.path())?;
             if extract_note_id(&current).is_some() {
                 return Ok(current);
@@ -279,6 +296,14 @@ impl XhsResolver {
             crate::PlatformId::Xhs,
         ))
     }
+}
+
+fn is_xhs_cookie_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            let h = host.to_ascii_lowercase();
+            h == "xiaohongshu.com" || h.ends_with(".xiaohongshu.com")
+        })
 }
 
 fn check_redirect_path(path: &str) -> Result<()> {

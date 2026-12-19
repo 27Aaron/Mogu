@@ -2,7 +2,7 @@ use crate::media::DownloadRequestIdentity;
 
 pub(super) use crate::platforms::util::DESKTOP_USER_AGENT as USER_AGENT_VALUE;
 
-pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[".twimg.com", ".twitter.com", ".x.com"];
+pub const REVIEWED_MEDIA_HOSTS: &[&str] = &[".twimg.com"];
 
 pub fn download_identity() -> DownloadRequestIdentity {
     DownloadRequestIdentity {

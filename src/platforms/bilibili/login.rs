@@ -150,13 +150,17 @@ pub async fn poll_web_qr_login_with_proxy(
     qrcode_key: &str,
     proxy: Option<&Url>,
 ) -> Result<QrPollStatus> {
+    let client = passport_client_with_proxy(proxy)?;
+    poll_web_qr_login_with_client(&client, qrcode_key).await
+}
+
+async fn poll_web_qr_login_with_client(client: &Client, qrcode_key: &str) -> Result<QrPollStatus> {
     let qrcode_key = qrcode_key.trim();
     if !valid_qrcode_key(qrcode_key) {
         return Err(Error::Config(
             crate::i18n::t("platform.bilibili.login_qrcode_key_invalid").into(),
         ));
     }
-    let client = passport_client_with_proxy(proxy)?;
     let mut endpoint = Url::parse(POLL_URL).map_err(|_| {
         Error::Config(crate::i18n::t("platform.bilibili.login_poll_url_invalid").into())
     })?;
@@ -166,7 +170,7 @@ pub async fn poll_web_qr_login_with_proxy(
         .append_pair("source", "main-fe-header");
 
     let response = client
-        .get(endpoint)
+        .get(endpoint.clone())
         .header(ACCEPT, "application/json")
         .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
         .header(USER_AGENT, USER_AGENT_VALUE)
@@ -190,7 +194,7 @@ pub async fn poll_web_qr_login_with_proxy(
     }
 
     // Poll responses may set SESSDATA directly.
-    let mut pairs = set_cookie_pairs(response.headers());
+    let mut pairs = set_cookie_pairs_for_origin(&endpoint, response.headers());
 
     let bytes = read_body_limited(response, MAX_JSON_BYTES, |error| {
         map_network_error(
@@ -224,7 +228,7 @@ pub async fn poll_web_qr_login_with_proxy(
 
             // Current flows exchange the ticket URL for Set-Cookie.
             if !has_sessdata(&pairs) {
-                exchange_success_url_for_cookies(&client, success_url, &mut pairs).await?;
+                exchange_success_url_for_cookies(client, success_url, &mut pairs).await?;
             }
 
             let cookie = credential_from_pairs(&pairs)?;
@@ -257,8 +261,9 @@ pub async fn wait_web_qr_login_with_proxy(
     overall_timeout: Duration,
     proxy: Option<&Url>,
 ) -> Result<CookieCredential> {
+    let client = passport_client_with_proxy(proxy)?;
     wait_for_login(poll_interval, overall_timeout, || {
-        poll_web_qr_login_with_proxy(qrcode_key, proxy)
+        poll_web_qr_login_with_client(&client, qrcode_key)
     })
     .await
 }
@@ -373,12 +378,22 @@ async fn exchange_success_url_for_cookies(
                 )
             })?;
 
-        merge_pairs(pairs, set_cookie_pairs(response.headers()));
+        merge_pairs(
+            pairs,
+            set_cookie_pairs_for_origin(&current, response.headers()),
+        );
         if has_sessdata(pairs) {
             return Ok(());
         }
 
         if !response.status().is_redirection() {
+            if !response.status().is_success() {
+                let code = response.status().as_u16().to_string();
+                return Err(Error::Network(crate::i18n::tf(
+                    "platform.bilibili.login_poll_http",
+                    &[("status", &code)],
+                )));
+            }
             return Ok(());
         }
         let location = response
@@ -404,27 +419,34 @@ fn merge_query_session_pairs(success_url: &str, pairs: &mut Vec<(String, String)
             .iter()
             .any(|keep| keep.eq_ignore_ascii_case(&name))
         {
-            upsert_pair(pairs, name.into_owned(), value.into_owned());
+            upsert_pair(pairs, name.into_owned(), value.replace(',', "%2C"));
         }
     }
-    // Accept legacy query dumps formatted as cookies.
-    let as_header = query_string_to_cookie_header(query);
-    if cookie_value(&as_header, "SESSDATA").is_some() {
-        for part in as_header.split(';') {
-            let part = part.trim();
-            if let Some((name, value)) = part.split_once('=')
-                && KEEP_COOKIE_NAMES
-                    .iter()
-                    .any(|keep| keep.eq_ignore_ascii_case(name))
-            {
-                upsert_pair(pairs, name.to_owned(), value.to_owned());
+    // Accept legacy query dumps only when structured query parsing found no SESSDATA.
+    if !has_sessdata(pairs) {
+        let as_header = query_string_to_cookie_header(query);
+        if cookie_value(&as_header, "SESSDATA").is_some() {
+            for part in as_header.split(';') {
+                let part = part.trim();
+                if let Some((name, value)) = part.split_once('=')
+                    && KEEP_COOKIE_NAMES
+                        .iter()
+                        .any(|keep| keep.eq_ignore_ascii_case(name))
+                {
+                    upsert_pair(pairs, name.to_owned(), value.to_owned());
+                }
             }
         }
     }
 }
 
+#[cfg(test)]
 fn set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
     let origin = Url::parse("https://passport.bilibili.com/").expect("valid constant origin");
+    set_cookie_pairs_for_origin(&origin, headers)
+}
+
+fn set_cookie_pairs_for_origin(origin: &Url, headers: &HeaderMap) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for value in headers.get_all(SET_COOKIE) {
         let Ok(raw) = value.to_str() else {
@@ -434,8 +456,8 @@ fn set_cookie_pairs(headers: &HeaderMap) -> Vec<(String, String)> {
         // parser rejects expired/Max-Age<=0 deletions without letting a
         // deletion header shadow a valid cookie from the same response.
         let jar = Jar::default();
-        jar.add_cookie_str(raw, &origin);
-        let Some(cookie_header) = jar.cookies(&origin) else {
+        jar.add_cookie_str(raw, origin);
+        let Some(cookie_header) = jar.cookies(origin) else {
             continue;
         };
         let Ok(pair) = cookie_header.to_str() else {

@@ -189,7 +189,10 @@ async fn fetch_cookie_inner(client: &Client) -> Result<String> {
         .or_else(|| data.get("subp").and_then(Value::as_str).map(str::to_owned))
         .filter(|value| !value.is_empty())
         .ok_or(Error::UpstreamChanged)?;
-    Ok(format!("SUB={sub}; SUBP={subp}"))
+    let raw = format!("SUB={sub}; SUBP={subp}");
+    crate::auth::CookieCredential::new(raw)
+        .map(|cred| cred.as_str().to_owned())
+        .ok_or(Error::UpstreamChanged)
 }
 
 fn set_cookies(response: &reqwest::Response) -> (Option<String>, Option<String>) {
