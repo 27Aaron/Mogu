@@ -1,6 +1,9 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -81,10 +84,13 @@ where
     let deadline = tokio::time::Instant::now() + timeout;
     let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let token: Arc<str> = Arc::from(token);
+    let saved_gate = Arc::new(AtomicBool::new(false));
     let (tx, mut rx) = mpsc::channel::<CookieCredential>(1);
     let mut tasks = tokio::task::JoinSet::new();
 
     let result = loop {
+        // Reap finished connection tasks so handles do not accumulate over the window.
+        while tasks.try_join_next().is_some() {}
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             break Err(Error::Expired);
@@ -113,9 +119,12 @@ where
                 let token = Arc::clone(&token);
                 let tx = tx.clone();
                 let on_save = Arc::clone(&on_save);
+                let saved_gate = Arc::clone(&saved_gate);
                 tasks.spawn(async move {
                     let _permit = permit;
-                    if let Some(cookie) = handle_connection(stream, spec, &token, &*on_save).await {
+                    if let Some(cookie) =
+                        handle_connection(stream, spec, &token, on_save, saved_gate).await
+                    {
                         let _ = tx.try_send(cookie);
                     }
                 });
@@ -131,14 +140,15 @@ async fn handle_connection<F>(
     mut stream: TcpStream,
     spec: &PlatformAuthSpec,
     expected_token: &str,
-    on_save: &F,
+    on_save: Arc<F>,
+    saved_gate: Arc<AtomicBool>,
 ) -> Option<CookieCredential>
 where
-    F: Fn(&CookieCredential) -> Result<()>,
+    F: Fn(&CookieCredential) -> Result<()> + Send + Sync + 'static,
 {
-    let raw =
+    let (raw, header_end, content_length) =
         match tokio::time::timeout(CONNECTION_IO_TIMEOUT, read_http_request(&mut stream)).await {
-            Ok(Ok(bytes)) => bytes,
+            Ok(Ok(req)) => req,
             Ok(Err(HttpReadError::TooLarge)) => {
                 let _ = write_response(
                     &mut stream,
@@ -149,10 +159,20 @@ where
                 .await;
                 return None;
             }
+            Ok(Err(HttpReadError::UnsupportedTransfer)) => {
+                let _ = write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain; charset=utf-8",
+                    mogu::t("qr_bridge.http_bad_request"),
+                )
+                .await;
+                return None;
+            }
             _ => return None,
         };
 
-    let Ok(text) = std::str::from_utf8(&raw) else {
+    let Ok(head) = std::str::from_utf8(&raw[..header_end]) else {
         let _ = write_response(
             &mut stream,
             "400 Bad Request",
@@ -162,10 +182,16 @@ where
         .await;
         return None;
     };
-
-    let (head, body) = match text.split_once("\r\n\r\n") {
-        Some(parts) => parts,
-        None => return None,
+    let body_end = header_end.saturating_add(content_length).min(raw.len());
+    let Ok(body) = std::str::from_utf8(&raw[header_end..body_end]) else {
+        let _ = write_response(
+            &mut stream,
+            "400 Bad Request",
+            "text/plain; charset=utf-8",
+            mogu::t("qr_bridge.http_bad_request"),
+        )
+        .await;
+        return None;
     };
     let request_line = head.lines().next()?;
     let mut parts = request_line.split_whitespace();
@@ -218,9 +244,34 @@ where
                         .await;
                         return None;
                     }
-                    if let Err(error) = on_save(&credential) {
-                        let msg =
-                            mogu::tf("qr_bridge.save_failed", &[("error", &error.to_string())]);
+                    if saved_gate
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        let page = render_success_html(spec);
+                        let _ = write_response(
+                            &mut stream,
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            &page,
+                        )
+                        .await;
+                        return None;
+                    }
+                    let cred_for_save = credential.clone();
+                    let save_result =
+                        tokio::task::spawn_blocking(move || on_save(&cred_for_save)).await;
+                    let save_outcome = match save_result {
+                        Ok(res) => res,
+                        Err(err) => Err(Error::Terminal(err.to_string())),
+                    };
+                    if let Err(error) = save_outcome {
+                        saved_gate.store(false, Ordering::Release);
+                        tracing::warn!(%error, "qr bridge failed to persist cookie");
+                        let msg = mogu::tf(
+                            "qr_bridge.save_failed",
+                            &[("error", mogu::t("cli.action.failed"))],
+                        );
                         let page = render_form_html(spec, Some(&msg));
                         let _ = write_response(
                             &mut stream,
@@ -266,9 +317,12 @@ where
 enum HttpReadError {
     Io,
     TooLarge,
+    UnsupportedTransfer,
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Vec<u8>, HttpReadError> {
+async fn read_http_request(
+    stream: &mut TcpStream,
+) -> std::result::Result<(Vec<u8>, usize, usize), HttpReadError> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 2048];
     let mut header_end: Option<usize> = None;
@@ -290,6 +344,9 @@ async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Vec<u8
         if header_end.is_none()
             && let Some(pos) = find_header_end(&buf)
         {
+            if has_chunked_transfer_encoding(&buf[..pos]) {
+                return Err(HttpReadError::UnsupportedTransfer);
+            }
             header_end = Some(pos);
             content_length = parse_content_length(&buf[..pos]);
             if pos.saturating_add(content_length) > MAX_REQUEST_BYTES {
@@ -302,7 +359,22 @@ async fn read_http_request(stream: &mut TcpStream) -> std::result::Result<Vec<u8
             break;
         }
     }
-    Ok(buf)
+    let Some(end) = header_end else {
+        return Err(HttpReadError::Io);
+    };
+    Ok((buf, end, content_length))
+}
+
+fn has_chunked_transfer_encoding(header_bytes: &[u8]) -> bool {
+    let Ok(head) = std::str::from_utf8(header_bytes) else {
+        return false;
+    };
+    head.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("transfer-encoding")
+                && value.to_ascii_lowercase().contains("chunked")
+        })
+    })
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {

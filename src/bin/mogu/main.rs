@@ -39,6 +39,44 @@ fn main() -> ExitCode {
     }
     init_tracing(cli.verbose);
 
+    if cli.command.is_some() && cli.input.is_some() {
+        ui::err(
+            mogu::t("cli.action.error"),
+            mogu::t("cli.main.conflicting_input"),
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let command = match cli.command {
+        Some(command) => command,
+        None => match cli.input {
+            Some(input) => Commands::Resolve {
+                input,
+                proxy: cli.proxy,
+                cookie: cli.cookie,
+                json: cli.json,
+                pretty: cli.pretty,
+                compact: cli.compact,
+            },
+            None => {
+                let _ = Cli::command().print_help();
+                println!();
+                return ExitCode::SUCCESS;
+            }
+        },
+    };
+
+    // Run synchronous subcommands directly without spawning a Tokio thread pool.
+    if let Some(sync_result) = try_run_sync(&command) {
+        return match sync_result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                ui::err(mogu::t("cli.action.error"), error.to_string());
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -57,12 +95,17 @@ fn main() -> ExitCode {
     };
 
     let outcome = runtime.block_on(async move {
-        let run = run_cli(cli);
+        let run = run_async_command(command);
         tokio::select! {
             result = run => RunOutcome::Finished(result),
-            _ = shutdown_signal() => RunOutcome::Interrupted,
+            _ = shutdown_signal() => {
+                select::request_cancel();
+                RunOutcome::Interrupted
+            }
         }
     });
+    // Give any cancelled blocking picker task a brief moment to restore terminal state.
+    runtime.shutdown_timeout(std::time::Duration::from_millis(200));
 
     match outcome {
         RunOutcome::Finished(Ok(())) => ExitCode::SUCCESS,
@@ -107,30 +150,61 @@ async fn shutdown_signal() {
     }
 }
 
-async fn run_cli(cli: Cli) -> mogu::Result<()> {
-    if cli.command.is_some() && cli.input.is_some() {
-        return Err(mogu::Error::Config(
-            mogu::t("cli.main.conflicting_input").into(),
-        ));
-    }
-    let command = match cli.command {
-        Some(command) => command,
-        None => match cli.input {
-            Some(input) => Commands::Resolve {
-                input,
-                proxy: cli.proxy,
-                cookie: cli.cookie,
-                json: cli.json,
-                pretty: cli.pretty,
-                compact: cli.compact,
-            },
-            None => {
-                let _ = Cli::command().print_help();
-                println!();
-                return Ok(());
-            }
+fn try_run_sync(command: &Commands) -> Option<mogu::Result<()>> {
+    match command {
+        Commands::CleanUrl { input, json } => Some(commands::clean_url(input, *json)),
+        Commands::Platforms { check } => Some(commands::platforms(*check)),
+        Commands::Auth { command } => match command {
+            AuthCmd::Set { platform } => Some(commands::auth_set(platform)),
+            AuthCmd::Logout { platform } => Some(commands::auth_logout(platform)),
+            AuthCmd::Status { platform } => Some(commands::auth_status(platform.as_deref())),
+            AuthCmd::Login { .. } => None,
         },
-    };
+        Commands::Set { command } => match command {
+            SetCmd::Lang { locale, clear } => Some(commands::set_lang(locale.as_deref(), *clear)),
+            SetCmd::Proxy {
+                platform,
+                proxy,
+                target,
+                clear,
+            } => Some(commands::set_proxy(
+                platform,
+                proxy.as_deref(),
+                (*target).into(),
+                *clear,
+            )),
+            SetCmd::List {
+                json,
+                pretty,
+                compact,
+            } => Some(commands::set_list(*json || *pretty || *compact, !*compact)),
+            SetCmd::Show {
+                platform,
+                json,
+                pretty,
+                compact,
+            } => Some(commands::set_show(
+                platform,
+                *json || *pretty || *compact,
+                !*compact,
+            )),
+        },
+        Commands::Completions { shell } => Some(commands::completions(*shell)),
+        Commands::Bilibili { command } => match command {
+            BilibiliCmd::Logout => Some(commands::bilibili_logout()),
+            BilibiliCmd::Status => Some(commands::bilibili_status()),
+            BilibiliCmd::Login => None,
+        },
+        Commands::Weixin { command } => match command {
+            WeixinCmd::Logout => Some(commands::weixin_logout()),
+            WeixinCmd::Status => Some(commands::weixin_status()),
+            WeixinCmd::Login => None,
+        },
+        Commands::Resolve { .. } | Commands::Download { .. } | Commands::Doctor => None,
+    }
+}
+
+async fn run_async_command(command: Commands) -> mogu::Result<()> {
     match command {
         Commands::Resolve {
             input,
@@ -194,50 +268,22 @@ async fn run_cli(cli: Cli) -> mogu::Result<()> {
             )
             .await
         }
-        Commands::CleanUrl { input, json } => commands::clean_url(&input, json),
-        Commands::Platforms { check } => commands::platforms(check),
         Commands::Doctor => commands::doctor().await,
-        Commands::Auth { command } => match command {
-            AuthCmd::Login {
-                platform,
-                bridge,
-                bind,
-            } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
-            AuthCmd::Set { platform } => commands::auth_set(&platform),
-            AuthCmd::Logout { platform } => commands::auth_logout(&platform),
-            AuthCmd::Status { platform } => commands::auth_status(platform.as_deref()),
-        },
-        Commands::Set { command } => match command {
-            SetCmd::Lang { locale, clear } => commands::set_lang(locale.as_deref(), clear),
-            SetCmd::Proxy {
-                platform,
-                proxy,
-                target,
-                clear,
-            } => commands::set_proxy(&platform, proxy.as_deref(), target.into(), clear),
-            SetCmd::List {
-                json,
-                pretty,
-                compact,
-            } => commands::set_list(json || pretty || compact, !compact),
-            SetCmd::Show {
-                platform,
-                json,
-                pretty,
-                compact,
-            } => commands::set_show(&platform, json || pretty || compact, !compact),
-        },
-        Commands::Completions { shell } => commands::completions(shell),
-        Commands::Bilibili { command } => match command {
-            BilibiliCmd::Login => commands::bilibili_login().await,
-            BilibiliCmd::Logout => commands::bilibili_logout(),
-            BilibiliCmd::Status => commands::bilibili_status(),
-        },
-        Commands::Weixin { command } => match command {
-            WeixinCmd::Login => commands::weixin_login().await,
-            WeixinCmd::Logout => commands::weixin_logout(),
-            WeixinCmd::Status => commands::weixin_status(),
-        },
+        Commands::Auth {
+            command:
+                AuthCmd::Login {
+                    platform,
+                    bridge,
+                    bind,
+                },
+        } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
+        Commands::Bilibili {
+            command: BilibiliCmd::Login,
+        } => commands::bilibili_login().await,
+        Commands::Weixin {
+            command: WeixinCmd::Login,
+        } => commands::weixin_login().await,
+        other => try_run_sync(&other).unwrap_or(Ok(())),
     }
 }
 

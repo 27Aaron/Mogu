@@ -1,8 +1,16 @@
 //! Interactive single- and multi-source picker.
 
 use std::io::{self, IsTerminal, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mogu::{Error, MediaSource, Result};
+
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Signals any active raw-mode picker to exit promptly and restore terminal state.
+pub fn request_cancel() {
+    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
+}
 
 use crate::{
     sources::source_kind_label,
@@ -280,6 +288,14 @@ fn run_picker(options: &[String], column_header: Option<&str>, mut mode: Mode) -
     let mut stdin = io::stdin();
     let mut buf = [0_u8; 16];
     loop {
+        if CANCEL_REQUESTED.load(Ordering::SeqCst) {
+            clear_drawn(lines)?;
+            return Ok(Outcome::Cancel);
+        }
+        #[cfg(unix)]
+        if !wait_stdin_readable(50)? {
+            continue;
+        }
         let n = match stdin.read(&mut buf) {
             Ok(n) => n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -469,6 +485,28 @@ fn parse_key(buf: &[u8]) -> Key {
 struct RawMode {
     #[cfg(unix)]
     original: libc::termios,
+}
+
+#[cfg(unix)]
+fn wait_stdin_readable(timeout_ms: libc::c_int) -> Result<bool> {
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid stack-allocated `pollfd` with length 1.
+    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            return Ok(false);
+        }
+        return Err(Error::Terminal(mogu::tf(
+            "picker.err.read_key_failed",
+            &[("error", &err.to_string())],
+        )));
+    }
+    Ok(rc > 0)
 }
 
 #[cfg(unix)]

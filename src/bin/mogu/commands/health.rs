@@ -9,7 +9,7 @@ use mogu::{
 
 use crate::{
     args::Cli,
-    config::{self, ProxyStore, ProxyTarget, build_kit},
+    config::{self, ProxyStore, ProxyTarget},
     output::print_json_value,
     ui,
 };
@@ -17,21 +17,20 @@ use crate::{
 use super::{qr, qr_bridge};
 
 pub fn platforms(check: bool) -> Result<()> {
-    let kit = build_kit()?;
-    for platform in kit.platforms() {
-        ui::platform_row(
-            platform.platform_id().as_str(),
-            platform.display_name(),
-            platform.capability_note(),
-        );
+    for spec in mogu::PLATFORM_SPECS {
+        let id = spec.id();
+        ui::platform_row(id.as_str(), id.display_name(), spec.capability_note());
     }
-    if kit
-        .bilibili()
-        .is_some_and(|b| b.credential_status() == CredentialStatus::Absent)
+    let bili_cookie = config::load_platform_cookie(PlatformId::Bilibili)?;
+    if assess_cookie_for_platform(PlatformId::Bilibili, bili_cookie.as_deref())
+        == CredentialStatus::Absent
     {
         ui::note(mogu::t("cli.platforms.bilibili_hint"));
     }
-    if kit.weixin_channels().is_none() {
+    let wx_cookie = config::load_platform_cookie(PlatformId::WeixinChannels)?;
+    if assess_cookie_for_platform(PlatformId::WeixinChannels, wx_cookie.as_deref())
+        == CredentialStatus::Absent
+    {
         ui::note(mogu::t("cli.platforms.weixin_hint"));
     }
     if check {
@@ -41,17 +40,17 @@ pub fn platforms(check: bool) -> Result<()> {
 }
 
 pub async fn doctor() -> Result<()> {
-    let kit = build_kit()?;
     println!("{}", mogu::t("cli.doctor.header"));
-    let count = kit.platforms().len().to_string();
+    let count = mogu::PLATFORM_SPECS.len().to_string();
     println!(
         "{}",
         mogu::tf("cli.doctor.registered_count", &[("count", &count)])
     );
-    for platform in kit.platforms() {
+    for spec in mogu::PLATFORM_SPECS {
+        let id = spec.id();
         ui::platform_row(
-            platform.platform_id().as_str(),
-            platform.display_name(),
+            id.as_str(),
+            id.display_name(),
             mogu::t("cli.doctor.registered"),
         );
     }
@@ -438,30 +437,41 @@ fn parse_platform_id(raw: &str) -> Result<PlatformId> {
     })
 }
 
+async fn probe_external_tool(tool: &'static str, flag: &'static str) -> (&'static str, ToolStatus) {
+    let mut cmd = tokio::process::Command::new(tool);
+    cmd.arg(flag).kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            let first_line = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .next()
+                .unwrap_or_else(|| mogu::t("cli.doctor.tool_available"))
+                .trim()
+                .to_owned();
+            (tool, ToolStatus::Available(first_line))
+        }
+        Err(_) => (tool, ToolStatus::Timeout),
+        _ => (tool, ToolStatus::Missing),
+    }
+}
+
+enum ToolStatus {
+    Available(String),
+    Timeout,
+    Missing,
+}
+
 async fn print_external_tools() {
-    for (tool, flag) in [
-        ("ffprobe", "-version"),
-        ("ffmpeg", "-version"),
-        ("yt-dlp", "--version"),
-    ] {
-        let mut cmd = tokio::process::Command::new(tool);
-        cmd.arg(flag).kill_on_drop(true);
-        match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
-            Ok(Ok(output)) if output.status.success() => {
-                let first_line = String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .next()
-                    .unwrap_or_else(|| mogu::t("cli.doctor.tool_available"))
-                    .trim()
-                    .to_owned();
-                ui::ok(tool, first_line);
-            }
-            Err(_) => {
-                ui::note(mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)]));
-            }
-            _ => {
-                ui::note(mogu::tf("cli.doctor.tool_missing", &[("tool", tool)]));
-            }
+    let (ffprobe, ffmpeg, ytdlp) = tokio::join!(
+        probe_external_tool("ffprobe", "-version"),
+        probe_external_tool("ffmpeg", "-version"),
+        probe_external_tool("yt-dlp", "--version"),
+    );
+    for (tool, status) in [ffprobe, ffmpeg, ytdlp] {
+        match status {
+            ToolStatus::Available(version) => ui::ok(tool, version),
+            ToolStatus::Timeout => ui::note(mogu::tf("cli.doctor.tool_timeout", &[("tool", tool)])),
+            ToolStatus::Missing => ui::note(mogu::tf("cli.doctor.tool_missing", &[("tool", tool)])),
         }
     }
 }

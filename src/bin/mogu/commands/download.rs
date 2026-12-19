@@ -165,30 +165,24 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
         && all_sources.len() > 1
     {
         let table = select::source_option_table(&all_sources);
-        let header = Some(table.header.as_str());
-        let picked = if multi_media {
-            let indices = select::pick_many(&table.rows, true, header)?;
-            match indices {
-                Some(idxs) => idxs,
-                None => {
-                    return Err(mogu::Error::Terminal(
-                        mogu::t("cli.download.cancelled").into(),
-                    ));
-                }
+        let default = match opts.prefer {
+            Prefer::Best => 0,
+            Prefer::Smallest => all_sources.len().saturating_sub(1),
+        };
+        let picked = tokio::task::spawn_blocking(move || {
+            let header = Some(table.header.as_str());
+            if multi_media {
+                select::pick_many(&table.rows, true, header)
+            } else {
+                select::pick_one(&table.rows, default, header).map(|opt| opt.map(|idx| vec![idx]))
             }
-        } else {
-            let default = match opts.prefer {
-                Prefer::Best => 0,
-                Prefer::Smallest => all_sources.len().saturating_sub(1),
-            };
-            match select::pick_one(&table.rows, default, header)? {
-                Some(idx) => vec![idx],
-                None => {
-                    return Err(mogu::Error::Terminal(
-                        mogu::t("cli.download.cancelled").into(),
-                    ));
-                }
-            }
+        })
+        .await
+        .map_err(|err| mogu::Error::Terminal(err.to_string()))??;
+        let Some(picked) = picked else {
+            return Err(mogu::Error::Terminal(
+                mogu::t("cli.download.cancelled").into(),
+            ));
         };
         let count = picked.len().to_string();
         let indices = picked
@@ -398,7 +392,11 @@ async fn download_units(
 
     enum SavedUnit {
         Direct(DownloadedMedia),
-        External { path: PathBuf, bytes: u64 },
+        External {
+            path: PathBuf,
+            bytes: u64,
+            existed_before: bool,
+        },
     }
 
     impl SavedUnit {
@@ -413,8 +411,14 @@ async fn download_units(
                         );
                     }
                 }
-                Self::External { path, .. } => {
-                    let _ = tokio::fs::remove_file(&path).await;
+                Self::External {
+                    path,
+                    existed_before,
+                    ..
+                } => {
+                    if !existed_before {
+                        let _ = tokio::fs::remove_file(&path).await;
+                    }
                 }
             }
         }
@@ -426,7 +430,11 @@ async fn download_units(
                     let was_skipped = media.skipped;
                     (media.keep(), bytes, was_skipped)
                 }
-                Self::External { path, bytes } => (path, bytes, false),
+                Self::External {
+                    path,
+                    bytes,
+                    existed_before,
+                } => (path, bytes, existed_before),
             }
         }
     }
@@ -462,21 +470,14 @@ async fn download_units(
                     .filter(|src| src.provenance == MediaSourceKind::External)
                 {
                     let stem = format!("{stem_base}_{sequence}");
-                    let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy);
-                    if let Some(domain) = external_cookie_domain(platform, &external_src.url) {
-                        ytdlp_cfg =
-                            ytdlp_cfg.with_cookie_header(external_cookie.as_deref(), domain);
-                    }
-                    let mut extra_args = Vec::new();
-                    if platform == PlatformId::Youtube {
-                        extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
-                    }
-                    if force {
-                        extra_args.push("--force-overwrites");
-                    }
-                    if !extra_args.is_empty() {
-                        ytdlp_cfg = ytdlp_cfg.with_extra_args(extra_args);
-                    }
+                    let pre_existing = !force && stem_exists_in_dir(&directory, &stem).await;
+                    let ytdlp_cfg = build_ytdlp_config(
+                        platform,
+                        &external_src.url,
+                        download_proxy,
+                        external_cookie.as_deref(),
+                        force,
+                    );
                     let result = ytdlp::download_media(
                         &external_src.url,
                         &directory,
@@ -488,6 +489,7 @@ async fn download_units(
                     SavedUnit::External {
                         path: result.path,
                         bytes: result.bytes,
+                        existed_before: pre_existing,
                     }
                 } else {
                     let media = downloader
@@ -586,20 +588,14 @@ async fn download_units(
                 } else {
                     format!("{}_{sequence}", post.download_file_stem())
                 };
-                let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy.cloned());
-                if let Some(domain) = external_cookie_domain(post.platform, &external_src.url) {
-                    ytdlp_cfg = ytdlp_cfg.with_cookie_header(external_cookie, domain);
-                }
-                let mut extra_args = Vec::new();
-                if post.platform == PlatformId::Youtube {
-                    extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
-                }
-                if force {
-                    extra_args.push("--force-overwrites");
-                }
-                if !extra_args.is_empty() {
-                    ytdlp_cfg = ytdlp_cfg.with_extra_args(extra_args);
-                }
+                let pre_existing = !force && stem_exists_in_dir(directory, &stem).await;
+                let ytdlp_cfg = build_ytdlp_config(
+                    post.platform,
+                    &external_src.url,
+                    download_proxy.cloned(),
+                    external_cookie,
+                    force,
+                );
                 let result = ytdlp::download_media(
                     &external_src.url,
                     directory,
@@ -622,6 +618,7 @@ async fn download_units(
                         saved_items.push(SavedUnit::External {
                             path: saved.path,
                             bytes: saved.bytes,
+                            existed_before: pre_existing,
                         });
                     }
                     Err(error) => {
@@ -876,6 +873,51 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         path: path.to_owned(),
         source,
     })
+}
+
+fn build_ytdlp_config(
+    platform: PlatformId,
+    url: &Url,
+    download_proxy: Option<Url>,
+    external_cookie: Option<&str>,
+    force: bool,
+) -> YtDlpConfig {
+    let mut cfg = YtDlpConfig::new().with_proxy(download_proxy);
+    if let Some(domain) = external_cookie_domain(platform, url) {
+        cfg = cfg.with_cookie_header(external_cookie, domain);
+    }
+    let mut extra_args = Vec::new();
+    if platform == PlatformId::Youtube {
+        extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
+    }
+    if force {
+        extra_args.push("--force-overwrites");
+    }
+    if !extra_args.is_empty() {
+        cfg = cfg.with_extra_args(extra_args);
+    }
+    cfg
+}
+
+async fn stem_exists_in_dir(directory: &Path, stem: &str) -> bool {
+    if stem.is_empty() {
+        return false;
+    }
+    let prefix = format!("{stem}.");
+    let Ok(mut entries) = tokio::fs::read_dir(directory).await else {
+        return false;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if entry.file_type().await.is_ok_and(|ft| ft.is_file())
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix) && !name.ends_with(".part"))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Returns the apex cookie domain only when `url` belongs to that platform's
