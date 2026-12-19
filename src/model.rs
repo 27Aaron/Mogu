@@ -900,9 +900,13 @@ impl ResolvedPost {
 }
 
 pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
-    // The query-form article and share URLs end in a non-identifier segment;
-    // use the derived post id for a stable, collision-free stem.
-    if matches!(platform, PlatformId::WeixinArticle | PlatformId::Zuiyou) {
+    // Query-form URLs (such as `/s`, `/post?pid=...`, `/watch?v=...`) end in a
+    // non-identifier path segment; use the derived post id for a stable,
+    // collision-free stem.
+    if matches!(
+        platform,
+        PlatformId::Facebook | PlatformId::WeixinArticle | PlatformId::Youtube | PlatformId::Zuiyou
+    ) {
         let slug = sanitize_filename_component(post_id);
         if !slug.is_empty() {
             return format!("{}_{slug}", platform.file_prefix());
@@ -1071,6 +1075,22 @@ mod tests {
                 "423835942",
             ),
             "Zuiyou_423835942"
+        );
+        assert_eq!(
+            download_file_stem(
+                PlatformId::Youtube,
+                &Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap(),
+                "dQw4w9WgXcQ",
+            ),
+            "YouTube_dQw4w9WgXcQ"
+        );
+        assert_eq!(
+            download_file_stem(
+                PlatformId::Facebook,
+                &Url::parse("https://www.facebook.com/watch?v=9876543210").unwrap(),
+                "9876543210",
+            ),
+            "Facebook_9876543210"
         );
     }
 
