@@ -243,6 +243,9 @@ impl ToutiaoResolver {
                     .ok_or(Error::UpstreamChanged)?;
                 let next = current.join(location).map_err(|_| Error::UpstreamChanged)?;
                 current = validate_redirect(next)?;
+                if let Ok(target) = short_link_target(&current) {
+                    return Ok(target);
+                }
                 continue;
             }
 

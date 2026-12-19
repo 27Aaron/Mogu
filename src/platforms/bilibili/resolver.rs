@@ -284,15 +284,14 @@ impl BilibiliResolver {
         info_url
             .query_pairs_mut()
             .append_pair("sid", &sid.to_string());
-        let info_payload = self.request_api(info_url).await?;
-
         let mut play_url = Url::parse(AUDIO_URL_API).map_err(|_| {
             Error::Config(crate::i18n::t("platform.bilibili.audio_play_url_invalid").into())
         })?;
         play_url
             .query_pairs_mut()
             .append_pair("sid", &sid.to_string());
-        let play_payload = self.request_api(play_url).await?;
+        let (info_payload, play_payload) =
+            tokio::try_join!(self.request_api(info_url), self.request_api(play_url))?;
         parse_audio_post(sid, &info_payload, &play_payload)
     }
 

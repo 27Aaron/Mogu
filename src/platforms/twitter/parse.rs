@@ -303,12 +303,20 @@ enum ArticleMediaRef {
     Video { preview: String, video: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum InsertionKind {
+    Close,
+    Open,
+    Atomic,
+}
+
 #[derive(Debug, Clone)]
 struct Insertion {
     idx: usize,
     text: String,
-    kind: u8, // 0 = start, 1 = atomic, 2 = end
+    kind: InsertionKind,
     length: usize,
+    order: usize,
 }
 
 fn render_article(canonical_url: &Url, tweet_id: &str, article: &Value) -> Result<ResolvedPost> {
@@ -523,6 +531,7 @@ fn render_draft_block(
     let map_utf16 =
         |offset: usize| -> usize { utf16_to_char.get(offset).copied().unwrap_or(char_count) };
 
+    let mut next_order = 0usize;
     if let Some(styles) = block.get("inlineStyleRanges").and_then(Value::as_array) {
         for style in styles {
             let marker = match style.get("style").and_then(Value::as_str) {
@@ -535,17 +544,21 @@ fn render_draft_block(
             let length = style.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
             let start = map_utf16(offset);
             let end = map_utf16(offset.saturating_add(length));
+            let order = next_order;
+            next_order += 1;
             insertions.push(Insertion {
                 idx: start,
                 text: marker.to_owned(),
-                kind: 0,
+                kind: InsertionKind::Open,
                 length: end.saturating_sub(start),
+                order,
             });
             insertions.push(Insertion {
                 idx: end,
                 text: marker.to_owned(),
-                kind: 2,
+                kind: InsertionKind::Close,
                 length: end.saturating_sub(start),
+                order,
             });
         }
     }
@@ -567,6 +580,8 @@ fn render_draft_block(
             let Some(data) = entity_map.get(&key) else {
                 continue;
             };
+            let order = next_order;
+            next_order += 1;
             match data.get("type").and_then(Value::as_str) {
                 Some("LINK") => {
                     let href = data
@@ -576,14 +591,16 @@ fn render_draft_block(
                     insertions.push(Insertion {
                         idx: start,
                         text: "[".into(),
-                        kind: 0,
+                        kind: InsertionKind::Open,
                         length: mapped_len,
+                        order,
                     });
                     insertions.push(Insertion {
                         idx: end,
                         text: format!("]({href})"),
-                        kind: 2,
+                        kind: InsertionKind::Close,
                         length: mapped_len,
+                        order,
                     });
                 }
                 Some("MEDIA") => {
@@ -601,8 +618,9 @@ fn render_draft_block(
                         insertions.push(Insertion {
                             idx: start,
                             text: md,
-                            kind: 1,
+                            kind: InsertionKind::Atomic,
                             length: mapped_len,
+                            order,
                         });
                     }
                 }
@@ -610,8 +628,9 @@ fn render_draft_block(
                     insertions.push(Insertion {
                         idx: start,
                         text: "\n---\n".into(),
-                        kind: 1,
+                        kind: InsertionKind::Atomic,
                         length: mapped_len,
+                        order,
                     });
                 }
                 _ => {}
@@ -619,24 +638,53 @@ fn render_draft_block(
         }
     }
 
-    // Apply from right to left so character offsets remain valid.
+    // Single-pass forward render without O(N*M) Vec::insert shifts or
+    // per-character String allocations.
     insertions.sort_by(|a, b| {
-        b.idx
-            .cmp(&a.idx)
-            .then_with(|| b.kind.cmp(&a.kind))
-            .then_with(|| a.length.cmp(&b.length))
+        let a_pos = a.idx.min(char_count);
+        let b_pos = b.idx.min(char_count);
+        a_pos
+            .cmp(&b_pos)
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| match a.kind {
+                // Inner spans close before outer spans (LIFO on ties).
+                InsertionKind::Close => a.length.cmp(&b.length).then_with(|| b.order.cmp(&a.order)),
+                // Outer spans open before inner spans (FIFO on ties).
+                InsertionKind::Open => b.length.cmp(&a.length).then_with(|| a.order.cmp(&b.order)),
+                // Larger / later atomic replacements take precedence.
+                InsertionKind::Atomic => {
+                    b.length.cmp(&a.length).then_with(|| b.order.cmp(&a.order))
+                }
+            })
     });
 
-    let mut chars: Vec<String> = text.chars().map(|ch| ch.to_string()).collect();
-    for ins in insertions {
-        if ins.kind == 1 && ins.idx < chars.len() {
-            chars[ins.idx] = ins.text;
+    let extra_bytes: usize = insertions.iter().map(|ins| ins.text.len()).sum();
+    let mut rendered = String::with_capacity(text.len() + extra_bytes);
+    let mut cursor = 0usize;
+    for (pos, ch) in text.chars().enumerate() {
+        let mut replacement: Option<&str> = None;
+        while cursor < insertions.len() && insertions[cursor].idx.min(char_count) == pos {
+            let ins = &insertions[cursor];
+            match ins.kind {
+                InsertionKind::Close | InsertionKind::Open => rendered.push_str(&ins.text),
+                InsertionKind::Atomic => {
+                    if replacement.is_none() {
+                        replacement = Some(&ins.text);
+                    }
+                }
+            }
+            cursor += 1;
+        }
+        if let Some(rep) = replacement {
+            rendered.push_str(rep);
         } else {
-            let pos = ins.idx.min(chars.len());
-            chars.insert(pos, ins.text);
+            rendered.push(ch);
         }
     }
-    let rendered = chars.concat();
+    while cursor < insertions.len() {
+        rendered.push_str(&insertions[cursor].text);
+        cursor += 1;
+    }
     match block_type {
         "header-one" => format!("# {rendered}"),
         "header-two" => format!("## {rendered}"),

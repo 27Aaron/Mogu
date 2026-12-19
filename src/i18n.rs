@@ -14,7 +14,7 @@ use std::{
     collections::HashMap,
     env, fmt,
     sync::{
-        LazyLock,
+        OnceLock,
         atomic::{AtomicU8, Ordering},
     },
 };
@@ -165,15 +165,24 @@ impl fmt::Display for Locale {
 
 static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
-static CATALOGS: LazyLock<[HashMap<String, String>; 5]> = LazyLock::new(|| {
-    [
-        parse_catalog("zh-TW", ZH_TW_JSON),
-        parse_catalog("zh-CN", ZH_CN_JSON),
-        parse_catalog("en", EN_JSON),
-        parse_catalog("ru", RU_JSON),
-        parse_catalog("ja", JA_JSON),
-    ]
-});
+static CATALOGS: [OnceLock<HashMap<String, String>>; 5] = [
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+    OnceLock::new(),
+];
+
+fn catalog_for(locale: Locale) -> &'static HashMap<String, String> {
+    let raw = match locale {
+        Locale::ZhTw => ZH_TW_JSON,
+        Locale::ZhCn => ZH_CN_JSON,
+        Locale::En => EN_JSON,
+        Locale::Ru => RU_JSON,
+        Locale::Ja => JA_JSON,
+    };
+    CATALOGS[locale.index()].get_or_init(|| parse_catalog(locale.code(), raw))
+}
 
 fn parse_catalog(code: &str, json: &str) -> HashMap<String, String> {
     serde_json::from_str(json)
@@ -204,10 +213,13 @@ pub fn try_t(key: &str) -> Option<&'static str> {
 
 /// Looks up a translation key in a specific `locale`, falling back to `en`.
 pub fn try_t_for(locale: Locale, key: &str) -> Option<&'static str> {
-    let catalogs = &*CATALOGS;
-    catalogs[locale.index()]
+    catalog_for(locale)
         .get(key)
-        .or_else(|| catalogs[Locale::En.index()].get(key))
+        .or_else(|| {
+            (locale != Locale::En)
+                .then(|| catalog_for(Locale::En).get(key))
+                .flatten()
+        })
         .map(String::as_str)
 }
 
@@ -319,13 +331,12 @@ mod tests {
 
     #[test]
     fn all_five_locale_catalogs_share_identical_keys_and_placeholders() {
-        let catalogs = &*CATALOGS;
-        let baseline = &catalogs[Locale::ZhTw.index()];
+        let baseline = catalog_for(Locale::ZhTw);
         assert!(!baseline.is_empty(), "zh-TW catalog must not be empty");
 
         let baseline_keys: BTreeSet<&str> = baseline.keys().map(String::as_str).collect();
         for locale in Locale::ALL {
-            let catalog = &catalogs[locale.index()];
+            let catalog = catalog_for(locale);
             let keys: BTreeSet<&str> = catalog.keys().map(String::as_str).collect();
             let missing: Vec<_> = baseline_keys.difference(&keys).copied().collect();
             let extra: Vec<_> = keys.difference(&baseline_keys).copied().collect();

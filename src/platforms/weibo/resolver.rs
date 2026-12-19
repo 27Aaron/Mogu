@@ -121,10 +121,17 @@ impl WeiboResolver {
         build_tv(&payload, canonical_url, oid.to_owned())
     }
 
-    /// Requests anonymously, then again with a visitor cookie when upstream
-    /// demands one.
+    /// Uses a fresh cached visitor cookie when available; otherwise requests
+    /// anonymously first and falls back to fetching a visitor cookie on demand.
     async fn with_visitor_cookie(&self, request: VisitorRequest<'_>) -> Result<Vec<u8>> {
-        if let FetchOutcome::Payload(payload) = self.visitor_request(request, None).await? {
+        if let Some(cached_cookie) = self.visitor.get_cached().await {
+            if let FetchOutcome::Payload(payload) =
+                self.visitor_request(request, Some(&cached_cookie)).await?
+            {
+                return Ok(payload);
+            }
+            self.visitor.invalidate(&cached_cookie).await;
+        } else if let FetchOutcome::Payload(payload) = self.visitor_request(request, None).await? {
             return Ok(payload);
         }
         let (cookie, cached) = self.visitor.get_or_fetch(&self.client).await?;
@@ -278,6 +285,9 @@ impl WeiboResolver {
                     .ok_or(Error::UpstreamChanged)?;
                 let next = current.join(location).map_err(|_| Error::UpstreamChanged)?;
                 current = validate_redirect(next)?;
+                if let Ok(target) = short_link_target(&current) {
+                    return Ok(target);
+                }
                 continue;
             }
 

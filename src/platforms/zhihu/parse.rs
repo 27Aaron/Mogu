@@ -246,9 +246,10 @@ pub(super) fn parse_pin(canonical_url: &Url, pin_id: &str, data: &Value) -> Resu
 }
 
 pub(super) fn extract_daily_origin_url(body_html: &str) -> Option<Url> {
+    static LINK_SEL: std::sync::OnceLock<Selector> = std::sync::OnceLock::new();
+    let selector = LINK_SEL.get_or_init(|| Selector::parse("a[href]").expect("constant selector"));
     let document = Html::parse_fragment(body_html);
-    let selector = Selector::parse("a[href]").ok()?;
-    for el in document.select(&selector) {
+    for el in document.select(selector) {
         let text: String = el.text().collect();
         // "查看知乎原文" is a verbatim upstream link label in Zhihu Daily HTML; do not translate.
         if text.contains("查看知乎原文")
@@ -302,13 +303,12 @@ fn build_html_rich_post(
 }
 
 fn extract_html_images(html: &str) -> Vec<MediaSource> {
+    static IMG_SEL: std::sync::OnceLock<Selector> = std::sync::OnceLock::new();
+    let selector = IMG_SEL.get_or_init(|| Selector::parse("img").expect("constant selector"));
     let document = Html::parse_fragment(html);
-    let Ok(selector) = Selector::parse("img") else {
-        return Vec::new();
-    };
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for el in document.select(&selector) {
+    for el in document.select(selector) {
         let raw = el
             .value()
             .attr("data-original")

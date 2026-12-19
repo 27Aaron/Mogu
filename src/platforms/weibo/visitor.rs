@@ -54,6 +54,12 @@ pub(super) struct VisitorCache {
 }
 
 impl VisitorCache {
+    /// Returns the cached cookie if still fresh, without performing network I/O.
+    pub(super) async fn get_cached(&self) -> Option<String> {
+        let entry = self.entry.lock().await;
+        fresh_cookie(entry.as_ref(), Instant::now())
+    }
+
     /// Returns the cached cookie while it is fresh and fetches one otherwise.
     /// The flag reports whether the cookie came from the cache.
     pub(super) async fn get_or_fetch(&self, client: &Client) -> Result<(String, bool)> {

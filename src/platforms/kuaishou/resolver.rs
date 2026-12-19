@@ -122,12 +122,14 @@ impl KuaishouResolver {
         let mut last_error = Error::UpstreamChanged;
         for candidate in candidates {
             for ua in [USER_AGENT_VALUE, "Mozilla/5.0"] {
-                if let Ok(html) = self.fetch_html(&candidate, ua).await {
-                    match parse_html_post(&photo_id, &html) {
+                match self.fetch_html(&candidate, ua).await {
+                    Ok(html) => match parse_html_post(&photo_id, &html) {
                         Ok(post) => return Ok(post),
                         Err(Error::NotFound) => return Err(Error::NotFound),
                         Err(err) => last_error = err,
-                    }
+                    },
+                    Err(err @ (Error::NotFound | Error::RateLimited)) => return Err(err),
+                    Err(err) => last_error = err,
                 }
             }
         }

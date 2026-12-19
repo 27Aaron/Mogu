@@ -187,6 +187,7 @@ fn content_text(entries: &[ContentEntry]) -> Option<String> {
 }
 
 fn image_candidates(media: &[MediaEntry]) -> Vec<ImageCandidate> {
+    let mut seen = std::collections::HashSet::new();
     let mut images = Vec::<ImageCandidate>::new();
     for entry in media {
         let Some(url) = entry
@@ -197,7 +198,7 @@ fn image_candidates(media: &[MediaEntry]) -> Vec<ImageCandidate> {
         else {
             continue;
         };
-        if images.iter().any(|existing| existing.url == url) {
+        if !seen.insert(url.clone()) {
             continue;
         }
         images.push(ImageCandidate {

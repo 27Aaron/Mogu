@@ -89,9 +89,10 @@ impl BangumiResolver {
                 let photos_url =
                     Url::parse(&format!("{API_BASE}/blogs/{}/photos?limit=100", target.id))
                         .map_err(|_| Error::UpstreamChanged)?;
-                let blog = self.fetch_json(blog_url).await?;
-                let photos = self.fetch_json(photos_url).await.ok();
-                build_blog_post(&target, &blog, photos.as_ref())
+                let (blog, photos) =
+                    tokio::join!(self.fetch_json(blog_url), self.fetch_json(photos_url),);
+                let blog = blog?;
+                build_blog_post(&target, &blog, photos.ok().as_ref())
             }
             BangumiKind::SubjectTopic | BangumiKind::GroupTopic => {
                 let kind_seg = match target.kind {

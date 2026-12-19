@@ -264,10 +264,13 @@ pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
     let uid = Uuid::new_v4().to_string();
     let pri_id = &md5_hex(uid.as_bytes())[..16];
 
-    let der = BASE64
-        .decode(SM_PUBLIC_KEY_B64)
-        .map_err(|_| Error::UpstreamChanged)?;
-    let pub_key = RsaPublicKey::from_public_key_der(&der).map_err(|_| Error::UpstreamChanged)?;
+    static SM_PUBLIC_KEY: std::sync::OnceLock<RsaPublicKey> = std::sync::OnceLock::new();
+    let pub_key = SM_PUBLIC_KEY.get_or_init(|| {
+        let der = BASE64
+            .decode(SM_PUBLIC_KEY_B64)
+            .expect("constant Shumei public key base64");
+        RsaPublicKey::from_public_key_der(&der).expect("constant Shumei RSA public key DER")
+    });
     let encrypted_uid = pub_key
         .encrypt(&mut rand::thread_rng(), Pkcs1v15Encrypt, uid.as_bytes())
         .map_err(|_| Error::UpstreamChanged)?;
