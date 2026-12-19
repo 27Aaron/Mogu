@@ -164,7 +164,7 @@ pub(super) fn parse_content_range(headers: &HeaderMap) -> Option<ContentRange> {
 }
 
 pub(super) fn reject_encoded_response(response: &Response) -> Result<()> {
-    if let Some(value) = response.headers().get(CONTENT_ENCODING) {
+    for value in response.headers().get_all(CONTENT_ENCODING) {
         let value = value
             .to_str()
             .map_err(|_| Error::Download("媒體 Content-Encoding 無效".to_owned()))?;

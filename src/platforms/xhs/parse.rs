@@ -31,12 +31,64 @@ pub(super) fn extract_initial_state(html: &str) -> Result<Value> {
 }
 
 fn sanitize_js_state(raw: &str) -> String {
-    static UNDEF_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    // Replace bare JS `undefined` tokens only outside double-quoted string literals
+    // so titles/descriptions containing the word "undefined" are preserved verbatim.
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if b == b'\\' && i + 1 < bytes.len() {
+                let next_end = if bytes[i + 1].is_ascii() {
+                    i + 2
+                } else {
+                    raw[i + 1..]
+                        .chars()
+                        .next()
+                        .map_or(bytes.len(), |c| i + 1 + c.len_utf8())
+                };
+                out.push_str(&raw[i..next_end]);
+                i = next_end;
+                continue;
+            }
+            if b == b'"' {
+                in_string = false;
+            }
+            let ch = raw[i..].chars().next().expect("valid utf-8 boundary");
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if raw[i..].starts_with("undefined") {
+            let prev_ok = i == 0 || !is_js_ident_byte(bytes[i - 1]);
+            let after = i + "undefined".len();
+            let next_ok = after == bytes.len() || !is_js_ident_byte(bytes[after]);
+            if prev_ok && next_ok {
+                out.push_str("null");
+                i = after;
+                continue;
+            }
+        }
+        let ch = raw[i..].chars().next().expect("valid utf-8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
     static SET_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let undef = UNDEF_RE.get_or_init(|| Regex::new(r"\bundefined\b").expect("undef regex"));
     let set = SET_RE.get_or_init(|| Regex::new(r"new Set\((\[[^\]]*\])\)").expect("set regex"));
-    let step1 = undef.replace_all(raw, "null");
-    set.replace_all(&step1, "$1").into_owned()
+    set.replace_all(&out, "$1").into_owned()
+}
+
+fn is_js_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
 pub(super) fn parse_initial_state(note_id: &str, state: &Value) -> Result<ResolvedPost> {
@@ -323,4 +375,20 @@ fn parse_reviewed_https(raw: &str) -> Option<Url> {
         let _ = url.set_scheme("https");
     }
     is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_js_state;
+
+    #[test]
+    fn sanitize_js_state_preserves_undefined_inside_string_literals() {
+        let raw =
+            r#"{"title":"behavior is undefined here","missing":undefined,"tags":new Set(["a"])}"#;
+        let cleaned = sanitize_js_state(raw);
+        let parsed: serde_json::Value = serde_json::from_str(&cleaned).unwrap();
+        assert_eq!(parsed["title"], "behavior is undefined here");
+        assert!(parsed["missing"].is_null());
+        assert_eq!(parsed["tags"], serde_json::json!(["a"]));
+    }
 }

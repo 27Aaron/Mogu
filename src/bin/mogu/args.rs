@@ -1,13 +1,13 @@
 //! Command-line interface definitions.
 
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 
 use crate::config::ProxyTarget;
 
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "mogu",
     version,
@@ -48,6 +48,22 @@ pub struct Cli {
     pub compact: bool,
 }
 
+impl fmt::Debug for Cli {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Cli")
+            .field("verbose", &self.verbose)
+            .field("has_command", &self.command.is_some())
+            .field("has_input", &self.input.is_some())
+            .field("has_proxy", &self.proxy.is_some())
+            .field("has_cookie", &self.cookie.is_some())
+            .field("json", &self.json)
+            .field("pretty", &self.pretty)
+            .field("compact", &self.compact)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum Prefer {
     /// Try the highest-quality source first.
@@ -76,7 +92,7 @@ impl From<ProxyTargetArg> for ProxyTarget {
     }
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Subcommand)]
 pub enum Commands {
     /// Resolve a share URL or pasted share text.
     Resolve {
@@ -227,7 +243,7 @@ pub enum AuthCmd {
     },
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Subcommand)]
 pub enum SetCmd {
     /// Set or clear the proxy for a platform.
     Proxy {
@@ -268,6 +284,65 @@ pub enum SetCmd {
         #[arg(long, conflicts_with = "pretty")]
         compact: bool,
     },
+}
+
+impl fmt::Debug for Commands {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Resolve { .. } => "Resolve",
+            Self::Download { .. } => "Download",
+            Self::CleanUrl { .. } => "CleanUrl",
+            Self::Platforms { .. } => "Platforms",
+            Self::Doctor => "Doctor",
+            Self::Auth { .. } => "Auth",
+            Self::Set { .. } => "Set",
+            Self::Completions { .. } => "Completions",
+            Self::Bilibili { .. } => "Bilibili",
+            Self::Weixin { .. } => "Weixin",
+        };
+        formatter.debug_struct(name).finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for SetCmd {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Proxy {
+                platform,
+                proxy,
+                target,
+                clear,
+            } => formatter
+                .debug_struct("Proxy")
+                .field("platform", platform)
+                .field("has_proxy", &proxy.is_some())
+                .field("target", target)
+                .field("clear", clear)
+                .finish(),
+            Self::List {
+                json,
+                pretty,
+                compact,
+            } => formatter
+                .debug_struct("List")
+                .field("json", json)
+                .field("pretty", pretty)
+                .field("compact", compact)
+                .finish(),
+            Self::Show {
+                platform,
+                json,
+                pretty,
+                compact,
+            } => formatter
+                .debug_struct("Show")
+                .field("platform", platform)
+                .field("json", json)
+                .field("pretty", pretty)
+                .field("compact", compact)
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -395,5 +470,18 @@ mod tests {
             no_args.kind(),
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
+
+        let cli = Cli::try_parse_from([
+            "mogu",
+            "https://www.bilibili.com/video/BV1GJ411x7h7",
+            "--cookie",
+            "SESSDATA=top_secret_cookie",
+            "--proxy",
+            "http://user:top_secret_pass@127.0.0.1:7890",
+        ])
+        .unwrap();
+        let dbg = format!("{cli:?}");
+        assert!(!dbg.contains("top_secret_cookie"));
+        assert!(!dbg.contains("top_secret_pass"));
     }
 }

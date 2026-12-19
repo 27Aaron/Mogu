@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    env,
+    env, fmt,
     path::{Path, PathBuf},
 };
 
@@ -23,7 +23,7 @@ pub enum ProxyTarget {
     All,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformProxyConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parse_proxy: Option<String>,
@@ -31,10 +31,29 @@ pub struct PlatformProxyConfig {
     pub download_proxy: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+impl fmt::Debug for PlatformProxyConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PlatformProxyConfig")
+            .field("has_parse_proxy", &self.parse_proxy.is_some())
+            .field("has_download_proxy", &self.download_proxy.is_some())
+            .finish()
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
 struct FileConfig {
     #[serde(default)]
     platform: BTreeMap<String, PlatformProxyConfig>,
+}
+
+impl fmt::Debug for FileConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FileConfig")
+            .field("platforms", &self.platform.len())
+            .finish()
+    }
 }
 
 pub struct ProxyStore {

@@ -510,6 +510,18 @@ fn render_draft_block(
         .unwrap_or("unstyled");
     let text = block.get("text").and_then(Value::as_str).unwrap_or("");
     let mut insertions = Vec::new();
+    // Draft.js offsets and lengths are measured in UTF-16 code units.
+    let mut utf16_to_char = Vec::with_capacity(text.len() + 1);
+    let mut char_count = 0usize;
+    for ch in text.chars() {
+        for _ in 0..ch.len_utf16() {
+            utf16_to_char.push(char_count);
+        }
+        char_count += 1;
+    }
+    utf16_to_char.push(char_count);
+    let map_utf16 =
+        |offset: usize| -> usize { utf16_to_char.get(offset).copied().unwrap_or(char_count) };
 
     if let Some(styles) = block.get("inlineStyleRanges").and_then(Value::as_array) {
         for style in styles {
@@ -521,17 +533,19 @@ fn render_draft_block(
             };
             let offset = style.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let length = style.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let start = map_utf16(offset);
+            let end = map_utf16(offset.saturating_add(length));
             insertions.push(Insertion {
-                idx: offset,
+                idx: start,
                 text: marker.to_owned(),
                 kind: 0,
-                length,
+                length: end.saturating_sub(start),
             });
             insertions.push(Insertion {
-                idx: offset.saturating_add(length),
+                idx: end,
                 text: marker.to_owned(),
                 kind: 2,
-                length,
+                length: end.saturating_sub(start),
             });
         }
     }
@@ -540,6 +554,9 @@ fn render_draft_block(
         for ent in ranges {
             let offset = ent.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let length = ent.get("length").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let start = map_utf16(offset);
+            let end = map_utf16(offset.saturating_add(length));
+            let mapped_len = end.saturating_sub(start);
             let Some(key) = ent.get("key").and_then(|k| {
                 k.as_str()
                     .map(str::to_owned)
@@ -557,16 +574,16 @@ fn render_draft_block(
                         .and_then(Value::as_str)
                         .unwrap_or("");
                     insertions.push(Insertion {
-                        idx: offset,
+                        idx: start,
                         text: "[".into(),
                         kind: 0,
-                        length,
+                        length: mapped_len,
                     });
                     insertions.push(Insertion {
-                        idx: offset.saturating_add(length),
+                        idx: end,
                         text: format!("]({href})"),
                         kind: 2,
-                        length,
+                        length: mapped_len,
                     });
                 }
                 Some("MEDIA") => {
@@ -582,19 +599,19 @@ fn render_draft_block(
                             }
                         };
                         insertions.push(Insertion {
-                            idx: offset,
+                            idx: start,
                             text: md,
                             kind: 1,
-                            length,
+                            length: mapped_len,
                         });
                     }
                 }
                 Some("DIVIDER") => {
                     insertions.push(Insertion {
-                        idx: offset,
+                        idx: start,
                         text: "\n---\n".into(),
                         kind: 1,
-                        length,
+                        length: mapped_len,
                     });
                 }
                 _ => {}

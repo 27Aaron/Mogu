@@ -48,7 +48,12 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
         return Err(Error::InvalidMedia("媒體檔案為空或不是普通檔案".to_owned()));
     }
 
-    let ffprobe_path = resolve_ffprobe_from_environment()?;
+    let canonical_input = tokio::fs::canonicalize(path)
+        .await
+        .map_err(|_| Error::InvalidMedia("媒體檔案無法讀取".to_owned()))?;
+    let ffprobe_path = tokio::task::spawn_blocking(resolve_ffprobe_from_environment)
+        .await
+        .map_err(|_| Error::Config("解析 ffprobe 路徑任務失敗".to_owned()))??;
     let mut command = Command::new(ffprobe_path);
     command
         .kill_on_drop(true)
@@ -74,7 +79,7 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
         .arg("-format_whitelist")
         .arg("mov")
         .arg("-i")
-        .arg(path);
+        .arg(&canonical_input);
     apply_ffprobe_resource_limits(&mut command);
 
     let mut child = match command.spawn() {
@@ -218,6 +223,9 @@ fn canonical_executable(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
+    if !ancestors_are_trusted(path) {
+        return None;
+    }
     let canonical = fs::canonicalize(path).ok()?;
     if !canonical.is_absolute() {
         return None;
@@ -233,13 +241,10 @@ fn is_executable_file(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(unix)]
-fn executable_path_is_trusted(path: &Path, metadata: &fs::Metadata) -> bool {
+fn ancestors_are_trusted(path: &Path) -> bool {
     // SAFETY: `geteuid` has no arguments and cannot dereference memory.
     let effective_user_id = unsafe { libc::geteuid() };
     let trusted_owner = |owner| owner == 0 || owner == effective_user_id;
-    if !trusted_owner(metadata.uid()) || metadata.permissions().mode() & 0o022 != 0 {
-        return false;
-    }
     path.ancestors().skip(1).all(|directory| {
         let Ok(metadata) = fs::metadata(directory) else {
             return false;
@@ -250,6 +255,22 @@ fn executable_path_is_trusted(path: &Path, metadata: &fs::Metadata) -> bool {
         let mode = metadata.permissions().mode();
         mode & 0o022 == 0 || mode & 0o1000 != 0
     })
+}
+
+#[cfg(unix)]
+fn executable_path_is_trusted(path: &Path, metadata: &fs::Metadata) -> bool {
+    // SAFETY: `geteuid` has no arguments and cannot dereference memory.
+    let effective_user_id = unsafe { libc::geteuid() };
+    let trusted_owner = |owner| owner == 0 || owner == effective_user_id;
+    if !trusted_owner(metadata.uid()) || metadata.permissions().mode() & 0o022 != 0 {
+        return false;
+    }
+    ancestors_are_trusted(path)
+}
+
+#[cfg(not(unix))]
+fn ancestors_are_trusted(_path: &Path) -> bool {
+    true
 }
 
 #[cfg(not(unix))]

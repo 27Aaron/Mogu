@@ -96,7 +96,7 @@ pub fn trace_id(device_id: &str) -> String {
     let e2 = format!("{numeric:x}");
     let r = 22usize.saturating_sub(e2.len()).saturating_sub(4);
     let c_len = format!("{:02}", e2.len());
-    let seed_source = format!("{:x}", random_u64().saturating_mul(10).saturating_pow(6));
+    let seed_source = format!("{:016x}", random_u64());
     let seed: String = seed_source.chars().take(r).collect();
     let body = format!("{e}{c_len}{e2}{seed}");
     let prefix: String = body.chars().take(16).collect();
