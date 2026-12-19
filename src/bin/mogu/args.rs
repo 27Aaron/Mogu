@@ -1,8 +1,8 @@
 //! Command-line interface definitions.
 
-use std::{fmt, path::PathBuf};
+use std::{ffi::OsString, fmt, path::PathBuf};
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Arg, ArgAction, Command, CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 
 use crate::config::ProxyTarget;
@@ -71,19 +71,14 @@ impl fmt::Debug for Cli {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum Prefer {
-    /// Try the highest-quality source first.
     Best,
-    /// Try the smallest source first.
     Smallest,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ProxyTargetArg {
-    /// Apply only to metadata resolution requests.
     Parse,
-    /// Apply only to media download requests.
     Download,
-    /// Apply to both resolution and download requests.
     All,
 }
 
@@ -384,6 +379,246 @@ pub enum WeixinCmd {
     Status,
 }
 
+/// Pre-scans `args` for `--lang <LOCALE>` or `--lang=<LOCALE>` before full
+/// clap parsing so `.env` / SQLite locale resolution runs prior to `--help`.
+pub fn extract_cli_lang_arg<I>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        if text == "--" {
+            break;
+        }
+        if let Some(value) = text.strip_prefix("--lang=") {
+            return Some(value.to_owned());
+        }
+        if text == "--lang" {
+            return iter.next().and_then(|v| v.into_string().ok());
+        }
+    }
+    None
+}
+
+/// Builds a `clap::Command` with all headings, usage, commands, arguments, and
+/// options translated into the currently active `mogu` locale.
+pub fn localized_command() -> Command {
+    localized_command_for(mogu::current_locale())
+}
+
+pub fn localized_command_for(locale: mogu::Locale) -> Command {
+    let cmd = Cli::command();
+    localize_command(cmd, &[], locale)
+}
+
+fn localize_command(mut cmd: Command, path: &[&str], locale: mogu::Locale) -> Command {
+    let t = |key: &'static str| mogu::i18n::t_for(locale, key);
+    let is_root = path.is_empty();
+    let heading_commands = t("cli.help.heading_commands");
+    let heading_args = t("cli.help.heading_arguments");
+    let heading_options = t("cli.help.heading_options");
+    let usage_heading = t("cli.help.usage_heading");
+
+    if let Some(about) = command_about_for(path, locale) {
+        cmd = cmd.about(about);
+    }
+
+    let template = format!(
+        "{{before-help}}{{about-with-newline}}\n{usage_heading}: {{usage}}\n\n{{all-args}}{{after-help}}"
+    );
+    cmd = cmd
+        .help_template(template)
+        .subcommand_help_heading(heading_commands)
+        .disable_help_flag(true);
+
+    if is_root {
+        cmd = cmd
+            .override_usage(t("cli.help.root_usage"))
+            .disable_version_flag(true);
+    } else {
+        let usage = build_subcommand_usage(&cmd, path, locale);
+        cmd = cmd.override_usage(usage);
+    }
+
+    let arg_ids: Vec<(clap::Id, bool)> = cmd
+        .get_arguments()
+        .map(|arg| (arg.get_id().clone(), arg.is_positional()))
+        .collect();
+    for (id, is_positional) in arg_ids {
+        let id_str = id.as_str().to_owned();
+        let heading = if is_positional {
+            heading_args
+        } else {
+            heading_options
+        };
+        let help_text = arg_help_for(path, &id_str, locale);
+        let value_name = arg_value_name_for(path, &id_str, locale);
+        cmd = cmd.mut_arg(id, move |mut arg| {
+            arg = arg.help_heading(heading);
+            if let Some(text) = help_text {
+                arg = arg.help(text);
+            }
+            if let Some(vname) = value_name {
+                arg = arg.value_name(vname);
+            }
+            arg
+        });
+    }
+
+    cmd = cmd.arg(
+        Arg::new("help")
+            .short('h')
+            .long("help")
+            .action(ArgAction::Help)
+            .help(t("cli.help.opt_help"))
+            .help_heading(heading_options),
+    );
+    if is_root {
+        cmd = cmd.arg(
+            Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(ArgAction::Version)
+                .help(t("cli.help.opt_version"))
+                .help_heading(heading_options),
+        );
+    }
+
+    let sub_names: Vec<String> = cmd
+        .get_subcommands()
+        .map(|sub| sub.get_name().to_owned())
+        .collect();
+    let has_subs = !sub_names.is_empty();
+    for name in sub_names {
+        let mut child_path = path.to_vec();
+        child_path.push(&name);
+        cmd = cmd.mut_subcommand(&name, |sub| localize_command(sub, &child_path, locale));
+    }
+
+    if has_subs {
+        cmd.build();
+        if cmd.find_subcommand("help").is_some() {
+            cmd = cmd.mut_subcommand("help", |sub| sub.about(t("cli.help.cmd_help")));
+        }
+    }
+
+    cmd
+}
+
+fn build_subcommand_usage(cmd: &Command, path: &[&str], locale: mogu::Locale) -> String {
+    let t = |key: &'static str| mogu::i18n::t_for(locale, key);
+    let mut usage = format!("mogu {}", path.join(" "));
+    let opt_label = t("cli.help.usage_options");
+    usage.push_str(&format!(" [{opt_label}]"));
+    for arg in cmd.get_positionals() {
+        let id = arg.get_id().as_str();
+        let name = arg_value_name_for(path, id, locale)
+            .map(str::to_owned)
+            .or_else(|| {
+                arg.get_value_names()
+                    .and_then(|names| names.first())
+                    .map(|name| name.as_str().to_owned())
+            })
+            .unwrap_or_else(|| id.to_ascii_uppercase());
+        if arg.is_required_set() {
+            usage.push_str(&format!(" <{name}>"));
+        } else {
+            usage.push_str(&format!(" [{name}]"));
+        }
+    }
+    if cmd.has_subcommands() {
+        usage.push_str(&format!(" <{}>", t("cli.help.heading_commands")));
+    }
+    usage
+}
+
+fn command_about_for(path: &[&str], locale: mogu::Locale) -> Option<&'static str> {
+    let t = |key: &'static str| mogu::i18n::t_for(locale, key);
+    match path {
+        [] => Some(t("cli.help.about")),
+        ["resolve"] => Some(t("cli.help.cmd_resolve")),
+        ["download"] => Some(t("cli.help.cmd_download")),
+        ["clean-url"] => Some(t("cli.help.cmd_clean_url")),
+        ["platforms"] => Some(t("cli.help.cmd_platforms")),
+        ["doctor"] => Some(t("cli.help.cmd_doctor")),
+        ["auth"] => Some(t("cli.help.cmd_auth")),
+        ["auth", "login"] => Some(t("cli.help.cmd_auth_login")),
+        ["auth", "set"] => Some(t("cli.help.cmd_auth_set")),
+        ["auth", "logout"] => Some(t("cli.help.cmd_auth_logout")),
+        ["auth", "status"] => Some(t("cli.help.cmd_auth_status")),
+        ["set"] => Some(t("cli.help.cmd_set")),
+        ["set", "lang"] => Some(t("cli.help.cmd_set_lang")),
+        ["set", "proxy"] => Some(t("cli.help.cmd_set_proxy")),
+        ["set", "list"] => Some(t("cli.help.cmd_set_list")),
+        ["set", "show"] => Some(t("cli.help.cmd_set_show")),
+        ["completions"] => Some(t("cli.help.cmd_completions")),
+        ["bilibili"] => Some(t("cli.help.cmd_bilibili")),
+        ["bilibili", "login"] => Some(t("cli.help.cmd_bilibili_login")),
+        ["bilibili", "logout"] => Some(t("cli.help.cmd_bilibili_logout")),
+        ["bilibili", "status"] => Some(t("cli.help.cmd_bilibili_status")),
+        ["weixin"] => Some(t("cli.help.cmd_weixin")),
+        ["weixin", "login"] => Some(t("cli.help.cmd_weixin_login")),
+        ["weixin", "logout"] => Some(t("cli.help.cmd_weixin_logout")),
+        ["weixin", "status"] => Some(t("cli.help.cmd_weixin_status")),
+        _ => None,
+    }
+}
+
+fn arg_help_for(path: &[&str], arg_id: &str, locale: mogu::Locale) -> Option<&'static str> {
+    let t = |key: &'static str| mogu::i18n::t_for(locale, key);
+    match (path, arg_id) {
+        (_, "verbose") => Some(t("cli.help.arg_verbose")),
+        (_, "lang") => Some(t("cli.help.arg_lang")),
+        ([], "input") => Some(t("cli.help.arg_root_input")),
+        (_, "input") => Some(t("cli.help.arg_input")),
+        (["download"], "proxy") => Some(t("cli.help.arg_download_proxy")),
+        (["set", "proxy"], "proxy") => Some(t("cli.help.arg_set_proxy_url")),
+        (_, "proxy") => Some(t("cli.help.arg_proxy")),
+        (_, "parse_proxy") => Some(t("cli.help.arg_parse_proxy")),
+        (_, "cookie") => Some(t("cli.help.arg_cookie")),
+        (_, "json") => Some(t("cli.help.arg_json")),
+        (_, "pretty") => Some(t("cli.help.arg_pretty")),
+        (_, "compact") => Some(t("cli.help.arg_compact")),
+        (_, "output") => Some(t("cli.help.arg_output")),
+        (_, "prefer") => Some(t("cli.help.arg_prefer")),
+        (_, "source") => Some(t("cli.help.arg_source")),
+        (_, "first_only") => Some(t("cli.help.arg_first_only")),
+        (_, "force") => Some(t("cli.help.arg_force")),
+        (_, "save_metadata") => Some(t("cli.help.arg_save_metadata")),
+        (_, "connections") => Some(t("cli.help.arg_connections")),
+        (_, "concurrency") => Some(t("cli.help.arg_concurrency")),
+        (_, "quiet") => Some(t("cli.help.arg_quiet")),
+        (_, "no_progress") => Some(t("cli.help.arg_no_progress")),
+        (["platforms"], "check") => Some(t("cli.help.arg_platforms_check")),
+        (["auth", "status"], "platform") => Some(t("cli.help.arg_platform_opt")),
+        (_, "platform") => Some(t("cli.help.arg_platform")),
+        (_, "bridge") => Some(t("cli.help.arg_auth_bridge")),
+        (_, "bind") => Some(t("cli.help.arg_auth_bind")),
+        (["set", "lang"], "locale") => Some(t("cli.help.arg_set_lang_locale")),
+        (["set", "lang"], "clear") => Some(t("cli.help.arg_set_lang_clear")),
+        (["set", "proxy"], "target") => Some(t("cli.help.arg_set_proxy_for")),
+        (["set", "proxy"], "clear") => Some(t("cli.help.arg_set_proxy_clear")),
+        (["completions"], "shell") => Some(t("cli.help.arg_shell")),
+        _ => None,
+    }
+}
+
+fn arg_value_name_for(path: &[&str], arg_id: &str, locale: mogu::Locale) -> Option<&'static str> {
+    let t = |key: &'static str| mogu::i18n::t_for(locale, key);
+    match (path, arg_id) {
+        (_, "input") => Some(t("cli.help.val_input")),
+        (_, "lang") | (["set", "lang"], "locale") => Some(t("cli.help.val_locale")),
+        (_, "proxy") | (_, "parse_proxy") => Some(t("cli.help.val_proxy")),
+        (_, "output") => Some(t("cli.help.val_output")),
+        (_, "platform") => Some(t("cli.help.val_platform")),
+        (_, "bind") => Some(t("cli.help.val_bind")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use clap::{Parser, error::ErrorKind};
@@ -524,5 +759,50 @@ mod tests {
         let dbg = format!("{cli:?}");
         assert!(!dbg.contains("top_secret_cookie"));
         assert!(!dbg.contains("top_secret_pass"));
+    }
+
+    #[test]
+    fn localized_command_renders_chinese_help_and_usage() {
+        let mut cmd = super::localized_command_for(mogu::Locale::ZhCn);
+        let rendered = cmd.render_help().to_string();
+        assert!(rendered.contains("用法: mogu [选项] [输入] [命令]"));
+        assert!(rendered.contains("命令:"));
+        assert!(rendered.contains("选项:"));
+        assert!(rendered.contains("参数:"));
+        assert!(rendered.contains("显示帮助信息"));
+        assert!(rendered.contains("显示版本信息"));
+
+        let mut download = cmd
+            .find_subcommand_mut("download")
+            .expect("download subcommand")
+            .clone();
+        let dl_help = download.render_help().to_string();
+        assert!(dl_help.contains("用法: mogu download [选项] <输入>"));
+        assert!(!dl_help.contains("[OPTIONS]"));
+
+        let mut tw = super::localized_command_for(mogu::Locale::ZhTw);
+        assert!(
+            tw.render_help()
+                .to_string()
+                .contains("用法: mogu [選項] [輸入] [命令]")
+        );
+    }
+
+    #[test]
+    fn extract_cli_lang_arg_handles_both_forms_and_stops_at_double_dash() {
+        use std::ffi::OsString;
+        let args = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::extract_cli_lang_arg(args(&["mogu", "--lang", "zh-CN", "--help"])),
+            Some("zh-CN".to_owned())
+        );
+        assert_eq!(
+            super::extract_cli_lang_arg(args(&["mogu", "--lang=ja", "doctor"])),
+            Some("ja".to_owned())
+        );
+        assert_eq!(
+            super::extract_cli_lang_arg(args(&["mogu", "--", "--lang", "zh-CN"])),
+            None
+        );
     }
 }

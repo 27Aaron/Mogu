@@ -10,16 +10,16 @@ mod ui;
 
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser};
+use clap::FromArgMatches;
 
 use self::args::{AuthCmd, BilibiliCmd, Cli, Commands, SetCmd, WeixinCmd};
 use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
 
 fn main() -> ExitCode {
     reset_sigpipe_to_default();
-    let cli = Cli::parse();
+    let early_lang = args::extract_cli_lang_arg(std::env::args_os());
     // Apply an early locale before loading `.env` so startup errors are localized.
-    if let Some(raw) = cli.lang.as_deref()
+    if let Some(raw) = early_lang.as_deref()
         && let Some(locale) = mogu::Locale::parse(raw)
     {
         mogu::set_locale(locale);
@@ -30,13 +30,18 @@ fn main() -> ExitCode {
         ui::err(mogu::t("cli.action.error"), error.to_string());
         return ExitCode::FAILURE;
     }
-    match config::resolve_initial_locale(cli.lang.as_deref()) {
+    match config::resolve_initial_locale(early_lang.as_deref()) {
         Ok(locale) => mogu::set_locale(locale),
         Err(error) => {
             ui::err(mogu::t("cli.action.error"), error.to_string());
             return ExitCode::FAILURE;
         }
     }
+    let matches = args::localized_command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
     init_tracing(cli.verbose);
 
     if cli.command.is_some() && cli.input.is_some() {
@@ -59,7 +64,7 @@ fn main() -> ExitCode {
                 compact: cli.compact,
             },
             None => {
-                let _ = Cli::command().print_help();
+                let _ = args::localized_command().print_help();
                 println!();
                 return ExitCode::SUCCESS;
             }
