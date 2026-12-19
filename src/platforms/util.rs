@@ -204,6 +204,33 @@ pub(crate) fn normalize_whitespace(raw: &str) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
+/// Verifies that `url`'s own host matches one of `allowed_suffixes` (exact or
+/// subdomain) so `resolve_url(&Url)` cannot scrape an embedded platform URL out
+/// of an unrelated host's query string.
+pub(crate) fn ensure_direct_url_host(url: &Url, allowed_suffixes: &[&str]) -> Result<()> {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::UnsupportedUrl);
+    }
+    let host = url
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .ok_or(Error::UnsupportedUrl)?;
+    let matched = allowed_suffixes.iter().any(|suffix| {
+        host == *suffix
+            || host
+                .strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    });
+    if matched {
+        Ok(())
+    } else {
+        Err(Error::UnsupportedUrl)
+    }
+}
+
 /// Prefixes `https://` unless the candidate already carries an HTTP(S) scheme.
 pub(crate) fn with_default_scheme(candidate: &str) -> String {
     if candidate

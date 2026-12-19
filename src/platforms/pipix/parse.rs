@@ -179,11 +179,12 @@ fn collect_images(downloads: &[Value], base: &Url) -> Vec<MediaSource> {
 }
 
 fn extract_render_data(html: &str) -> Result<String> {
+    static RENDER_DATA_SELECTOR: std::sync::LazyLock<Selector> = std::sync::LazyLock::new(|| {
+        Selector::parse("script#RENDER_DATA").expect("constant Pipix selector must compile")
+    });
     let document = Html::parse_document(html);
-    let selector =
-        Selector::parse("script#RENDER_DATA").expect("constant Pipix selector must compile");
     let script = document
-        .select(&selector)
+        .select(&RENDER_DATA_SELECTOR)
         .next()
         .ok_or(Error::UpstreamChanged)?;
     let payload = script.text().collect::<String>();

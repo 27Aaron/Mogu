@@ -1,6 +1,6 @@
 //! Map Coolapk post HTML into normalized posts.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use htmd::{
     HtmlToMarkdown,
@@ -29,6 +29,17 @@ const MESSAGE_IMAGE_CLASS: &str = "message-image";
 /// measured 720×1280), so known suffixes are resolved back to the original.
 const DERIVATIVE_SUFFIXES: [&str; 4] = [".m.jpg", ".s.jpg", ".m.webp", ".s.webp"];
 
+static MESSAGE_TITLE_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".message-title").expect("constant Coolapk selector"));
+static FEED_ARTICLE_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".feed-article-message").expect("constant Coolapk selector"));
+static FEED_MESSAGE_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".feed-message").expect("constant Coolapk selector"));
+static IMAGE_GROUP_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".message-image-group").expect("constant Coolapk selector"));
+static IMG_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("img").expect("constant Coolapk image selector"));
+
 pub(super) fn build_post(
     html: &str,
     canonical_url: Url,
@@ -38,8 +49,8 @@ pub(super) fn build_post(
     let document = Html::parse_document(html);
 
     // Article-style posts carry a title and a dedicated article body.
-    if let Some(title) = element_text(&document, ".message-title") {
-        let Some(container) = select_first(&document, ".feed-article-message") else {
+    if let Some(title) = element_text(&document, &MESSAGE_TITLE_SELECTOR) {
+        let Some(container) = document.select(&FEED_ARTICLE_SELECTOR).next() else {
             return Err(missing_content_error(has_access_params));
         };
         let (content, images) = markdown_body(container, &canonical_url, true)?;
@@ -47,8 +58,8 @@ pub(super) fn build_post(
     }
 
     // Short posts have a feed message and a separate image group.
-    let feed = select_first(&document, ".feed-message");
-    let image_group = select_first(&document, ".message-image-group");
+    let feed = document.select(&FEED_MESSAGE_SELECTOR).next();
+    let image_group = document.select(&IMAGE_GROUP_SELECTOR).next();
     if feed.is_none() && image_group.is_none() {
         return Err(missing_content_error(has_access_params));
     }
@@ -135,13 +146,8 @@ fn finish_post(
     Ok(post.with_content(content))
 }
 
-fn select_first<'a>(document: &'a Html, selector: &str) -> Option<ElementRef<'a>> {
-    let selector = Selector::parse(selector).expect("constant Coolapk selector must compile");
-    document.select(&selector).next()
-}
-
-fn element_text(document: &Html, selector: &str) -> Option<String> {
-    select_first(document, selector).and_then(|element| {
+fn element_text(document: &Html, selector: &Selector) -> Option<String> {
+    document.select(selector).next().and_then(|element| {
         let text = element.text().collect::<String>();
         normalize_whitespace(&text)
     })
@@ -217,9 +223,8 @@ fn has_message_image_class(element: &Element<'_>) -> bool {
 
 /// Collects images from the short-post image group in document order.
 fn collect_images(container: ElementRef<'_>, base_url: &Url) -> Vec<Url> {
-    let selector = Selector::parse("img").expect("constant Coolapk image selector must compile");
     let mut images = Vec::<Url>::new();
-    for element in container.select(&selector) {
+    for element in container.select(&IMG_SELECTOR) {
         let url = ["data-src", "src"].into_iter().find_map(|attribute| {
             element
                 .value()

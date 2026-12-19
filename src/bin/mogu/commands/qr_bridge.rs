@@ -34,7 +34,7 @@ where
     let bind_addr = resolve_bind_addr(bind_override)?;
     let listener = TcpListener::bind(bind_addr)
         .await
-        .map_err(|error| Error::Terminal(format!("無法啟動本機掃碼橋接服務：{error}")))?;
+        .map_err(|error| Error::Terminal(format!("無法啟動本機 QR Code 橋接服務：{error}")))?;
     let local_addr = listener
         .local_addr()
         .map_err(|error| Error::Terminal(format!("無法取得本機監聽位址：{error}")))?;
@@ -44,7 +44,7 @@ where
 
     qr::print_qr_or_url(&url);
     ui::note(format!(
-        "請用手機掃描二維碼（或於同一區域網路瀏覽器開啟：{url}）"
+        "請用手機掃描 QR Code（或於同一區域網路瀏覽器開啟：{url}）"
     ));
     ui::note(spec.cookie_guide);
     ui::note("此服務僅在本機區域網路暫時開啟 180 秒，提交成功後會立即自動關閉…");
@@ -95,7 +95,7 @@ where
                 let (stream, _) = match accept {
                     Ok(Ok(pair)) => pair,
                     Ok(Err(error)) => {
-                        break Err(Error::Terminal(format!("本機掃碼橋接連線錯誤：{error}")));
+                        break Err(Error::Terminal(format!("本機 QR Code 橋接連線錯誤：{error}")));
                     }
                     Err(_) => break Err(Error::Expired),
                 };

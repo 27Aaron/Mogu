@@ -66,6 +66,7 @@ impl YouTubeResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["youtube.com", "youtu.be"])?;
         let url = extract_share_url(url.as_str())?;
         // Leave a small grace window beyond `metadata_timeout` so `ytdlp::fetch_info`
         // can cleanly SIGTERM/SIGKILL its process group before cancellation.

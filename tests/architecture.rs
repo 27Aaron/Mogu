@@ -131,14 +131,33 @@ fn live_integration_tests_are_ignored() {
         let lines: Vec<&str> = source.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
             if line.trim().starts_with("#[tokio::test") {
-                let prev = idx
-                    .checked_sub(1)
-                    .and_then(|i| lines.get(i))
-                    .copied()
-                    .unwrap_or("");
-                let next = lines.get(idx + 1).copied().unwrap_or("");
-                let ignored =
-                    prev.trim().starts_with("#[ignore") || next.trim().starts_with("#[ignore");
+                // Scan all contiguous attribute lines around `#[tokio::test]` so
+                // intervening attributes like `#[allow(...)]` do not hide `#[ignore]`.
+                let mut ignored = false;
+                let mut back = idx;
+                while back > 0 {
+                    back -= 1;
+                    let t = lines[back].trim();
+                    if t.starts_with("#[ignore") {
+                        ignored = true;
+                        break;
+                    }
+                    if !t.starts_with("#[") && !t.is_empty() && !t.starts_with("//") {
+                        break;
+                    }
+                }
+                let mut fwd = idx + 1;
+                while !ignored && fwd < lines.len() {
+                    let t = lines[fwd].trim();
+                    if t.starts_with("#[ignore") {
+                        ignored = true;
+                        break;
+                    }
+                    if !t.starts_with("#[") && !t.is_empty() && !t.starts_with("//") {
+                        break;
+                    }
+                    fwd += 1;
+                }
                 assert!(
                     ignored,
                     "{}:{} async live test must be marked #[ignore]",
@@ -186,6 +205,49 @@ fn extract_readme_platform_ids(markdown: &str) -> Vec<&str> {
 fn model_does_not_depend_on_higher_layers() {
     assert_no_source_contains("src/model.rs", "crate::media");
     assert_no_source_contains("src/model.rs", "crate::platforms");
+}
+
+#[test]
+fn platform_htmd_usage_is_guarded_by_dom_bounds() {
+    for path in rust_sources("src/platforms") {
+        if path.file_name().and_then(|n| n.to_str()) == Some("util.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        if source.contains("htmd::") || source.contains("HtmlToMarkdown") {
+            assert!(
+                source.contains("ensure_html_bounded") || source.contains("convert_html_bounded"),
+                "{} uses htmd without ensure_html_bounded/convert_html_bounded",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn platform_resolvers_do_not_derive_debug() {
+    for path in rust_sources("src/platforms") {
+        if path.file_name().and_then(|n| n.to_str()) != Some("resolver.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if line.trim().starts_with("pub struct ") && line.contains("Resolver") {
+                let prev = idx
+                    .checked_sub(1)
+                    .and_then(|i| lines.get(i))
+                    .copied()
+                    .unwrap_or("");
+                assert!(
+                    !(prev.contains("#[derive(") && prev.contains("Debug")),
+                    "{}:{} must implement redacting Debug manually instead of #[derive(Debug)]",
+                    path.display(),
+                    idx + 1
+                );
+            }
+        }
+    }
 }
 
 fn assert_no_source_contains(target: &str, needle: &str) {

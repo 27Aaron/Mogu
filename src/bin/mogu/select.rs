@@ -499,7 +499,7 @@ impl RawMode {
     fn enter() -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "終端機原始模式尚未支援此平臺",
+            "終端機原始模式尚未支援此平台",
         ))
     }
 }

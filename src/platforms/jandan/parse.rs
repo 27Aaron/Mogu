@@ -1,6 +1,6 @@
 //! Map Jandan post HTML into normalized posts.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use htmd::{
     HtmlToMarkdown,
@@ -80,16 +80,18 @@ pub(super) fn build_post(html: &str, canonical_url: Url, post_id: String) -> Res
     Ok(post.with_content(content))
 }
 
+static POST_CONTENT_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse(".post-content").expect("constant content selector"));
+static HEADING_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("h1").expect("constant heading selector"));
+
 fn find_content_container(document: &Html) -> Option<ElementRef<'_>> {
-    let selector =
-        Selector::parse(".post-content").expect("constant content selector must compile");
-    document.select(&selector).next()
+    document.select(&POST_CONTENT_SELECTOR).next()
 }
 
 fn article_title(document: &Html, container: ElementRef<'_>) -> Option<String> {
-    let heading_selector = Selector::parse("h1").expect("constant heading selector must compile");
     let heading = document
-        .select(&heading_selector)
+        .select(&HEADING_SELECTOR)
         .next()
         .and_then(|element| {
             let text = element.text().collect::<String>();

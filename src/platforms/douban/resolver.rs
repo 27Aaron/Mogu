@@ -85,6 +85,7 @@ impl DoubanResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["douban.com", "douc.cc"])?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(self.timeout, self.resolve_normalized(&url), "豆瓣解析逾時").await
     }

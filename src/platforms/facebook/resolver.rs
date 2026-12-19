@@ -49,6 +49,7 @@ impl FacebookResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["facebook.com", "fb.watch"])?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
             self.timeout.saturating_add(Duration::from_secs(5)),

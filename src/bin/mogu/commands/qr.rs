@@ -19,9 +19,9 @@ pub(super) fn print_qr_payload(payload: &QrPayload, fallback_url: Option<&str>) 
                 QrPayload::Url(url) => Some(url.as_str()),
                 _ => None,
             }) {
-                ui::note(format!("終端機無法繪製二維碼，請直接開啟連結：{url}"));
+                ui::note(format!("終端機無法繪製 QR Code，請直接開啟連結：{url}"));
             } else {
-                ui::note("終端機無法繪製二維碼圖片");
+                ui::note("終端機無法繪製 QR Code 圖片");
             }
         }
     }

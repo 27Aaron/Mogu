@@ -10,7 +10,7 @@ mod ui;
 
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 use self::args::{AuthCmd, BilibiliCmd, Cli, Commands, SetCmd, WeixinCmd};
 use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
@@ -91,13 +91,20 @@ async fn run_cli(cli: Cli) -> mogu::Result<()> {
     }
     let command = match cli.command {
         Some(command) => command,
-        None => Commands::Resolve {
-            input: cli.input.unwrap_or_default(),
-            proxy: cli.proxy,
-            cookie: cli.cookie,
-            json: cli.json,
-            pretty: cli.pretty,
-            compact: cli.compact,
+        None => match cli.input {
+            Some(input) => Commands::Resolve {
+                input,
+                proxy: cli.proxy,
+                cookie: cli.cookie,
+                json: cli.json,
+                pretty: cli.pretty,
+                compact: cli.compact,
+            },
+            None => {
+                let _ = Cli::command().print_help();
+                println!();
+                return Ok(());
+            }
         },
     };
     match command {
@@ -165,7 +172,7 @@ async fn run_cli(cli: Cli) -> mogu::Result<()> {
         }
         Commands::CleanUrl { input, json } => commands::clean_url(&input, json),
         Commands::Platforms { check } => commands::platforms(check),
-        Commands::Doctor => commands::doctor(),
+        Commands::Doctor => commands::doctor().await,
         Commands::Auth { command } => match command {
             AuthCmd::Login {
                 platform,

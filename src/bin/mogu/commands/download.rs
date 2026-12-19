@@ -61,7 +61,7 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
     }
     let kit = build_kit_for_input(input, opts.proxy.as_deref(), opts.cookie.as_deref())?;
     let spinner = if ui::interactive(opts.json) {
-        Some(Spinner::start("Resolving…"))
+        Some(Spinner::start("解析中…"))
     } else {
         None
     };
@@ -70,7 +70,7 @@ pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {
         Ok(post) => post,
         Err(error) => {
             if let Some(spinner) = spinner {
-                spinner.finish_err("Failed", "resolve").await;
+                spinner.finish_err("失敗", "解析失敗").await;
             }
             return Err(error);
         }
@@ -104,7 +104,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
     let show_progress = human && !opts.no_progress;
 
     let resolve_spin = if show_progress {
-        Some(Spinner::start("Resolving…"))
+        Some(Spinner::start("解析中…"))
     } else {
         None
     };
@@ -112,7 +112,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
         Ok(post) => post,
         Err(error) => {
             if let Some(spinner) = resolve_spin {
-                spinner.finish_err("Failed", "resolve").await;
+                spinner.finish_err("失敗", "解析失敗").await;
             }
             return Err(error);
         }
@@ -167,8 +167,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
             match indices {
                 Some(idxs) => idxs,
                 None => {
-                    ui::err("Cancelled", "未選擇任何源");
-                    return Ok(());
+                    return Err(mogu::Error::Terminal("已取消：未選擇任何來源".into()));
                 }
             }
         } else {
@@ -179,13 +178,12 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
             match select::pick_one(&table.rows, default, header)? {
                 Some(idx) => vec![idx],
                 None => {
-                    ui::err("Cancelled", "未選擇任何源");
-                    return Ok(());
+                    return Err(mogu::Error::Terminal("已取消：未選擇任何來源".into()));
                 }
             }
         };
         ui::ok(
-            "Selected",
+            "已選擇",
             format!(
                 "{} 個來源  ·  {}",
                 picked.len(),
@@ -225,6 +223,7 @@ pub async fn download(input: &str, opts: DownloadCmdOptions) -> Result<()> {
         human,
         show_progress,
         opts.quiet,
+        opts.force,
         opts.save_metadata,
         &post,
         &downloader,
@@ -361,6 +360,7 @@ async fn download_units(
     human: bool,
     show_progress: bool,
     quiet: bool,
+    force: bool,
     save_metadata: bool,
     post: &ResolvedPost,
     downloader: &MediaDownloader,
@@ -374,9 +374,9 @@ async fn download_units(
     let total_files = units.len();
     let download_spin = if show_progress {
         let initial = if total_files == 1 {
-            "Downloading…".to_owned()
+            "下載中…".to_owned()
         } else {
-            format!("Downloading  1/{total_files}…")
+            format!("下載中  1/{total_files}…")
         };
         Some(Spinner::start(initial))
     } else {
@@ -455,8 +455,15 @@ async fn download_units(
                         ytdlp_cfg =
                             ytdlp_cfg.with_cookie_header(external_cookie.as_deref(), domain);
                     }
+                    let mut extra_args = Vec::new();
                     if platform == PlatformId::Youtube {
-                        ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
+                        extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
+                    }
+                    if force {
+                        extra_args.push("--force-overwrites");
+                    }
+                    if !extra_args.is_empty() {
+                        ytdlp_cfg = ytdlp_cfg.with_extra_args(extra_args);
                     }
                     let result = ytdlp::download_media(
                         &external_src.url,
@@ -482,7 +489,7 @@ async fn download_units(
                 };
                 let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(label) = &label {
-                    label.set(format!("Downloading  {done}/{total_files}…"));
+                    label.set(format!("下載中  {done}/{total_files}…"));
                 }
                 Ok::<(usize, SavedUnit), mogu::Error>((file_index, saved))
             });
@@ -517,7 +524,7 @@ async fn download_units(
         }
         if let Some(error) = first_error {
             if let Some(spinner) = download_spin {
-                spinner.finish_err("Failed", "download").await;
+                spinner.finish_err("失敗", "下載失敗").await;
             }
             for item in ordered.into_iter().flatten() {
                 item.cleanup().await;
@@ -530,9 +537,9 @@ async fn download_units(
         for (file_index, (sequence, sources)) in units.iter().enumerate() {
             let file_no = file_index + 1;
             let label_prefix = if total_files == 1 {
-                "Downloading…".to_owned()
+                "下載中…".to_owned()
             } else {
-                format!("Downloading  {file_no}/{total_files}")
+                format!("下載中  {file_no}/{total_files}")
             };
             let label = download_spin.as_ref().map(|spinner| {
                 let label = spinner.label();
@@ -556,8 +563,15 @@ async fn download_units(
                 if let Some(domain) = external_cookie_domain(post.platform, &external_src.url) {
                     ytdlp_cfg = ytdlp_cfg.with_cookie_header(external_cookie, domain);
                 }
+                let mut extra_args = Vec::new();
                 if post.platform == PlatformId::Youtube {
-                    ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
+                    extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
+                }
+                if force {
+                    extra_args.push("--force-overwrites");
+                }
+                if !extra_args.is_empty() {
+                    ytdlp_cfg = ytdlp_cfg.with_extra_args(extra_args);
                 }
                 let result = ytdlp::download_media(
                     &external_src.url,
@@ -585,7 +599,7 @@ async fn download_units(
                     }
                     Err(error) => {
                         if let Some(spinner) = download_spin {
-                            spinner.finish_err("Failed", "download").await;
+                            spinner.finish_err("失敗", "下載失敗").await;
                         }
                         for item in saved_items {
                             item.cleanup().await;
@@ -616,7 +630,7 @@ async fn download_units(
                 Ok(media) => media,
                 Err(error) => {
                     if let Some(spinner) = download_spin {
-                        spinner.finish_err("Failed", "download").await;
+                        spinner.finish_err("失敗", "下載失敗").await;
                     }
                     for item in saved_items {
                         item.cleanup().await;
@@ -636,7 +650,7 @@ async fn download_units(
 
     if human {
         let (action, detail) = if let [(path, bytes, skipped)] = paths.as_slice() {
-            let action = if *skipped { "Already saved" } else { "Saved" };
+            let action = if *skipped { "已存在" } else { "已儲存" };
             (
                 action,
                 format!("{}  ·  {}", path.display(), ui::format_bytes(*bytes)),
@@ -648,14 +662,14 @@ async fn download_units(
                 .fold(0_u64, |total, (_, bytes, _)| total.saturating_add(*bytes));
             if skipped == paths.len() {
                 (
-                    "Already saved",
-                    format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
+                    "已存在",
+                    format!("共 {} 個檔案  ·  {}", paths.len(), ui::format_bytes(total)),
                 )
             } else if skipped > 0 {
                 (
-                    "Saved",
+                    "已儲存",
                     format!(
-                        "{} files ({} present)  ·  {}",
+                        "共 {} 個檔案（{} 個已存在）  ·  {}",
                         paths.len(),
                         skipped,
                         ui::format_bytes(total)
@@ -663,8 +677,8 @@ async fn download_units(
                 )
             } else {
                 (
-                    "Saved",
-                    format!("{} files  ·  {}", paths.len(), ui::format_bytes(total)),
+                    "已儲存",
+                    format!("共 {} 個檔案  ·  {}", paths.len(), ui::format_bytes(total)),
                 )
             }
         };

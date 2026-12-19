@@ -16,7 +16,10 @@ pub fn print_post_summary(post: &ResolvedPost) {
         ui::sub(source.url.as_str());
     }
     if total > 1 {
-        ui::ok("hint", "download --source N  or  --prefer smallest");
+        ui::ok(
+            "提示",
+            "可使用 download --source N 或 --prefer smallest 指定來源",
+        );
     }
 }
 
@@ -28,7 +31,11 @@ pub async fn stream_post_summary(post: &ResolvedPost) {
         ui::reveal_sub(source.url.as_str()).await;
     }
     if post.media_sources().count() > 1 {
-        ui::reveal_ok("hint", "download --source N  or  --prefer smallest").await;
+        ui::reveal_ok(
+            "提示",
+            "可使用 download --source N 或 --prefer smallest 指定來源",
+        )
+        .await;
     }
 }
 

@@ -1,11 +1,10 @@
-use std::{io, process::Command, time::Duration};
+use std::{io, time::Duration};
 
 use clap::CommandFactory;
 use clap_complete::Shell;
 use mogu::{
     CookieCredential, CredentialStatus, Error, PLATFORM_AUTH_SPECS, PlatformId, QrLoginMode,
-    Result, assess_cookie_for_platform, platform_auth_spec,
-    weixin_channels::{self, WeixinChannelsCredentialStatus},
+    Result, assess_cookie_for_platform, platform_auth_spec, weixin_channels,
 };
 
 use crate::{
@@ -30,30 +29,30 @@ pub fn platforms(check: bool) -> Result<()> {
         .bilibili()
         .is_some_and(|b| b.credential_status() == CredentialStatus::Absent)
     {
-        ui::note("optional: BILIBILI_COOKIE or `mogu auth login bilibili` for higher quality");
+        ui::note("選用：設定 BILIBILI_COOKIE 或執行 `mogu auth login bilibili` 以取得更高畫質");
     }
     if kit.weixin_channels().is_none() {
-        ui::note("set YUANBAO_COOKIE or run: mogu auth login weixin_channels");
+        ui::note("請設定 YUANBAO_COOKIE 或執行 `mogu auth login weixin_channels`");
     }
     if check {
-        print_health(&kit);
+        print_health()?;
     }
     Ok(())
 }
 
-pub fn doctor() -> Result<()> {
+pub async fn doctor() -> Result<()> {
     let kit = build_kit()?;
-    println!("mogu doctor");
-    println!("platforms: {}", kit.platforms().len());
+    println!("mogu 系統診斷");
+    println!("已註冊平台：{}", kit.platforms().len());
     for platform in kit.platforms() {
         ui::platform_row(
             platform.platform_id().as_str(),
             platform.display_name(),
-            "registered",
+            "已註冊",
         );
     }
-    print_health(&kit);
-    print_external_tools();
+    print_health()?;
+    print_external_tools().await;
     Ok(())
 }
 
@@ -91,7 +90,7 @@ pub async fn auth_login(platform_raw: &str, force_bridge: bool, bind: Option<&st
     }
 
     ui::note(format!(
-        "啟動 {} 本機一次性掃碼橋接登入…",
+        "啟動 {} 本機一次性 QR Code 橋接登入…",
         platform.display_name()
     ));
     let _cookie = qr_bridge::run_local_qr_bridge(spec, bind, move |credential| {
@@ -161,8 +160,8 @@ fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
     };
     let cookie = config::load_platform_cookie(platform)?;
     let mode_label = match spec.qr_mode {
-        QrLoginMode::Native => "原生掃碼",
-        QrLoginMode::BridgeOnly => "本機掃碼橋接",
+        QrLoginMode::Native => "原生 QR Code 登入",
+        QrLoginMode::BridgeOnly => "本機 QR Code 橋接",
     };
     match assess_cookie_for_platform(platform, cookie.as_deref()) {
         CredentialStatus::Present => ui::ok(
@@ -334,72 +333,39 @@ fn parse_platform_id(raw: &str) -> Result<PlatformId> {
     })
 }
 
-fn print_external_tools() {
+async fn print_external_tools() {
     for (tool, flag) in [
         ("ffprobe", "-version"),
         ("ffmpeg", "-version"),
         ("yt-dlp", "--version"),
     ] {
-        match Command::new(tool).arg(flag).output() {
-            Ok(output) if output.status.success() => {
+        let mut cmd = tokio::process::Command::new(tool);
+        cmd.arg(flag).kill_on_drop(true);
+        match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+            Ok(Ok(output)) if output.status.success() => {
                 let first_line = String::from_utf8_lossy(&output.stdout)
                     .lines()
                     .next()
-                    .unwrap_or("available")
+                    .unwrap_or("可用")
                     .trim()
                     .to_owned();
                 ui::ok(tool, first_line);
             }
+            Err(_) => {
+                ui::note(format!("{tool} 版本檢查逾時"));
+            }
             _ => {
-                ui::note(format!("{tool} not found in PATH"));
+                ui::note(format!("在 PATH 中找不到 {tool}"));
             }
         }
     }
 }
 
-fn print_health(kit: &mogu::Mogu) {
-    match kit.bilibili() {
-        None => ui::note("bilibili disabled"),
-        Some(bilibili) => match bilibili.credential_status() {
-            CredentialStatus::Present => {
-                ui::ok(
-                    "bilibili",
-                    "cookie present (shape ok; not network-verified)",
-                );
-            }
-            CredentialStatus::Incomplete => {
-                ui::err("bilibili", "cookie incomplete (missing SESSDATA)");
-            }
-            CredentialStatus::Absent => {
-                ui::note("bilibili anonymous (set BILIBILI_COOKIE or run: mogu bilibili login)");
-            }
-        },
+fn print_health() -> Result<()> {
+    for spec in PLATFORM_AUTH_SPECS {
+        print_platform_auth_status(spec.platform)?;
     }
-    if kit.douyin().is_some() {
-        ui::ok("douyin", "mobile signed API");
-    } else {
-        ui::note("douyin disabled");
-    }
-    match kit.weixin_channels() {
-        None => ui::note("weixin_channels disabled (no YUANBAO_COOKIE; run: mogu weixin login)"),
-        Some(channels) => match channels.credential_status() {
-            WeixinChannelsCredentialStatus::Present => {
-                ui::ok(
-                    "weixin_channels",
-                    "cookie present (shape ok; not network-verified)",
-                );
-            }
-            WeixinChannelsCredentialStatus::Incomplete => {
-                ui::err(
-                    "weixin_channels",
-                    "cookie incomplete (missing hy_user/token markers)",
-                );
-            }
-            WeixinChannelsCredentialStatus::Absent => {
-                ui::note("weixin_channels cookie empty");
-            }
-        },
-    }
+    Ok(())
 }
 
 /// Runs Weixin QR login and saves `YUANBAO_COOKIE`.
@@ -410,12 +376,12 @@ pub async fn weixin_login() -> Result<()> {
         .as_deref()
         .map(mogu::validate_proxy_url)
         .transpose()?;
-    ui::note("requesting Yuanbao Weixin QR login…");
+    ui::note("正在請求元寶微信 QR Code 登入…");
     let session = weixin_channels::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
     qr::print_yuanbao_qr(&session);
 
-    ui::note("open Weixin → scan → confirm");
-    ui::note("waiting for scan (timeout 180s)…");
+    ui::note("請開啟微信 → 掃描 QR Code → 確認登入");
+    ui::note("等待掃描（逾時 180 秒）…");
     let cookie = weixin_channels::wait_web_qr_login(
         &session,
         Duration::from_secs(1),
@@ -425,48 +391,25 @@ pub async fn weixin_login() -> Result<()> {
     config::save_yuanbao_cookie(cookie.as_str())?;
     let path = config::env_local_path();
     ui::ok(
-        "login",
-        format!("saved YUANBAO_COOKIE to {}", path.display()),
+        "登入",
+        format!("已儲存 YUANBAO_COOKIE 至 {}", path.display()),
     );
-    ui::note("next `mogu` in this dir loads .env.local automatically");
+    ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");
     Ok(())
 }
 
 pub fn weixin_logout() -> Result<()> {
     let removed = config::clear_yuanbao_cookie()?;
     if removed {
-        ui::ok("logout", "removed YUANBAO_COOKIE from .env.local");
+        ui::ok("登出", "已從 .env.local 移除 YUANBAO_COOKIE");
     } else {
-        ui::note("no YUANBAO_COOKIE entry in .env.local");
+        ui::note(".env.local 中沒有 YUANBAO_COOKIE");
     }
     Ok(())
 }
 
 pub fn weixin_status() -> Result<()> {
-    let kit = build_kit()?;
-    match kit.weixin_channels() {
-        None => {
-            ui::note("weixin_channels disabled — set YUANBAO_COOKIE or run: mogu weixin login");
-        }
-        Some(channels) => match channels.credential_status() {
-            CredentialStatus::Present => {
-                ui::ok(
-                    "weixin_channels",
-                    "logged in (hy_user/token present; not network-verified)",
-                );
-            }
-            CredentialStatus::Incomplete => {
-                ui::err(
-                    "weixin_channels",
-                    "YUANBAO_COOKIE set but missing hy_user/token markers",
-                );
-            }
-            CredentialStatus::Absent => {
-                ui::note("weixin_channels cookie empty");
-            }
-        },
-    }
-    Ok(())
+    print_platform_auth_status(PlatformId::WeixinChannels)
 }
 
 /// Runs Bilibili QR login and saves `BILIBILI_COOKIE`.
@@ -477,13 +420,13 @@ pub async fn bilibili_login() -> Result<()> {
         .as_deref()
         .map(mogu::validate_proxy_url)
         .transpose()?;
-    ui::note("requesting Bilibili QR login…");
+    ui::note("正在請求嗶哩嗶哩 QR Code 登入…");
     let session = mogu::bilibili::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
 
     qr::print_qr_or_url(&session.url);
 
-    ui::note("open the Bilibili app → scan → confirm");
-    ui::note("waiting for scan (timeout 180s)…");
+    ui::note("請開啟嗶哩嗶哩 App → 掃描 QR Code → 確認登入");
+    ui::note("等待掃描（逾時 180 秒）…");
 
     let cookie = mogu::bilibili::wait_web_qr_login_with_proxy(
         &session.qrcode_key,
@@ -496,41 +439,23 @@ pub async fn bilibili_login() -> Result<()> {
     config::save_bilibili_cookie(cookie.as_str())?;
     let path = config::env_local_path();
     ui::ok(
-        "login",
-        format!("saved BILIBILI_COOKIE to {}", path.display()),
+        "登入",
+        format!("已儲存 BILIBILI_COOKIE 至 {}", path.display()),
     );
-    ui::note("reload shell env if needed; next `mogu` in this dir loads .env.local automatically");
+    ui::note("下次於此目錄執行 `mogu` 會自動載入 .env.local");
     Ok(())
 }
 
 pub fn bilibili_logout() -> Result<()> {
     let removed = config::clear_bilibili_cookie()?;
     if removed {
-        ui::ok("logout", "removed BILIBILI_COOKIE from .env.local");
+        ui::ok("登出", "已從 .env.local 移除 BILIBILI_COOKIE");
     } else {
-        ui::note("no BILIBILI_COOKIE entry in .env.local");
+        ui::note(".env.local 中沒有 BILIBILI_COOKIE");
     }
     Ok(())
 }
 
 pub fn bilibili_status() -> Result<()> {
-    let kit = build_kit()?;
-    match kit.bilibili() {
-        None => ui::note("bilibili not registered"),
-        Some(bilibili) => match bilibili.credential_status() {
-            CredentialStatus::Present => {
-                ui::ok(
-                    "bilibili",
-                    "logged in (SESSDATA present; not network-verified)",
-                );
-            }
-            CredentialStatus::Incomplete => {
-                ui::err("bilibili", "BILIBILI_COOKIE set but missing SESSDATA");
-            }
-            CredentialStatus::Absent => {
-                ui::note("bilibili anonymous — set BILIBILI_COOKIE or run: mogu bilibili login");
-            }
-        },
-    }
-    Ok(())
+    print_platform_auth_status(PlatformId::Bilibili)
 }
