@@ -115,9 +115,10 @@ pub(super) fn parse_graphql_post(
             cover_url,
             images,
         )?
-    } else if items.len() == 1
-        && let MediaItem::Video { primary, fallbacks } = items.remove(0)
-    {
+    } else if items.len() == 1 && matches!(items.first(), Some(MediaItem::Video { .. })) {
+        let MediaItem::Video { primary, fallbacks } = items.remove(0) else {
+            unreachable!("checked first item is MediaItem::Video");
+        };
         ResolvedPost::new_video(
             PlatformId::Threads,
             shortcode,

@@ -141,9 +141,11 @@ pub(super) fn parse_tweet_graphql(
             cover_url,
             images,
         )?
-    } else if media_items.len() == 1
-        && let MediaItem::Video { primary, fallbacks } = media_items.remove(0)
+    } else if media_items.len() == 1 && matches!(media_items.first(), Some(MediaItem::Video { .. }))
     {
+        let MediaItem::Video { primary, fallbacks } = media_items.remove(0) else {
+            unreachable!("checked first item is MediaItem::Video");
+        };
         ResolvedPost::new_video(
             PlatformId::Twitter,
             tweet_id,

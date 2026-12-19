@@ -93,9 +93,10 @@ pub(super) fn build_topic_post(topic_id: &str, data: &Value) -> Result<ResolvedP
             cover_url,
             images,
         )?
-    } else if media.len() == 1
-        && let MediaItem::Video { primary, fallbacks } = media.remove(0)
-    {
+    } else if media.len() == 1 && matches!(media.first(), Some(MediaItem::Video { .. })) {
+        let MediaItem::Video { primary, fallbacks } = media.remove(0) else {
+            unreachable!("checked first item is MediaItem::Video");
+        };
         ResolvedPost::new_video(
             PlatformId::Douban,
             topic_id,

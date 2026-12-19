@@ -94,3 +94,21 @@ fn resolver_reports_credential_status_and_redacts_debug() {
     let dbg = format!("{resolver:?}");
     assert!(!dbg.contains("secret_token"));
 }
+
+#[test]
+fn parses_single_animation_topic() {
+    let mut payload: Value = serde_json::from_str(TOPIC_MIXED_FIXTURE).unwrap();
+    payload.as_object_mut().unwrap().remove("video_info");
+    let photos = payload
+        .get_mut("photos")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    photos
+        .retain(|photo| photo.pointer("/image/is_animated").and_then(Value::as_bool) == Some(true));
+    assert_eq!(photos.len(), 1);
+
+    let post = build_topic_post("508881451", &payload).unwrap();
+    assert_eq!(post.kind, ContentKind::Mixed);
+    assert_eq!(post.media.len(), 1);
+    assert!(matches!(post.media[0], MediaItem::Animation { .. }));
+}

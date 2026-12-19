@@ -94,3 +94,20 @@ fn resolver_reports_credential_status_and_redacts_debug() {
     assert_eq!(resolver.credential_status(), CredentialStatus::Present);
     assert!(!format!("{resolver:?}").contains("def_secret"));
 }
+
+#[test]
+fn parses_single_animated_gif_tweet() {
+    let url = Url::parse("https://x.com/rustlang/status/1800000000000000009").unwrap();
+    let mut payload: Value = serde_json::from_str(TWEET_MIXED_FIXTURE).unwrap();
+    let media = payload
+        .pointer_mut("/data/tweetResult/result/legacy/extended_entities/media")
+        .and_then(Value::as_array_mut)
+        .unwrap();
+    media.retain(|entry| entry.get("type").and_then(Value::as_str) == Some("animated_gif"));
+    assert_eq!(media.len(), 1);
+
+    let post = parse_tweet_graphql(&url, "1800000000000000009", &payload).unwrap();
+    assert_eq!(post.kind, ContentKind::Mixed);
+    assert_eq!(post.media.len(), 1);
+    assert!(matches!(post.media[0], MediaItem::Animation { .. }));
+}
