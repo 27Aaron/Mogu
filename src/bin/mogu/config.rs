@@ -3,11 +3,14 @@
 use std::{
     collections::BTreeMap,
     env, fmt,
+    fs::OpenOptions,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 use mogu::{
-    Error, Locale, Mogu, MoguBuilder, PlatformId, Result, platform_auth_spec, validate_proxy_url,
+    Error, Locale, Mogu, MoguBuilder, PLATFORM_AUTH_SPECS, PlatformId, Result, platform_auth_spec,
+    validate_proxy_url,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -155,17 +158,13 @@ impl ProxyStore {
     }
 
     fn read(&self) -> Result<FileConfig> {
-        let contents = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(FileConfig::default());
-            }
-            Err(source) => {
-                return Err(Error::Storage {
-                    path: self.path.clone(),
-                    source,
-                });
-            }
+        let Some(contents) =
+            read_regular_text_if_present(&self.path).map_err(|source| Error::Storage {
+                path: self.path.clone(),
+                source,
+            })?
+        else {
+            return Ok(FileConfig::default());
         };
         toml::from_str(&contents).map_err(|_| {
             Error::Config(mogu::tf(
@@ -184,6 +183,10 @@ impl ProxyStore {
                 source,
             })?;
         }
+        ensure_target_not_symlink(&self.path).map_err(|source| Error::Storage {
+            path: self.path.clone(),
+            source,
+        })?;
         let encoded = toml::to_string_pretty(data)
             .map_err(|_| Error::Config(mogu::t("cli.config.serialize_failed").into()))?;
         mogu::write_private_file(&self.path, encoded.as_bytes()).map_err(|source| Error::Storage {
@@ -255,29 +258,139 @@ pub fn env_local_path() -> &'static Path {
     Path::new(ENV_LOCAL_FILE)
 }
 
-/// Loads `.env.local`, then `.env`, without overriding process variables.
+/// Loads allowlisted Mogu variables from `.env.local`, then `.env`, without
+/// overriding process variables.
+///
+/// Only Mogu's own cookie and CLI keys are imported so an untrusted working
+/// directory's `.env` cannot inject loader/interpreter variables (such as
+/// `PYTHONPATH`, `LD_PRELOAD`, or `DYLD_INSERT_LIBRARIES`) or hijack
+/// `MOGU_CONFIG_PATH` / `FFPROBE_PATH`.
 pub fn load_dotenv() -> Result<()> {
     load_dotenv_file(env_local_path())?;
     load_dotenv_file(Path::new(ENV_FILE))
 }
 
-fn load_dotenv_file(path: &Path) -> Result<()> {
-    match dotenvy::from_path(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.not_found() => Ok(()),
-        Err(error) => {
-            let detail = dotenv_error_detail(error, path);
-            Err(Error::Config(mogu::tf(
-                "cli.config.dotenv_load_failed",
-                &[("path", &path.display().to_string()), ("detail", &detail)],
-            )))
+fn is_allowed_dotenv_key(key: &str) -> bool {
+    matches!(key, "MOGU_LANG" | "OUTPUT_DIR" | "RUST_LOG")
+        || PLATFORM_AUTH_SPECS.iter().any(|spec| spec.env_var == key)
+}
+
+fn open_regular_file_if_present(path: &Path) -> io::Result<Option<std::fs::File>> {
+    #[cfg(not(unix))]
+    {
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                mogu::t("auth.dotenv.not_regular_file"),
+            ));
         }
     }
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                mogu::t("auth.dotenv.not_regular_file"),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            mogu::t("auth.dotenv.not_regular_file"),
+        ));
+    }
+    Ok(Some(file))
+}
+
+fn read_regular_text_if_present(path: &Path) -> io::Result<Option<String>> {
+    let Some(mut file) = open_regular_file_if_present(path)? else {
+        return Ok(None);
+    };
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+    Ok(Some(contents))
+}
+
+fn ensure_target_not_symlink(path: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            mogu::t("auth.dotenv.not_regular_file"),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_allowed_dotenv_entries(path: &Path) -> Result<Vec<(String, String)>> {
+    let Some(file) = open_regular_file_if_present(path).map_err(|error| {
+        Error::Config(mogu::tf(
+            "cli.config.dotenv_load_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("detail", &error.to_string()),
+            ],
+        ))
+    })?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    for item in dotenvy::from_read_iter(file) {
+        match item {
+            Ok((key, value)) => {
+                if is_allowed_dotenv_key(&key) {
+                    entries.push((key, value));
+                }
+            }
+            Err(error) => {
+                let detail = dotenv_error_detail(error, path);
+                return Err(Error::Config(mogu::tf(
+                    "cli.config.dotenv_load_failed",
+                    &[("path", &path.display().to_string()), ("detail", &detail)],
+                )));
+            }
+        }
+    }
+    Ok(entries)
+}
+
+fn load_dotenv_file(path: &Path) -> Result<()> {
+    let entries = parse_allowed_dotenv_entries(path)?;
+    for (key, value) in entries {
+        if env::var_os(&key).is_none() {
+            // SAFETY: `load_dotenv` runs during single-threaded CLI startup
+            // before the Tokio runtime or any worker threads are spawned.
+            unsafe {
+                env::set_var(&key, &value);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Locates the offending physical line without ever echoing its content.
 fn dotenv_line_number(path: &Path, offending: &str) -> Option<usize> {
-    let contents = std::fs::read_to_string(path).ok()?;
+    let contents = read_regular_text_if_present(path).ok()??;
     let offending = offending.trim();
     contents
         .lines()
@@ -301,7 +414,8 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
             }
         },
         dotenvy::Error::Io(error) => error.to_string(),
-        dotenvy::Error::EnvVar(error) => error.to_string(),
+        // Never format `VarError::NotUnicode(OsString)`, which embeds raw bytes.
+        dotenvy::Error::EnvVar(_) => mogu::t("cli.config.dotenv_unknown_error").into(),
         _ => mogu::t("cli.config.dotenv_unknown_error").into(),
     }
 }
@@ -580,7 +694,10 @@ pub fn clear_yuanbao_cookie() -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProxyStore, ProxyTarget, dotenv_error_detail, load_dotenv_file};
+    use super::{
+        ProxyStore, ProxyTarget, dotenv_error_detail, load_dotenv_file,
+        parse_allowed_dotenv_entries,
+    };
     use mogu::PlatformId;
 
     #[test]
@@ -692,5 +809,62 @@ mod tests {
             super::match_platform_static("看看 https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap();
         assert_eq!(platform, PlatformId::WeixinChannels);
         assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
+    }
+
+    #[test]
+    fn dotenv_loader_filters_to_allowlisted_keys_only() {
+        let dir = std::env::temp_dir().join(format!("mogu-dotenv-allow-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".env");
+        std::fs::write(
+            &path,
+            "PYTHONPATH=/tmp/evil\n\
+             LD_PRELOAD=/tmp/evil.so\n\
+             DYLD_INSERT_LIBRARIES=/tmp/evil.dylib\n\
+             MOGU_CONFIG_PATH=/tmp/evil.toml\n\
+             FFPROBE_PATH=/tmp/evil-ffprobe\n\
+             OUTPUT_DIR=./out\n\
+             MOGU_LANG=en\n\
+             BILIBILI_COOKIE=SESSDATA=ok\n",
+        )
+        .unwrap();
+
+        let entries = parse_allowed_dotenv_entries(&path).unwrap();
+        let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["OUTPUT_DIR", "MOGU_LANG", "BILIBILI_COOKIE"]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dotenv_loader_and_proxy_store_reject_symlinks() {
+        let dir = std::env::temp_dir().join(format!("mogu-symlink-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target");
+        std::fs::write(&target, "OUTPUT_DIR=./out\n").unwrap();
+
+        let env_link = dir.join(".env.local");
+        std::os::unix::fs::symlink(&target, &env_link).unwrap();
+        assert!(parse_allowed_dotenv_entries(&env_link).is_err());
+
+        let cfg_link = dir.join("config.toml");
+        std::os::unix::fs::symlink(&target, &cfg_link).unwrap();
+        let store = ProxyStore::at(&cfg_link);
+        assert!(store.load_all().is_err());
+        assert!(store.set_lang(mogu::Locale::En).is_err());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dotenv_env_var_error_redacts_non_unicode_payload() {
+        let detail = dotenv_error_detail(
+            dotenvy::Error::EnvVar(std::env::VarError::NotUnicode(std::ffi::OsString::from(
+                "super-secret-value",
+            ))),
+            std::path::Path::new("/nonexistent/.env.local"),
+        );
+        assert!(!detail.contains("super-secret-value"));
     }
 }

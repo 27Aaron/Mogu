@@ -9,7 +9,7 @@ pub use qr::{
 use std::{
     ffi::OsString,
     fs::OpenOptions,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
     sync::Arc,
 };
@@ -176,28 +176,28 @@ pub fn upsert_dotenv_var(path: &Path, key: &str, value: &str) -> io::Result<()> 
         std::fs::create_dir_all(parent)?;
     }
 
-    let exists = dotenv_path_exists_and_safe(path)?;
-    let existing = if exists {
-        std::fs::read_to_string(path)?
-    } else {
-        String::new()
-    };
+    let existing = read_dotenv_if_present_and_safe(path)?.unwrap_or_default();
 
     let escaped = escape_dotenv_value(value);
     let line = format!("{key}={escaped}");
     let mut replaced = false;
     let mut out = String::new();
-    for existing_line in existing.lines() {
-        if line_assigns_key(existing_line, key) {
+    let lines: Vec<&str> = existing.lines().collect();
+    let mut idx = 0;
+    while idx < lines.len() {
+        if line_assigns_key(lines[idx], key) {
+            let next_idx = assignment_end_line(&lines, idx);
             // Keep only the first active assignment.
             if !replaced {
                 out.push_str(&line);
                 out.push('\n');
                 replaced = true;
             }
+            idx = next_idx;
         } else {
-            out.push_str(existing_line);
+            out.push_str(lines[idx]);
             out.push('\n');
+            idx += 1;
         }
     }
     if !replaced {
@@ -216,24 +216,68 @@ pub fn upsert_dotenv_var(path: &Path, key: &str, value: &str) -> io::Result<()> 
 /// Removes every active assignment for `key` from a dotenv file.
 pub fn remove_dotenv_var(path: &Path, key: &str) -> io::Result<bool> {
     validate_dotenv_key(key)?;
-    if !dotenv_path_exists_and_safe(path)? {
+    let Some(existing) = read_dotenv_if_present_and_safe(path)? else {
         return Ok(false);
-    }
-    let existing = std::fs::read_to_string(path)?;
+    };
     let mut removed = false;
     let mut out = String::new();
-    for existing_line in existing.lines() {
-        if line_assigns_key(existing_line, key) {
+    let lines: Vec<&str> = existing.lines().collect();
+    let mut idx = 0;
+    while idx < lines.len() {
+        if line_assigns_key(lines[idx], key) {
             removed = true;
+            idx = assignment_end_line(&lines, idx);
             continue;
         }
-        out.push_str(existing_line);
+        out.push_str(lines[idx]);
         out.push('\n');
+        idx += 1;
     }
     if removed {
         write_private_file(path, out.as_bytes())?;
     }
     Ok(removed)
+}
+
+/// Returns the exclusive line index after an assignment starting at `start`,
+/// spanning continuation lines when the value opens a multiline quoted string.
+fn assignment_end_line(lines: &[&str], start: usize) -> usize {
+    let Some((_, rhs)) = lines[start].split_once('=') else {
+        return start + 1;
+    };
+    let rhs = rhs.trim_start();
+    let Some(quote) = rhs.bytes().next().filter(|b| matches!(b, b'"' | b'\'')) else {
+        return start + 1;
+    };
+    let allow_escape = quote == b'"';
+    let mut segment = &rhs[1..];
+    let mut idx = start;
+    loop {
+        if has_closing_quote(segment, quote, allow_escape) {
+            return idx + 1;
+        }
+        idx += 1;
+        if idx >= lines.len() {
+            return lines.len();
+        }
+        segment = lines[idx];
+    }
+}
+
+fn has_closing_quote(segment: &str, quote: u8, allow_escape: bool) -> bool {
+    let bytes = segment.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if allow_escape && bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == quote {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn escape_dotenv_value(value: &str) -> String {
@@ -304,13 +348,43 @@ fn validate_dotenv_key(key: &str) -> io::Result<()> {
     }
 }
 
-fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+/// Opens `path` without following symlinks and reads it if it is a safe regular file.
+fn read_dotenv_if_present_and_safe(path: &Path) -> io::Result<Option<String>> {
+    #[cfg(not(unix))]
+    {
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                crate::i18n::t("auth.dotenv.not_regular_file"),
+            ));
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW);
+
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                crate::i18n::t("auth.dotenv.not_regular_file"),
+            ));
+        }
         Err(error) => return Err(error),
     };
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
+
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             crate::i18n::t("auth.dotenv.not_regular_file"),
@@ -326,7 +400,10 @@ fn dotenv_path_exists_and_safe(path: &Path) -> io::Result<bool> {
             ));
         }
     }
-    Ok(true)
+
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)?;
+    Ok(Some(contents))
 }
 
 /// Replaces `path` atomically with a private file holding `contents`.
@@ -640,5 +717,55 @@ mod tests {
             assess_cookie_for_platform(PlatformId::WeixinChannels, Some("hy_user=u")),
             CredentialStatus::Incomplete
         );
+    }
+
+    #[test]
+    fn dotenv_upsert_and_remove_handle_multiline_quoted_values() {
+        let dir = std::env::temp_dir().join(format!("mogu-auth-ml-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(".env.local");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            &path,
+            "OUTPUT_DIR=./out\nBILIBILI_COOKIE=\"line1\nSESSDATA=secret_line2\"\nYUANBAO_COOKIE=keep\n",
+        )
+        .unwrap();
+
+        assert!(remove_dotenv_var(&path, "BILIBILI_COOKIE").unwrap());
+        let after_remove = fs::read_to_string(&path).unwrap();
+        assert!(!after_remove.contains("secret_line2"));
+        assert!(!after_remove.contains("BILIBILI_COOKIE"));
+        let parsed: Vec<_> = dotenvy::from_path_iter(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        assert_eq!(
+            parsed,
+            [
+                ("OUTPUT_DIR".to_owned(), "./out".to_owned()),
+                ("YUANBAO_COOKIE".to_owned(), "keep".to_owned()),
+            ]
+        );
+
+        fs::write(
+            &path,
+            "BILIBILI_COOKIE='single\nsecret_line'\nOUTPUT_DIR=./out\n",
+        )
+        .unwrap();
+        upsert_dotenv_var(&path, "BILIBILI_COOKIE", "SESSDATA=fresh").unwrap();
+        let after_upsert = fs::read_to_string(&path).unwrap();
+        assert!(!after_upsert.contains("secret_line"));
+        let parsed: Vec<_> = dotenvy::from_path_iter(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        assert_eq!(
+            parsed,
+            [
+                ("BILIBILI_COOKIE".to_owned(), "SESSDATA=fresh".to_owned()),
+                ("OUTPUT_DIR".to_owned(), "./out".to_owned()),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
