@@ -35,138 +35,177 @@ fn main() -> ExitCode {
         }
     };
 
-    let result = runtime.block_on(async move {
-        if cli.command.is_some() && cli.input.is_some() {
-            return Err(mogu::Error::Config(
-                "不能同時傳入快捷解析連結與子命令；請只使用子命令或直接傳入連結".into(),
-            ));
-        }
-        let command = match cli.command {
-            Some(command) => command,
-            None => Commands::Resolve {
-                input: cli.input.unwrap_or_default(),
-                proxy: cli.proxy,
-                cookie: cli.cookie,
-                json: cli.json,
-                pretty: cli.pretty,
-                compact: cli.compact,
-            },
-        };
-        match command {
-            Commands::Resolve {
-                input,
-                proxy,
-                cookie,
-                json,
-                pretty,
-                compact,
-            } => {
-                let emit_json = json || pretty || compact;
-                commands::resolve(
-                    &input,
-                    ResolveCmdOptions {
-                        proxy,
-                        cookie,
-                        json: emit_json,
-                        pretty: !compact,
-                    },
-                )
-                .await
-            }
-            Commands::Download {
-                input,
-                output,
-                prefer,
-                source,
-                first_only,
-                force,
-                save_metadata,
-                proxy,
-                parse_proxy,
-                cookie,
-                connections,
-                concurrency,
-                quiet,
-                no_progress,
-                json,
-                pretty,
-                compact,
-            } => {
-                let emit_json = json || pretty || compact;
-                commands::download(
-                    &input,
-                    DownloadCmdOptions {
-                        output,
-                        prefer,
-                        source,
-                        first_only,
-                        force,
-                        save_metadata,
-                        proxy,
-                        parse_proxy,
-                        cookie,
-                        connections,
-                        concurrency,
-                        quiet,
-                        no_progress,
-                        json: emit_json,
-                        pretty: !compact,
-                    },
-                )
-                .await
-            }
-            Commands::CleanUrl { input, json } => commands::clean_url(&input, json),
-            Commands::Platforms { check } => commands::platforms(check),
-            Commands::Doctor => commands::doctor(),
-            Commands::Auth { command } => match command {
-                AuthCmd::Login {
-                    platform,
-                    bridge,
-                    bind,
-                } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
-                AuthCmd::Set { platform } => commands::auth_set(&platform),
-                AuthCmd::Logout { platform } => commands::auth_logout(&platform),
-                AuthCmd::Status { platform } => commands::auth_status(platform.as_deref()),
-            },
-            Commands::Set { command } => match command {
-                SetCmd::Proxy {
-                    platform,
-                    proxy,
-                    target,
-                    clear,
-                } => commands::set_proxy(&platform, proxy.as_deref(), target.into(), clear),
-                SetCmd::List {
-                    json,
-                    pretty,
-                    compact,
-                } => commands::set_list(json || pretty || compact, !compact),
-                SetCmd::Show {
-                    platform,
-                    json,
-                    pretty,
-                    compact,
-                } => commands::set_show(&platform, json || pretty || compact, !compact),
-            },
-            Commands::Completions { shell } => commands::completions(shell),
-            Commands::Bilibili { command } => match command {
-                BilibiliCmd::Login => commands::bilibili_login().await,
-                BilibiliCmd::Logout => commands::bilibili_logout(),
-                BilibiliCmd::Status => commands::bilibili_status(),
-            },
-            Commands::Weixin { command } => match command {
-                WeixinCmd::Login => commands::weixin_login().await,
-                WeixinCmd::Logout => commands::weixin_logout(),
-                WeixinCmd::Status => commands::weixin_status(),
-            },
+    let outcome = runtime.block_on(async move {
+        let run = run_cli(cli);
+        tokio::select! {
+            result = run => RunOutcome::Finished(result),
+            _ = shutdown_signal() => RunOutcome::Interrupted,
         }
     });
 
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+    match outcome {
+        RunOutcome::Finished(Ok(())) => ExitCode::SUCCESS,
+        RunOutcome::Finished(Err(error)) => {
             ui::err("Error", error.to_string());
             ExitCode::FAILURE
         }
+        RunOutcome::Interrupted => {
+            ui::err("Interrupted", "使用者已中斷執行");
+            ExitCode::from(130)
+        }
+    }
+}
+
+enum RunOutcome {
+    Finished(mogu::Result<()>),
+    Interrupted,
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut stream) = sigterm {
+                    let _ = stream.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn run_cli(cli: Cli) -> mogu::Result<()> {
+    if cli.command.is_some() && cli.input.is_some() {
+        return Err(mogu::Error::Config(
+            "不能同時傳入快捷解析連結與子命令；請只使用子命令或直接傳入連結".into(),
+        ));
+    }
+    let command = match cli.command {
+        Some(command) => command,
+        None => Commands::Resolve {
+            input: cli.input.unwrap_or_default(),
+            proxy: cli.proxy,
+            cookie: cli.cookie,
+            json: cli.json,
+            pretty: cli.pretty,
+            compact: cli.compact,
+        },
+    };
+    match command {
+        Commands::Resolve {
+            input,
+            proxy,
+            cookie,
+            json,
+            pretty,
+            compact,
+        } => {
+            let emit_json = json || pretty || compact;
+            commands::resolve(
+                &input,
+                ResolveCmdOptions {
+                    proxy,
+                    cookie,
+                    json: emit_json,
+                    pretty: !compact,
+                },
+            )
+            .await
+        }
+        Commands::Download {
+            input,
+            output,
+            prefer,
+            source,
+            first_only,
+            force,
+            save_metadata,
+            proxy,
+            parse_proxy,
+            cookie,
+            connections,
+            concurrency,
+            quiet,
+            no_progress,
+            json,
+            pretty,
+            compact,
+        } => {
+            let emit_json = json || pretty || compact;
+            commands::download(
+                &input,
+                DownloadCmdOptions {
+                    output,
+                    prefer,
+                    source,
+                    first_only,
+                    force,
+                    save_metadata,
+                    proxy,
+                    parse_proxy,
+                    cookie,
+                    connections,
+                    concurrency,
+                    quiet,
+                    no_progress,
+                    json: emit_json,
+                    pretty: !compact,
+                },
+            )
+            .await
+        }
+        Commands::CleanUrl { input, json } => commands::clean_url(&input, json),
+        Commands::Platforms { check } => commands::platforms(check),
+        Commands::Doctor => commands::doctor(),
+        Commands::Auth { command } => match command {
+            AuthCmd::Login {
+                platform,
+                bridge,
+                bind,
+            } => commands::auth_login(&platform, bridge, bind.as_deref()).await,
+            AuthCmd::Set { platform } => commands::auth_set(&platform),
+            AuthCmd::Logout { platform } => commands::auth_logout(&platform),
+            AuthCmd::Status { platform } => commands::auth_status(platform.as_deref()),
+        },
+        Commands::Set { command } => match command {
+            SetCmd::Proxy {
+                platform,
+                proxy,
+                target,
+                clear,
+            } => commands::set_proxy(&platform, proxy.as_deref(), target.into(), clear),
+            SetCmd::List {
+                json,
+                pretty,
+                compact,
+            } => commands::set_list(json || pretty || compact, !compact),
+            SetCmd::Show {
+                platform,
+                json,
+                pretty,
+                compact,
+            } => commands::set_show(&platform, json || pretty || compact, !compact),
+        },
+        Commands::Completions { shell } => commands::completions(shell),
+        Commands::Bilibili { command } => match command {
+            BilibiliCmd::Login => commands::bilibili_login().await,
+            BilibiliCmd::Logout => commands::bilibili_logout(),
+            BilibiliCmd::Status => commands::bilibili_status(),
+        },
+        Commands::Weixin { command } => match command {
+            WeixinCmd::Login => commands::weixin_login().await,
+            WeixinCmd::Logout => commands::weixin_logout(),
+            WeixinCmd::Status => commands::weixin_status(),
+        },
     }
 }
 

@@ -412,9 +412,9 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    let mut child = spawn_child(command)?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let mut child = ChildGroupGuard::new(spawn_child(command)?);
+    let stdout = child.child_mut().stdout.take();
+    let stderr = child.child_mut().stderr.take();
 
     let wait_future = async {
         let out_task = tokio::spawn(async move {
@@ -432,9 +432,10 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
             buf
         });
 
-        let status = child.wait().await.map_err(|error| {
+        let status = child.child_mut().wait().await.map_err(|error| {
             Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}"))
         })?;
+        child.disarm();
         let out_bytes = out_task.await.unwrap_or_default();
         let err_bytes = err_task.await.unwrap_or_default();
         Ok::<_, Error>((status, out_bytes, err_bytes))
@@ -524,9 +525,9 @@ where
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    let mut child = spawn_child(command)?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let mut child = ChildGroupGuard::new(spawn_child(command)?);
+    let stdout = child.child_mut().stdout.take();
+    let stderr = child.child_mut().stderr.take();
 
     let mut stdout_tail = VecDeque::with_capacity(TAIL_MAX_LINES);
     let mut stderr_tail = VecDeque::with_capacity(TAIL_MAX_LINES);
@@ -606,10 +607,11 @@ where
             }
         }
 
-        child
-            .wait()
-            .await
-            .map_err(|error| Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}")))
+        let status = child.child_mut().wait().await.map_err(|error| {
+            Error::ExternalToolFailed(format!("yt-dlp 等待子行程失敗：{error}"))
+        })?;
+        child.disarm();
+        Ok::<_, Error>(status)
     };
 
     let status = match timeout(config.download_timeout, run_future).await {
@@ -775,17 +777,66 @@ fn spawn_child(mut command: Command) -> Result<Child> {
     })
 }
 
-async fn terminate_child_group(child: &mut Child) {
+/// Ensures the spawned `yt-dlp` process group (including grandchild `ffmpeg`
+/// workers) is terminated even when the surrounding future is cancelled.
+struct ChildGroupGuard {
+    child: Child,
     #[cfg(unix)]
-    if let Some(pid) = child.id()
-        && let Ok(pgid) = i32::try_from(pid)
-    {
+    pgid: Option<i32>,
+    active: bool,
+}
+
+impl ChildGroupGuard {
+    fn new(child: Child) -> Self {
+        #[cfg(unix)]
+        let pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
+        Self {
+            child,
+            #[cfg(unix)]
+            pgid,
+            active: true,
+        }
+    }
+
+    fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ChildGroupGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            // SAFETY: `killpg` takes scalar integers; `pgid` is this child's own
+            // process group created via `process_group(0)` in `build_base_command`.
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.start_kill();
+    }
+}
+
+async fn terminate_child_group(guard: &mut ChildGroupGuard) {
+    #[cfg(unix)]
+    if let Some(pgid) = guard.pgid {
         // SAFETY: `killpg` takes scalar integers only; `pgid` is this child's
         // process group (`build_base_command`).
         unsafe {
             libc::killpg(pgid, libc::SIGTERM);
         }
-        if timeout(Duration::from_secs(2), child.wait()).await.is_ok() {
+        if timeout(Duration::from_secs(2), guard.child.wait())
+            .await
+            .is_ok()
+        {
+            guard.disarm();
             return;
         }
         // SAFETY: Same invariant as above.
@@ -793,8 +844,9 @@ async fn terminate_child_group(child: &mut Child) {
             libc::killpg(pgid, libc::SIGKILL);
         }
     }
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+    let _ = guard.child.kill().await;
+    let _ = guard.child.wait().await;
+    guard.disarm();
 }
 
 fn classify_ytdlp_failure(status_code: Option<i32>, stdout: &str, stderr: &str) -> Error {

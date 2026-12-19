@@ -288,6 +288,9 @@ impl Drop for Spinner {
     fn drop(&mut self) {
         if self.active {
             self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.handle.take() {
+                handle.abort();
+            }
             eprint!("\r\x1b[2K");
             let _ = io::stderr().flush();
             self.active = false;
