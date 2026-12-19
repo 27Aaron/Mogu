@@ -4,11 +4,9 @@ use aes::Aes128;
 use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use md5::{Digest, Md5};
 
-type Aes128CbcEnc = cbc::Encryptor<Aes128>;
+pub(super) use crate::platforms::util::{hex_lower, md5_hex};
 
-pub(super) fn md5_hex(data: &[u8]) -> String {
-    hex_lower(&Md5::digest(data))
-}
+type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 
 pub(super) fn md5_digest(data: &[u8]) -> [u8; 16] {
     Md5::digest(data).into()
@@ -22,16 +20,6 @@ pub(super) fn aes128_cbc_encrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> 
         .encrypt_padded::<Pkcs7>(&mut buffer, data.len())
         .expect("PKCS7 padding fits reserved block");
     encrypted.to_vec()
-}
-
-pub(super) fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
 }
 
 pub(super) fn hex_upper(bytes: &[u8]) -> String {

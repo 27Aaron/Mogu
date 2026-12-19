@@ -7,7 +7,6 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost},
 };
 
@@ -407,17 +406,7 @@ pub(super) fn clean_xhs_hashtags(desc: &str) -> String {
 }
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {
-    let trimmed = raw.trim();
-    let normalized = if trimmed.starts_with("//") {
-        format!("https:{trimmed}")
-    } else {
-        trimmed.to_owned()
-    };
-    let mut url = Url::parse(&normalized).ok()?;
-    if url.scheme() == "http" {
-        let _ = url.set_scheme("https");
-    }
-    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+    crate::platforms::util::parse_reviewed_https(raw, REVIEWED_MEDIA_HOSTS)
 }
 
 #[cfg(test)]

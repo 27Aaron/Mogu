@@ -124,11 +124,7 @@ fn duration_from_view(view: &Value, page: Option<usize>) -> Option<u64> {
 }
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {
-    let mut url = Url::parse(raw.trim()).ok()?;
-    if url.scheme() == "http" {
-        let _ = url.set_scheme("https");
-    }
-    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+    crate::platforms::util::parse_reviewed_https(raw, REVIEWED_MEDIA_HOSTS)
 }
 
 fn build_post_from_data(
@@ -633,47 +629,21 @@ pub(super) fn parse_audio_post(
 }
 
 pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
-    if info.is_live {
-        return Err(Error::UnsupportedContent(
-            crate::i18n::t("media.ytdlp.live_unsupported").into(),
-        ));
-    }
     let canonical_url = info
         .webpage_url
+        .clone()
         .filter(is_allowed_bilibili_webpage)
         .unwrap_or_else(|| requested_url.clone());
-    let cover_url = info
-        .thumbnail_url
-        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));
-    let source = MediaSource::new(canonical_url.clone())
-        .with_provenance(MediaSourceKind::External)
-        .with_codec(info.codec)
-        .with_dimensions(info.width, info.height)
-        .with_size_hint(info.size_hint)
-        .with_duration_secs(info.duration_secs)
-        .with_thumb_url(cover_url.clone());
-    let mut post = if info.is_audio_only {
-        ResolvedPost::new_audio(
-            PlatformId::Bilibili,
-            info.id,
-            canonical_url,
-            info.title,
-            cover_url,
-            source,
-        )
-    } else {
-        ResolvedPost::new_video(
-            PlatformId::Bilibili,
-            info.id,
-            canonical_url,
-            info.title,
-            cover_url,
-            source,
-            Vec::new(),
-        )
-    };
-    post.content = info.description;
-    Ok(post)
+    let post_id = info.id.clone();
+    crate::platforms::util::build_ytdlp_post(
+        PlatformId::Bilibili,
+        post_id,
+        canonical_url,
+        info,
+        REVIEWED_MEDIA_HOSTS,
+        true,
+        "media.ytdlp.live_unsupported",
+    )
 }
 
 fn is_allowed_bilibili_webpage(url: &Url) -> bool {

@@ -1,8 +1,9 @@
 //! Zhihu `x-zse-96` (v2.0) request signing (MD5 + SM4-CBC + custom Base64).
 
-use md5::{Digest, Md5};
 use rand::RngCore;
 use url::Url;
+
+use crate::platforms::util::md5_hex;
 
 pub(super) const ZSE_93: &str = "101_3_3.0";
 
@@ -165,12 +166,7 @@ pub(super) fn sign_x_zse_96_with_iv(
     }
     let source = parts.join("+");
 
-    let digest_bytes = Md5::digest(source.as_bytes());
-    let mut digest_hex = String::with_capacity(32);
-    for b in digest_bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut digest_hex, "{b:02x}");
-    }
+    let digest_hex = md5_hex(source.as_bytes());
 
     let suffix = &digest_hex.as_bytes()[14..];
     let pad = 16 - (suffix.len() % 16);

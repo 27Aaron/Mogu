@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use md5::{Digest, Md5};
+use crate::platforms::util::md5_hex;
 
 /// Reverse-engineered request salt. Keep it inside this adapter.
 const SIGN_SALT: &str = "36770b1f34c9bbf2e7d1a99d2b82fa9e";
@@ -36,17 +36,6 @@ pub(super) fn sign(fields: &FormFields) -> String {
     }
     input.push_str(SIGN_SALT);
     md5_hex(input.as_bytes())
-}
-
-fn md5_hex(data: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Md5::digest(data);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
 }
 
 #[cfg(test)]

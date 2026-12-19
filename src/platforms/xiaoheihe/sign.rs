@@ -15,14 +15,16 @@ use des::{
     cipher::{BlockEncrypt as DesBlockEncrypt, KeyInit as DesKeyInit, generic_array::GenericArray},
 };
 use flate2::{Compression, GzBuilder};
-use md5::{Digest, Md5};
 use rand::Rng;
 use reqwest::Client;
 use rsa::{Pkcs1v15Encrypt, RsaPublicKey, pkcs8::DecodePublicKey};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{Error, Result, platforms::util::map_network_error};
+use crate::{
+    Error, Result,
+    platforms::util::{map_network_error, md5_hex},
+};
 
 const CHAR_TABLE: &[u8] = b"AB45STUVWZEFGJ6CH01D237IXYPQRKLMN89";
 const DEFAULT_TIME_OFFSET: i64 = 1;
@@ -167,15 +169,6 @@ fn inv_mix_columns(input: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&e[4..]);
     }
     out
-}
-
-fn md5_hex(bytes: &[u8]) -> String {
-    let digest = Md5::digest(bytes);
-    let mut hex = String::with_capacity(32);
-    for b in digest {
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
 }
 
 fn des_ecb_obfuscate(plaintext: &str, key8: &str) -> Result<String> {

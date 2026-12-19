@@ -5,9 +5,8 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::normalize_whitespace,
+    platforms::util::{normalize_whitespace, resolve_reviewed_media_url},
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -213,30 +212,13 @@ fn image_candidates(media: &[MediaEntry]) -> Vec<ImageCandidate> {
 /// Resolves a plain-HTTP or HTTPS media URL, drops unsafe schemes, and checks
 /// the reviewed allowlist. Only the host is logged; signed URLs stay private.
 fn reviewed_media_url(raw: &str) -> Option<Url> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw.len() > MAX_MEDIA_URL_LEN {
-        return None;
-    }
-    let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("data:") || lower.starts_with("javascript:") {
-        return None;
-    }
-
-    let mut url = Url::parse(raw).ok()?;
-    if url.scheme() == "http" {
-        url.set_scheme("https").ok()?;
-    }
-    url.set_fragment(None);
-    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
-        return None;
-    }
-    if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
-        if let Some(host) = url.host_str() {
-            tracing::debug!(host, "skipping unreviewed Tieba media host");
-        }
-        return None;
-    }
-    Some(url)
+    resolve_reviewed_media_url(
+        raw,
+        None,
+        MAX_MEDIA_URL_LEN,
+        REVIEWED_MEDIA_HOSTS,
+        PlatformId::Tieba,
+    )
 }
 
 fn image_source(image: ImageCandidate) -> MediaSource {

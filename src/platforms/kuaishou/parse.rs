@@ -5,7 +5,6 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
 };
 
@@ -441,14 +440,5 @@ fn first_url_from_list(value: Option<&Value>) -> Option<Url> {
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {
     let cleaned = raw.trim().replace("\\u002F", "/");
-    let normalized = if cleaned.starts_with("//") {
-        format!("https:{cleaned}")
-    } else {
-        cleaned
-    };
-    let mut url = Url::parse(&normalized).ok()?;
-    if url.scheme() == "http" {
-        let _ = url.set_scheme("https");
-    }
-    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+    crate::platforms::util::parse_reviewed_https(&cleaned, REVIEWED_MEDIA_HOSTS)
 }

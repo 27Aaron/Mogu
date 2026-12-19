@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::{YtDlpInfo, host::is_reviewed_https_url},
+    media::YtDlpInfo,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost},
 };
 
@@ -131,34 +131,17 @@ pub(super) fn extract_embed_shortcode_media(html: &str) -> Option<Value> {
 }
 
 pub(super) fn build_post_from_ytdlp(shortcode: &str, info: YtDlpInfo) -> Result<ResolvedPost> {
-    if info.is_live {
-        return Err(Error::UnsupportedContent(
-            crate::i18n::t("media.ytdlp.live_unsupported").into(),
-        ));
-    }
     let canonical_url = Url::parse(&format!("https://www.instagram.com/p/{shortcode}/"))
         .map_err(|_| Error::UpstreamChanged)?;
-    let cover_url = info
-        .thumbnail_url
-        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));
-    let source = MediaSource::new(canonical_url.clone())
-        .with_provenance(MediaSourceKind::External)
-        .with_codec(info.codec)
-        .with_dimensions(info.width, info.height)
-        .with_size_hint(info.size_hint)
-        .with_duration_secs(info.duration_secs)
-        .with_thumb_url(cover_url.clone());
-    let mut post = ResolvedPost::new_video(
+    crate::platforms::util::build_ytdlp_post(
         PlatformId::Instagram,
-        shortcode,
+        shortcode.to_owned(),
         canonical_url,
-        info.title,
-        cover_url,
-        source,
-        Vec::new(),
-    );
-    post.content = info.description;
-    Ok(post)
+        info,
+        REVIEWED_MEDIA_HOSTS,
+        false,
+        "media.ytdlp.live_unsupported",
+    )
 }
 
 fn parse_v1_media_item(item: &Value) -> Option<MediaItem> {
@@ -347,9 +330,5 @@ fn first_line(text: Option<&str>) -> Option<String> {
 }
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {
-    let mut url = Url::parse(raw.trim()).ok()?;
-    if url.scheme() == "http" {
-        let _ = url.set_scheme("https");
-    }
-    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+    crate::platforms::util::parse_reviewed_https(raw, REVIEWED_MEDIA_HOSTS)
 }

@@ -1,9 +1,10 @@
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -22,13 +23,15 @@ use crate::{
 const FFPROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_PROBE_JSON_BYTES: usize = 1024 * 1024;
 #[cfg(target_os = "linux")]
-const FFPROBE_ADDRESS_SPACE_LIMIT_BYTES: libc::rlim_t = 1024 * 1024 * 1024;
+const FFPROBE_ADDRESS_SPACE_LIMIT_BYTES: libc::rlim_t = 4 * 1024 * 1024 * 1024;
 #[cfg(unix)]
 const FFPROBE_CPU_LIMIT_SECONDS: libc::rlim_t = 25;
 #[cfg(not(windows))]
 const FFPROBE_BINARY_NAME: &str = "ffprobe";
 #[cfg(windows)]
 const FFPROBE_BINARY_NAME: &str = "ffprobe.exe";
+
+static CACHED_PATH_FFPROBE: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaProbe {
@@ -56,12 +59,19 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
     let ffprobe_path = tokio::task::spawn_blocking(resolve_ffprobe_from_environment)
         .await
         .map_err(|_| Error::Config(crate::i18n::t("media.probe.path_task_failed").to_owned()))??;
+    let mut input_arg = OsString::from("file:");
+    input_arg.push(&canonical_input);
+
     let mut command = Command::new(ffprobe_path);
     command
         .kill_on_drop(true)
         .env_clear()
         .env("LANG", "C")
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    forward_safe_loader_env(&mut command);
+    #[cfg(target_os = "linux")]
+    command.env("MALLOC_ARENA_MAX", "2");
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -81,7 +91,7 @@ pub async fn probe_media(path: impl AsRef<Path>) -> Result<MediaProbe> {
         .arg("-format_whitelist")
         .arg("mov")
         .arg("-i")
-        .arg(&canonical_input);
+        .arg(&input_arg);
     apply_ffprobe_resource_limits(&mut command);
 
     let mut child = match command.spawn() {
@@ -192,10 +202,34 @@ fn apply_ffprobe_resource_limits(command: &mut Command) {
 #[cfg(not(unix))]
 fn apply_ffprobe_resource_limits(_command: &mut Command) {}
 
+fn forward_safe_loader_env(command: &mut Command) {
+    #[cfg(windows)]
+    const LOADER_VARS: &[&str] = &["SYSTEMROOT", "WINDIR", "PATH"];
+    #[cfg(not(windows))]
+    const LOADER_VARS: &[&str] = &[
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+    ];
+
+    for key in LOADER_VARS {
+        if let Some(value) = env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+}
+
 fn resolve_ffprobe_from_environment() -> Result<PathBuf> {
-    let configured = env::var_os("FFPROBE_PATH");
+    if let Some(configured) = env::var_os("FFPROBE_PATH") {
+        return resolve_ffprobe_path(Some(configured.as_os_str()), None);
+    }
+    if let Some(cached) = CACHED_PATH_FFPROBE.get() {
+        return Ok(cached.clone());
+    }
     let search_path = env::var_os("PATH");
-    resolve_ffprobe_path(configured.as_deref(), search_path.as_deref())
+    let resolved = resolve_ffprobe_path(None, search_path.as_deref())?;
+    let _ = CACHED_PATH_FFPROBE.set(resolved.clone());
+    Ok(resolved)
 }
 
 fn resolve_ffprobe_path(
@@ -260,7 +294,10 @@ fn ancestors_are_trusted(path: &Path) -> bool {
             return false;
         }
         let mode = metadata.permissions().mode();
-        mode & 0o022 == 0 || mode & 0o1000 != 0
+        // Reject world-writable ancestor directories unless protected by the
+        // sticky bit, while allowing standard group-writable package prefixes
+        // such as Homebrew's 0775 /opt/homebrew/bin.
+        mode & 0o002 == 0 || mode & 0o1000 != 0
     })
 }
 
@@ -269,7 +306,7 @@ fn executable_path_is_trusted(path: &Path, metadata: &fs::Metadata) -> bool {
     // SAFETY: `geteuid` has no arguments and cannot dereference memory.
     let effective_user_id = unsafe { libc::geteuid() };
     let trusted_owner = |owner| owner == 0 || owner == effective_user_id;
-    if !trusted_owner(metadata.uid()) || metadata.permissions().mode() & 0o022 != 0 {
+    if !trusted_owner(metadata.uid()) || metadata.permissions().mode() & 0o002 != 0 {
         return false;
     }
     ancestors_are_trusted(path)
@@ -613,6 +650,26 @@ mod tests {
             resolve_ffprobe_path(None, Some(&search_path)).expect("PATH executable found");
 
         assert_eq!(resolved, fs::canonicalize(executable).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn group_writable_homebrew_style_prefix_is_accepted_while_world_writable_is_rejected() {
+        let group_writable_dir = TestDirectory::new();
+        fs::set_permissions(group_writable_dir.path(), fs::Permissions::from_mode(0o775)).unwrap();
+        let group_writable_bin = group_writable_dir.create_file(FFPROBE_BINARY_NAME, 0o775);
+
+        let resolved = resolve_ffprobe_path(Some(group_writable_bin.as_os_str()), None)
+            .expect("0775 Homebrew-style ffprobe should be accepted");
+        assert_eq!(resolved, fs::canonicalize(group_writable_bin).unwrap());
+
+        let world_writable_dir = TestDirectory::new();
+        let bin_in_world_writable_dir = world_writable_dir.create_file(FFPROBE_BINARY_NAME, 0o755);
+        fs::set_permissions(world_writable_dir.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(
+            resolve_ffprobe_path(Some(bin_in_world_writable_dir.as_os_str()), None),
+            Err(Error::Config(_))
+        ));
     }
 
     #[cfg(unix)]

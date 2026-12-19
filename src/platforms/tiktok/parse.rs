@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::{YtDlpInfo, host::is_reviewed_https_url},
+    media::YtDlpInfo,
     model::{MediaSource, MediaSourceKind, ResolvedPost},
 };
 
@@ -125,36 +125,21 @@ pub(super) fn build_post_from_universal(aweme_id: &str, scope: &Value) -> Result
 }
 
 pub(super) fn build_post_from_ytdlp(requested_url: &Url, info: YtDlpInfo) -> Result<ResolvedPost> {
-    if info.is_live {
-        return Err(Error::UnsupportedContent(
-            crate::i18n::t("media.ytdlp.live_unsupported").into(),
-        ));
-    }
     let canonical_url = info
         .webpage_url
+        .clone()
         .filter(super::share::is_allowed_tiktok_host)
         .unwrap_or_else(|| requested_url.clone());
-    let cover_url = info
-        .thumbnail_url
-        .filter(|url| is_reviewed_https_url(url, REVIEWED_MEDIA_HOSTS));
-    let source = MediaSource::new(canonical_url.clone())
-        .with_provenance(MediaSourceKind::External)
-        .with_codec(info.codec)
-        .with_dimensions(info.width, info.height)
-        .with_size_hint(info.size_hint)
-        .with_duration_secs(info.duration_secs)
-        .with_thumb_url(cover_url.clone());
-    let mut post = ResolvedPost::new_video(
+    let post_id = info.id.clone();
+    crate::platforms::util::build_ytdlp_post(
         PlatformId::Tiktok,
-        info.id,
+        post_id,
         canonical_url,
-        info.title,
-        cover_url,
-        source,
-        Vec::new(),
-    );
-    post.content = info.description;
-    Ok(post)
+        info,
+        REVIEWED_MEDIA_HOSTS,
+        false,
+        "media.ytdlp.live_unsupported",
+    )
 }
 
 fn collect_video_sources(
@@ -297,15 +282,5 @@ fn extract_url_list(value: &Value) -> Vec<Url> {
 }
 
 fn parse_reviewed_https(raw: &str) -> Option<Url> {
-    let trimmed = raw.trim();
-    let normalized = if trimmed.starts_with("//") {
-        format!("https:{trimmed}")
-    } else {
-        trimmed.to_owned()
-    };
-    let mut url = Url::parse(&normalized).ok()?;
-    if url.scheme() == "http" {
-        let _ = url.set_scheme("https");
-    }
-    is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS).then_some(url)
+    crate::platforms::util::parse_reviewed_https(raw, REVIEWED_MEDIA_HOSTS)
 }

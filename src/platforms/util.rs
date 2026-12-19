@@ -3,10 +3,17 @@
 
 use std::{fmt, future::Future, time::Duration};
 
+use md5::{Digest, Md5};
 use reqwest::{Client, Proxy, redirect::Policy};
 use url::Url;
 
-use crate::{Error, PlatformId, Result, auth::CookieCredential, i18n};
+use crate::{
+    Error, PlatformId, Result,
+    auth::CookieCredential,
+    i18n,
+    media::{YtDlpInfo, host::is_reviewed_https_url},
+    model::{MediaSource, MediaSourceKind, ResolvedPost},
+};
 
 pub const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -454,4 +461,136 @@ pub(crate) fn has_identifier_suffix(input: &str, end: usize) -> bool {
         .chars()
         .next()
         .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+}
+
+/// Encodes raw bytes as lowercase hexadecimal.
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Returns the lowercase hexadecimal MD5 digest of `data`.
+pub(crate) fn md5_hex(data: &[u8]) -> String {
+    hex_lower(&Md5::digest(data))
+}
+
+/// Parses an HTTP(S) or protocol-relative media URL, upgrades HTTP to HTTPS,
+/// and verifies it against `allowed_hosts`.
+pub(crate) fn parse_reviewed_https(raw: &str, allowed_hosts: &[&str]) -> Option<Url> {
+    let trimmed = raw.trim();
+    let mut url = if let Some(rest) = trimmed.strip_prefix("//") {
+        Url::parse(&format!("https://{rest}")).ok()?
+    } else {
+        Url::parse(trimmed).ok()?
+    };
+    if url.scheme() == "http" {
+        let _ = url.set_scheme("https");
+    }
+    is_reviewed_https_url(&url, allowed_hosts).then_some(url)
+}
+
+/// Resolves relative, protocol-relative, or plain-HTTP media URLs (optionally
+/// against `base`), upgrades HTTP, strips fragments, enforces port 443, and
+/// checks `allowed_hosts`. Only the host is logged on rejection.
+pub(crate) fn resolve_reviewed_media_url(
+    raw: &str,
+    base: Option<&Url>,
+    max_len: usize,
+    allowed_hosts: &[&str],
+    platform: PlatformId,
+) -> Option<Url> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > max_len {
+        return None;
+    }
+    if raw
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        || raw
+            .get(..11)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("javascript:"))
+    {
+        return None;
+    }
+
+    let mut url = match base {
+        Some(base) => base.join(raw).ok()?,
+        None => {
+            if let Some(rest) = raw.strip_prefix("//") {
+                Url::parse(&format!("https://{rest}")).ok()?
+            } else {
+                Url::parse(raw).ok()?
+            }
+        }
+    };
+    if url.scheme() == "http" {
+        url.set_scheme("https").ok()?;
+    }
+    url.set_fragment(None);
+    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
+        return None;
+    }
+    if !is_reviewed_https_url(&url, allowed_hosts) {
+        if let Some(host) = url.host_str() {
+            tracing::debug!(
+                platform = platform.as_str(),
+                host,
+                "skipping unreviewed media host"
+            );
+        }
+        return None;
+    }
+    Some(url)
+}
+
+/// Builds a `ResolvedPost` backed by an external `yt-dlp` download source.
+pub(crate) fn build_ytdlp_post(
+    platform: PlatformId,
+    post_id: String,
+    canonical_url: Url,
+    info: YtDlpInfo,
+    reviewed_hosts: &[&str],
+    allow_audio_only: bool,
+    live_error_key: &'static str,
+) -> Result<ResolvedPost> {
+    if info.is_live {
+        return Err(Error::UnsupportedContent(i18n::t(live_error_key).into()));
+    }
+    let cover_url = info
+        .thumbnail_url
+        .filter(|url| is_reviewed_https_url(url, reviewed_hosts));
+    let source = MediaSource::new(canonical_url.clone())
+        .with_provenance(MediaSourceKind::External)
+        .with_codec(info.codec)
+        .with_dimensions(info.width, info.height)
+        .with_size_hint(info.size_hint)
+        .with_duration_secs(info.duration_secs)
+        .with_thumb_url(cover_url.clone());
+    let mut post = if allow_audio_only && info.is_audio_only {
+        ResolvedPost::new_audio(
+            platform,
+            post_id,
+            canonical_url,
+            info.title,
+            cover_url,
+            source,
+        )
+    } else {
+        ResolvedPost::new_video(
+            platform,
+            post_id,
+            canonical_url,
+            info.title,
+            cover_url,
+            source,
+            Vec::new(),
+        )
+    };
+    post.content = info.description;
+    Ok(post)
 }

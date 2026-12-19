@@ -1,10 +1,8 @@
-use std::{
-    fmt::Write as _,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use md5::{Digest, Md5};
 use rand::Rng;
+
+use crate::platforms::util::md5_hex;
 
 const BASE36: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -26,12 +24,7 @@ pub(super) fn generate_a1() -> String {
 }
 
 pub(super) fn generate_web_id(a1: &str) -> String {
-    let digest = Md5::digest(a1.as_bytes());
-    let mut hex = String::with_capacity(32);
-    for b in digest {
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    hex
+    md5_hex(a1.as_bytes())
 }
 
 fn crc32_ieee(bytes: &[u8]) -> u32 {

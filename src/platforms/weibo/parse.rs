@@ -12,8 +12,8 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
     model::{MediaItem, MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
+    platforms::util::resolve_reviewed_media_url,
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -813,28 +813,11 @@ fn strip_html_fragment(raw: &str) -> String {
 /// Resolves protocol-relative or plain-HTTP media URLs, upgrades HTTP, and
 /// checks the reviewed allowlist. Only the host is logged.
 fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw.len() > MAX_MEDIA_URL_LEN {
-        return None;
-    }
-    let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("data:") || lower.starts_with("javascript:") {
-        return None;
-    }
-
-    let mut url = base.join(raw).ok()?;
-    if url.scheme() == "http" {
-        url.set_scheme("https").ok()?;
-    }
-    url.set_fragment(None);
-    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
-        return None;
-    }
-    if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
-        if let Some(host) = url.host_str() {
-            tracing::debug!(host, "skipping unreviewed Weibo media host");
-        }
-        return None;
-    }
-    Some(url)
+    resolve_reviewed_media_url(
+        raw,
+        Some(base),
+        MAX_MEDIA_URL_LEN,
+        REVIEWED_MEDIA_HOSTS,
+        PlatformId::Weibo,
+    )
 }

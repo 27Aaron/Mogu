@@ -7,9 +7,8 @@ use url::Url;
 
 use crate::{
     Error, PlatformId, Result,
-    media::host::is_reviewed_https_url,
     model::{MediaSource, MediaSourceKind, ResolvedPost, VideoCodec},
-    platforms::util::normalize_whitespace,
+    platforms::util::{normalize_whitespace, resolve_reviewed_media_url},
 };
 
 use super::hosts::REVIEWED_MEDIA_HOSTS;
@@ -218,30 +217,13 @@ fn media_dimension(value: &Value, key: &str) -> Option<u32> {
 /// Resolves protocol-relative or plain-HTTP media URLs against the item page,
 /// upgrades HTTP, and checks the reviewed allowlist. Only the host is logged.
 fn reviewed_media_url(raw: &str, base: &Url) -> Option<Url> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw.len() > MAX_MEDIA_URL_LEN {
-        return None;
-    }
-    let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("data:") || lower.starts_with("javascript:") {
-        return None;
-    }
-
-    let mut url = base.join(raw).ok()?;
-    if url.scheme() == "http" {
-        url.set_scheme("https").ok()?;
-    }
-    url.set_fragment(None);
-    if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
-        return None;
-    }
-    if !is_reviewed_https_url(&url, REVIEWED_MEDIA_HOSTS) {
-        if let Some(host) = url.host_str() {
-            tracing::debug!(host, "skipping unreviewed Pipix media host");
-        }
-        return None;
-    }
-    Some(url)
+    resolve_reviewed_media_url(
+        raw,
+        Some(base),
+        MAX_MEDIA_URL_LEN,
+        REVIEWED_MEDIA_HOSTS,
+        PlatformId::Pipix,
+    )
 }
 
 fn image_source(url: Url) -> MediaSource {
