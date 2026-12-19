@@ -197,6 +197,9 @@ async fn open_lock_file(lock_path: PathBuf) -> Result<File> {
             if metadata.nlink() != 1 {
                 return Err(std::io::Error::other("媒體鎖檔案不可有多個硬連結"));
             }
+            if !is_trusted_own_file(&metadata) {
+                return Err(std::io::Error::other("媒體鎖檔案擁有者或權限不可信"));
+            }
         }
         Ok(file)
     })
@@ -565,6 +568,9 @@ pub(super) async fn open_private_file_append(
             if metadata.nlink() != 1 {
                 return Err(std::io::Error::other("媒體下載目的地不可有多個硬連結"));
             }
+            if !is_trusted_own_file(&metadata) {
+                return Err(std::io::Error::other("媒體續傳檔案擁有者或權限不可信"));
+            }
         }
         Ok(PendingFile::new(path, file))
     })
@@ -577,6 +583,32 @@ pub(super) async fn open_private_file_append(
         path: storage_path,
         source,
     })
+}
+
+pub(super) fn enforce_disk_write_budget(
+    directory: &Path,
+    disk_write_budget: &Arc<StdMutex<DiskWriteBudget>>,
+    chunk_bytes: u64,
+    checked_disk_space: &mut bool,
+) -> Result<()> {
+    let mut disk_budget = disk_write_budget
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let projected_bytes = disk_budget.unchecked_bytes.saturating_add(chunk_bytes);
+    let check_disk_space = !*checked_disk_space
+        || disk_budget.unchecked_bytes == 0
+        || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
+    if check_disk_space {
+        ensure_free_disk_space(directory, DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes))?;
+        disk_budget.unchecked_bytes = 0;
+        *checked_disk_space = true;
+    }
+    disk_budget.unchecked_bytes = if chunk_bytes >= DISK_CHECK_INTERVAL_BYTES {
+        0
+    } else {
+        disk_budget.unchecked_bytes.saturating_add(chunk_bytes)
+    };
+    Ok(())
 }
 
 pub(super) fn write_chunks<T: AsRef<[u8]>>(
@@ -596,30 +628,16 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
             .ok_or_else(|| Error::Download("媒體大小計算溢出".into()))?;
 
         let chunk_bytes = buffer.len() as u64;
-        let mut disk_budget = disk_write_budget
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let projected_bytes = disk_budget.unchecked_bytes.saturating_add(chunk_bytes);
-        let check_disk_space = !checked_disk_space
-            || disk_budget.unchecked_bytes == 0
-            || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
-        if check_disk_space {
-            ensure_free_disk_space(
-                pending_file.path.parent().ok_or_else(|| Error::Storage {
-                    path: pending_file.path.clone(),
-                    source: std::io::Error::other("媒體路徑沒有父目錄"),
-                })?,
-                DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes),
-            )?;
-            disk_budget.unchecked_bytes = 0;
-            checked_disk_space = true;
-        }
-        disk_budget.unchecked_bytes = if chunk_bytes >= DISK_CHECK_INTERVAL_BYTES {
-            0
-        } else {
-            disk_budget.unchecked_bytes.saturating_add(chunk_bytes)
-        };
-        drop(disk_budget);
+        let parent = pending_file.path.parent().ok_or_else(|| Error::Storage {
+            path: pending_file.path.clone(),
+            source: std::io::Error::other("媒體路徑沒有父目錄"),
+        })?;
+        enforce_disk_write_budget(
+            parent,
+            &disk_write_budget,
+            chunk_bytes,
+            &mut checked_disk_space,
+        )?;
 
         pending_file.file_mut()?.write_all(buffer)?;
         bytes = next_bytes;

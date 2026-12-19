@@ -177,6 +177,27 @@ pub(super) fn reject_encoded_response(response: &Response) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn extract_if_range_validator(headers: &HeaderMap) -> Option<String> {
+    if let Some(etag) = strong_etag(headers) {
+        return Some(etag.to_owned());
+    }
+    headers
+        .get(reqwest::header::LAST_MODIFIED)?
+        .to_str()
+        .ok()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+pub(super) fn strong_etag(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(reqwest::header::ETAG)?.to_str().ok()?.trim();
+    if raw.is_empty() || raw.starts_with("W/") || raw.starts_with("w/") {
+        return None;
+    }
+    Some(raw)
+}
+
 pub(super) fn map_reqwest_download_error(error: reqwest::Error) -> Error {
     if error.is_timeout() {
         Error::Network("媒體請求逾時".to_owned())

@@ -1597,3 +1597,26 @@ async fn plain_media_passes_through_without_a_decryptor() {
     assert!(kept.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn if_range_validator_prefers_strong_etag_and_skips_weak_etag() {
+    use reqwest::header::{ETAG, HeaderMap, HeaderValue, LAST_MODIFIED};
+
+    let mut headers = HeaderMap::new();
+    headers.insert(ETAG, HeaderValue::from_static("\"abc123\""));
+    headers.insert(
+        LAST_MODIFIED,
+        HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+    );
+    assert_eq!(
+        extract_if_range_validator(&headers).as_deref(),
+        Some("\"abc123\"")
+    );
+
+    headers.insert(ETAG, HeaderValue::from_static("W/\"weak\""));
+    assert_eq!(strong_etag(&headers), None);
+    assert_eq!(
+        extract_if_range_validator(&headers).as_deref(),
+        Some("Wed, 21 Oct 2015 07:28:00 GMT")
+    );
+}
