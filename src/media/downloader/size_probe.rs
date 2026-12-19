@@ -14,10 +14,10 @@ use reqwest::{
 use tokio::{sync::Semaphore, task::JoinSet, time::timeout_at};
 use url::Url;
 
-use crate::{ResolvedPost, Result, media::DownloadRequestIdentity};
+use crate::{MediaSourceKind, ResolvedPost, Result, media::DownloadRequestIdentity};
 
 use super::CONNECT_TIMEOUT;
-use super::http::parse_content_range;
+use super::http::{parse_content_range, proxy_http_client};
 use super::ssrf::{normalize_allowed_hosts, resolve_public_addresses, validate_media_url};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -32,18 +32,26 @@ pub async fn enrich_missing_size_hints(
     allowed_hosts: &[&str],
     identity: DownloadRequestIdentity,
 ) {
+    enrich_missing_size_hints_with_proxy(post, allowed_hosts, identity, None).await;
+}
+
+/// Like [`enrich_missing_size_hints`], routing probes through `proxy` when set.
+pub async fn enrich_missing_size_hints_with_proxy(
+    post: &mut ResolvedPost,
+    allowed_hosts: &[&str],
+    identity: DownloadRequestIdentity,
+    proxy: Option<&Url>,
+) {
     let Ok(allowed) = normalize_allowed_hosts(allowed_hosts.iter().copied()) else {
         return;
     };
 
-    // Probe each unique CDN URL once.
+    // Probe each unique direct CDN URL once; never probe External webpage URLs.
     let mut missing = Vec::<(Url, Vec<usize>)>::new();
     let mut positions = HashMap::<Url, usize>::new();
-    for (index, source) in post
-        .media_sources()
-        .enumerate()
-        .filter(|(_, source)| source.size_hint.is_none())
-    {
+    for (index, source) in post.media_sources().enumerate().filter(|(_, source)| {
+        source.size_hint.is_none() && source.provenance != MediaSourceKind::External
+    }) {
         if let Some(position) = positions.get(&source.url).copied() {
             missing[position].1.push(index);
         } else {
@@ -51,20 +59,25 @@ pub async fn enrich_missing_size_hints(
             missing.push((source.url.clone(), vec![index]));
         }
     }
+    if missing.is_empty() {
+        return;
+    }
 
     let identity = Arc::new(identity);
     let allowed = Arc::new(allowed);
+    let proxy = proxy.cloned().map(Arc::new);
     let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES));
     let mut probes = JoinSet::new();
     for (url, indices) in missing {
         let identity = Arc::clone(&identity);
         let allowed = Arc::clone(&allowed);
+        let proxy = proxy.clone();
         let permits = Arc::clone(&permits);
         probes.spawn(async move {
             let Ok(_permit) = permits.acquire_owned().await else {
                 return (indices, None);
             };
-            let size = probe_content_length(&url, &identity, &allowed)
+            let size = probe_content_length(&url, &identity, &allowed, proxy.as_deref())
                 .await
                 .ok()
                 .flatten();
@@ -97,23 +110,34 @@ async fn probe_content_length(
     url: &Url,
     identity: &DownloadRequestIdentity,
     allowed: &HashSet<String>,
+    proxy: Option<&Url>,
 ) -> Result<Option<u64>> {
+    let proxied_client = match proxy {
+        Some(proxy_url) => Some(proxy_http_client(proxy_url, PROBE_TIMEOUT)?),
+        None => None,
+    };
     let mut current = url.clone();
     for _ in 0..=MAX_REDIRECTS {
         let host = validate_media_url(&current, allowed)?.to_ascii_lowercase();
-        let port = current.port_or_known_default().unwrap_or(443);
-        let addresses = resolve_public_addresses(&host, port).await?;
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(PROBE_TIMEOUT)
-            .https_only(true)
-            .no_proxy()
-            .resolve_to_addrs(&host, &addresses)
-            .build()
-            .map_err(|_| crate::Error::Config("無法初始化容量探測 HTTP 用戶端".into()))?;
+        let owned_client;
+        let client = if let Some(client) = proxied_client.as_ref() {
+            client
+        } else {
+            let port = current.port_or_known_default().unwrap_or(443);
+            let addresses = resolve_public_addresses(&host, port).await?;
+            owned_client = Client::builder()
+                .redirect(Policy::none())
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(PROBE_TIMEOUT)
+                .https_only(true)
+                .no_proxy()
+                .resolve_to_addrs(&host, &addresses)
+                .build()
+                .map_err(|_| crate::Error::Config("無法初始化容量探測 HTTP 用戶端".into()))?;
+            &owned_client
+        };
 
-        let head = request_raw(&client, Method::HEAD, &current, identity, false).await?;
+        let head = request_raw(client, Method::HEAD, &current, identity, false).await?;
         if head.status().is_redirection() {
             if let Some(next) = redirect_location(&head, &current) {
                 current = next;
@@ -125,7 +149,7 @@ async fn probe_content_length(
             return Ok(Some(len));
         }
 
-        let ranged = request_raw(&client, Method::GET, &current, identity, true).await?;
+        let ranged = request_raw(client, Method::GET, &current, identity, true).await?;
         if ranged.status().is_redirection() {
             if let Some(next) = redirect_location(&ranged, &current) {
                 current = next;

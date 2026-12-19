@@ -71,6 +71,7 @@ const RELAY_PROVIDERS: &[&str] = &[
 pub struct ThreadsResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -79,6 +80,7 @@ impl fmt::Debug for ThreadsResolver {
         formatter
             .debug_struct("ThreadsResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -105,6 +107,7 @@ impl ThreadsResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -286,5 +289,9 @@ impl PlatformResolver for ThreadsResolver {
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         Self::resolve_url(self, url).await
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 }

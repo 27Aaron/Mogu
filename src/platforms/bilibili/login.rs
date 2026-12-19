@@ -3,7 +3,7 @@
 use std::{future::Future, sync::OnceLock, time::Duration};
 
 use reqwest::{
-    Client,
+    Client, Proxy,
     cookie::{CookieStore, Jar},
     header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, LOCATION, REFERER, SET_COOKIE, USER_AGENT},
     redirect::Policy,
@@ -73,7 +73,12 @@ pub enum QrPollStatus {
 
 /// Starts a web QR login session.
 pub async fn start_web_qr_login() -> Result<QrLoginSession> {
-    let client = passport_client()?;
+    start_web_qr_login_with_proxy(None).await
+}
+
+/// Starts a web QR login session, optionally routing through `proxy`.
+pub async fn start_web_qr_login_with_proxy(proxy: Option<&Url>) -> Result<QrLoginSession> {
+    let client = passport_client_with_proxy(proxy)?;
     let response = client
         .get(GENERATE_URL)
         .header(ACCEPT, "application/json")
@@ -126,11 +131,19 @@ pub async fn start_web_qr_login() -> Result<QrLoginSession> {
 
 /// Polls a QR session once.
 pub async fn poll_web_qr_login(qrcode_key: &str) -> Result<QrPollStatus> {
+    poll_web_qr_login_with_proxy(qrcode_key, None).await
+}
+
+/// Polls a QR session once, optionally routing through `proxy`.
+pub async fn poll_web_qr_login_with_proxy(
+    qrcode_key: &str,
+    proxy: Option<&Url>,
+) -> Result<QrPollStatus> {
     let qrcode_key = qrcode_key.trim();
     if !valid_qrcode_key(qrcode_key) {
         return Err(Error::Config("qrcode_key 格式無效".into()));
     }
-    let client = passport_client()?;
+    let client = passport_client_with_proxy(proxy)?;
     let mut endpoint =
         Url::parse(POLL_URL).map_err(|_| Error::Config("嗶哩嗶哩 poll API 位址無效".into()))?;
     endpoint
@@ -209,8 +222,18 @@ pub async fn wait_web_qr_login(
     poll_interval: Duration,
     overall_timeout: Duration,
 ) -> Result<CookieCredential> {
+    wait_web_qr_login_with_proxy(qrcode_key, poll_interval, overall_timeout, None).await
+}
+
+/// Like [`wait_web_qr_login`], routing polls through `proxy` when configured.
+pub async fn wait_web_qr_login_with_proxy(
+    qrcode_key: &str,
+    poll_interval: Duration,
+    overall_timeout: Duration,
+    proxy: Option<&Url>,
+) -> Result<CookieCredential> {
     wait_for_login(poll_interval, overall_timeout, || {
-        poll_web_qr_login(qrcode_key)
+        poll_web_qr_login_with_proxy(qrcode_key, proxy)
     })
     .await
 }
@@ -486,7 +509,18 @@ fn is_allowed_bilibili_url(url: &Url) -> bool {
     })
 }
 
-fn passport_client() -> Result<Client> {
+fn passport_client_with_proxy(proxy: Option<&Url>) -> Result<Client> {
+    if let Some(proxy_url) = proxy {
+        let parsed =
+            Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+        return Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .redirect(Policy::none())
+            .proxy(parsed)
+            .build()
+            .map_err(|_| Error::Config("無法初始化嗶哩嗶哩登入 HTTP 用戶端".into()));
+    }
     static CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());

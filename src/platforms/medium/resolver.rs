@@ -44,6 +44,7 @@ query P($id: ID!) {
 pub struct MediumResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl fmt::Debug for MediumResolver {
@@ -51,6 +52,7 @@ impl fmt::Debug for MediumResolver {
         formatter
             .debug_struct("MediumResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -68,7 +70,11 @@ impl MediumResolver {
             false,
             "無法初始化 Medium TLS 用戶端",
         )?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+        })
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -136,5 +142,9 @@ impl PlatformResolver for MediumResolver {
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         Self::resolve_url(self, url).await
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 }

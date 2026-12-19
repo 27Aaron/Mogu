@@ -11,7 +11,7 @@ use std::{
 
 use regex::Regex;
 use reqwest::{
-    Client,
+    Client, Proxy,
     cookie::{CookieStore, Jar},
     header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT},
     redirect::Policy,
@@ -104,8 +104,13 @@ pub enum QrPollStatus {
 
 /// Starts Yuanbao login and downloads its Weixin QR image.
 pub async fn start_web_qr_login() -> Result<QrLoginSession> {
+    start_web_qr_login_with_proxy(None).await
+}
+
+/// Like [`start_web_qr_login`], routing login traffic through `proxy` when configured.
+pub async fn start_web_qr_login_with_proxy(proxy: Option<&Url>) -> Result<QrLoginSession> {
     let cookies = Arc::new(Jar::default());
-    let client = login_client(Arc::clone(&cookies))?;
+    let client = login_client(Arc::clone(&cookies), proxy)?;
     let nonce = Uuid::new_v4().simple().to_string();
     let callback_url = callback_url(&nonce)?;
     let connect_url = qrconnect_url(&callback_url, now_millis()?)?;
@@ -483,8 +488,8 @@ fn missing_cookie_error(value: &Value) -> Error {
     login_unavailable("QR Code 掃描成功但未拿到元寶登入 Cookie，請重試")
 }
 
-fn login_client(cookies: Arc<Jar>) -> Result<Client> {
-    Client::builder()
+fn login_client(cookies: Arc<Jar>, proxy: Option<&Url>) -> Result<Client> {
+    let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(35))
         .redirect(Policy::custom(|attempt| {
@@ -494,8 +499,15 @@ fn login_client(cookies: Arc<Jar>) -> Result<Client> {
                 attempt.follow()
             }
         }))
-        .cookie_provider(cookies)
-        .no_proxy()
+        .cookie_provider(cookies);
+    if let Some(proxy_url) = proxy {
+        let parsed =
+            Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址格式無效".into()))?;
+        builder = builder.proxy(parsed);
+    } else {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|_| Error::Config("無法初始化元寶 QR Code 掃描登入用戶端".into()))
 }

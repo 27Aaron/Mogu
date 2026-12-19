@@ -295,10 +295,11 @@ impl Mogu {
                 .resolve_text(input)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
-            crate::media::enrich_missing_size_hints(
+            crate::media::enrich_missing_size_hints_with_proxy(
                 &mut post,
                 spec.reviewed_media_hosts(),
                 spec.download_identity(),
+                platform.proxy(),
             )
             .instrument(tracing::info_span!("media.probe_size", platform = id))
             .await;
@@ -318,10 +319,11 @@ impl Mogu {
                 .resolve_url(url)
                 .instrument(tracing::info_span!("platform.resolve", platform = id))
                 .await?;
-            crate::media::enrich_missing_size_hints(
+            crate::media::enrich_missing_size_hints_with_proxy(
                 &mut post,
                 spec.reviewed_media_hosts(),
                 spec.download_identity(),
+                platform.proxy(),
             )
             .instrument(tracing::info_span!("media.probe_size", platform = id))
             .await;

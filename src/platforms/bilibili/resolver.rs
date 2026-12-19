@@ -446,6 +446,10 @@ impl PlatformResolver for BilibiliResolver {
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         BilibiliResolver::resolve_url(self, url).await
     }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
+    }
 }
 
 fn map_status(status: StatusCode) -> Result<()> {

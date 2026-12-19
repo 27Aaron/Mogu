@@ -760,6 +760,9 @@ fn build_base_command(
         command.arg("--config-locations").arg(proxy_conf.path());
     } else if let Some(proxy) = &config.proxy {
         command.arg("--proxy").arg(proxy.as_str());
+    } else {
+        // Prevent yt-dlp from silently inheriting ambient HTTP_PROXY/HTTPS_PROXY.
+        command.arg("--proxy").arg("");
     }
     if let Some(cookie) = cookie_file {
         command.arg("--cookies").arg(cookie.path());
@@ -1143,5 +1146,13 @@ mod tests {
         assert!(args.contains(&"--ignore-config".to_owned()));
         assert!(args.contains(&"--config-locations".to_owned()));
         assert!(args.iter().all(|arg| !arg.contains("hunter2")));
+
+        let direct_cmd = build_base_command(&YtDlpConfig::new(), None, None);
+        let direct_args: Vec<String> = direct_cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(direct_args.windows(2).any(|pair| pair == ["--proxy", ""]));
     }
 }

@@ -10,6 +10,8 @@ use wreq_util::Emulation;
 
 use crate::{Error, Result};
 
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(crate) fn browser_tls_client(
     timeout: Duration,
     proxy: Option<&Url>,
@@ -20,12 +22,15 @@ pub(crate) fn browser_tls_client(
         .emulation(Emulation::Chrome136)
         .redirect(redirect::Policy::none())
         .https_only(true)
+        .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
         .timeout(timeout)
         .cookie_store(enable_cookie_store);
     if let Some(proxy_url) = proxy {
         let parsed =
             Proxy::all(proxy_url.as_str()).map_err(|_| Error::Config("代理位址無效".into()))?;
         builder = builder.proxy(parsed);
+    } else {
+        builder = builder.no_proxy();
     }
     builder
         .build()

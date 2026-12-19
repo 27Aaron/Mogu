@@ -96,4 +96,8 @@ impl PlatformResolver for YouTubeResolver {
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         Self::resolve_url(self, url).await
     }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
+    }
 }

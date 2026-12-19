@@ -10,7 +10,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use size_probe::enrich_missing_size_hints;
+pub use size_probe::{enrich_missing_size_hints, enrich_missing_size_hints_with_proxy};
 
 use std::{
     collections::HashMap,

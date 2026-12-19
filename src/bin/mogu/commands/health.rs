@@ -400,8 +400,14 @@ fn print_health(kit: &mogu::Mogu) {
 
 /// Runs Weixin QR login and saves `YUANBAO_COOKIE`.
 pub async fn weixin_login() -> Result<()> {
+    let proxy = ProxyStore::default_store()
+        .get_platform(PlatformId::WeixinChannels)?
+        .parse_proxy
+        .as_deref()
+        .map(mogu::validate_proxy_url)
+        .transpose()?;
     ui::note("requesting Yuanbao Weixin QR login…");
-    let session = weixin_channels::start_web_qr_login().await?;
+    let session = weixin_channels::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
     qr::print_yuanbao_qr(&session);
 
     ui::note("open Weixin → scan → confirm");
@@ -461,18 +467,25 @@ pub fn weixin_status() -> Result<()> {
 
 /// Runs Bilibili QR login and saves `BILIBILI_COOKIE`.
 pub async fn bilibili_login() -> Result<()> {
+    let proxy = ProxyStore::default_store()
+        .get_platform(PlatformId::Bilibili)?
+        .parse_proxy
+        .as_deref()
+        .map(mogu::validate_proxy_url)
+        .transpose()?;
     ui::note("requesting Bilibili QR login…");
-    let session = mogu::bilibili::start_web_qr_login().await?;
+    let session = mogu::bilibili::start_web_qr_login_with_proxy(proxy.as_ref()).await?;
 
     qr::print_qr_or_url(&session.url);
 
     ui::note("open the Bilibili app → scan → confirm");
     ui::note("waiting for scan (timeout 180s)…");
 
-    let cookie = mogu::bilibili::wait_web_qr_login(
+    let cookie = mogu::bilibili::wait_web_qr_login_with_proxy(
         &session.qrcode_key,
         Duration::from_secs(1),
         Duration::from_secs(180),
+        proxy.as_ref(),
     )
     .await?;
 

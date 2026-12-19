@@ -212,6 +212,11 @@ pub trait PlatformResolver: Sync {
     }
 
     fn resolve_url(&self, url: &Url) -> impl Future<Output = Result<ResolvedPost>> + Send;
+
+    /// Returns the explicit proxy configured on this resolver, if any.
+    fn proxy(&self) -> Option<&Url> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +295,36 @@ impl Platform {
 
     pub fn extract_share_url(&self, input: &str) -> Result<Url> {
         self.spec().extract_share_url(input)
+    }
+
+    pub fn proxy(&self) -> Option<&Url> {
+        match self {
+            Self::Bangumi(resolver) => resolver.proxy(),
+            Self::Bilibili(resolver) => resolver.proxy(),
+            Self::Coolapk(resolver) => resolver.proxy(),
+            Self::Douban(resolver) => resolver.proxy(),
+            Self::Douyin(resolver) => resolver.proxy(),
+            Self::Facebook(resolver) => resolver.proxy(),
+            Self::Instagram(resolver) => resolver.proxy(),
+            Self::Jandan(resolver) => resolver.proxy(),
+            Self::Kuaishou(resolver) => resolver.proxy(),
+            Self::Medium(resolver) => resolver.proxy(),
+            Self::Pipix(resolver) => resolver.proxy(),
+            Self::Snapchat(resolver) => resolver.proxy(),
+            Self::Threads(resolver) => resolver.proxy(),
+            Self::Tieba(resolver) => resolver.proxy(),
+            Self::Tiktok(resolver) => resolver.proxy(),
+            Self::Toutiao(resolver) => resolver.proxy(),
+            Self::Twitter(resolver) => resolver.proxy(),
+            Self::Weibo(resolver) => resolver.proxy(),
+            Self::WeixinArticle(resolver) => resolver.proxy(),
+            Self::WeixinChannels(resolver) => resolver.proxy(),
+            Self::Xhs(resolver) => resolver.proxy(),
+            Self::Xiaoheihe(resolver) => resolver.proxy(),
+            Self::Youtube(resolver) => resolver.proxy(),
+            Self::Zhihu(resolver) => resolver.proxy(),
+            Self::Zuiyou(resolver) => resolver.proxy(),
+        }
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {

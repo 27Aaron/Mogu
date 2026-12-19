@@ -39,6 +39,7 @@ const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 pub struct TwitterResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -47,6 +48,7 @@ impl fmt::Debug for TwitterResolver {
         formatter
             .debug_struct("TwitterResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -73,6 +75,7 @@ impl TwitterResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -187,5 +190,9 @@ impl PlatformResolver for TwitterResolver {
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         Self::resolve_url(self, url).await
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 }
