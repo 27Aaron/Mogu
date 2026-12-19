@@ -2,7 +2,6 @@
 //!
 //! Covers:
 //! - Auth cookie header injection & Debug redaction (`0e5c7a2`)
-//! - Dotenv upsert round-trip & deduplication (`0e5c7a2`)
 //! - Media host allowlist normalization
 //! - ISO BMFF prefix parser safety & termination (`908a419`)
 //! - PlatformId parse bijection
@@ -13,7 +12,7 @@
 
 use mogu::{
     PlatformId,
-    auth::{CookieCredential, upsert_dotenv_var},
+    auth::CookieCredential,
     media::{MediaDownloader, bmff::looks_like_bmff},
 };
 
@@ -79,46 +78,6 @@ fn prop_cookie_credential_rejects_control_chars_and_redacts_debug() {
             );
         }
     }
-}
-
-#[test]
-fn prop_dotenv_upsert_round_trips_and_deduplicates() {
-    let mut rng = Rng::new(0xD07E_4F01);
-    let chars: Vec<char> = "abcXYZ0123456789= ;'\"#$\\/_-!@".chars().collect();
-    let dir = std::env::temp_dir().join(format!("mogu-prop-dotenv-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join(".env.local");
-
-    for i in 0..50 {
-        let len = 1 + rng.gen_range(40);
-        let val: String = (0..len)
-            .map(|_| chars[rng.gen_range(chars.len())])
-            .collect();
-        let key = "PROP_TEST_KEY";
-        upsert_dotenv_var(&path, key, &val).expect("upsert succeeds");
-
-        let content = std::fs::read_to_string(&path).expect("read .env.local");
-        let occurrences = content
-            .lines()
-            .filter(|line| line.starts_with(&format!("{key}=")))
-            .count();
-        assert_eq!(
-            occurrences, 1,
-            "iteration {i}: duplicate keys in .env.local"
-        );
-        // What the CLI loads back must be exactly what was written.
-        let loaded: Vec<(String, String)> = dotenvy::from_path_iter(&path)
-            .expect("parse .env.local")
-            .map(|entry| entry.expect("valid entry"))
-            .collect();
-        assert_eq!(
-            loaded,
-            vec![(key.to_owned(), val.clone())],
-            "iteration {i}: value did not round-trip"
-        );
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents. Keep this file short: structural rules (module layout, alphabetical platform order, sorted host allowlists, README table sync, `#[ignore]` live tests, `.env.local` isolation) are enforced by `tests/architecture.rs` and CI—do not duplicate them here.
+Guidance for coding agents. Keep this file short: structural rules (module layout, alphabetical platform order, sorted host allowlists, README table sync, `#[ignore]` live tests, CLI state DB isolation) are enforced by `tests/architecture.rs` and CI—do not duplicate them here.
 
 ## Commands
 

@@ -113,8 +113,6 @@ async fn downloads_decrypts_and_probes_weixin_channels_sample() {
 }
 
 async fn resolve_sample() -> ResolvedPost {
-    let _ = dotenvy::from_filename(".env.local");
-    let _ = dotenvy::dotenv();
     let cookie = match env::var("YUANBAO_COOKIE") {
         Ok(cookie) if !cookie.trim().is_empty() => cookie,
         Ok(_) | Err(env::VarError::NotPresent) => {

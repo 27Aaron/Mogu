@@ -10,7 +10,7 @@
 - 透過統一的安全下載器下載影片、圖片集與文章圖片。
 - 將文章正文儲存為 Markdown，並把圖片連結改寫為本機檔案。
 - 輸出結構化 JSON，便於腳本與管線處理。
-- 登入憑證僅儲存在權限受限的 `.env.local`。
+- 登入憑證、代理與語言設定統一儲存在權限受限的 SQLite 資料庫（`./mogu.db`，可用 `MOGU_DB` 覆蓋）。
 
 ## 支援的平台
 
@@ -83,14 +83,24 @@ mogu doctor
 
 ## 憑證
 
-所有 12 個支援登入的平台（`bilibili`、`douban`、`douyin`、`instagram`、`kuaishou`、`threads`、`tiktok`、`twitter`、`weixin_channels`、`xhs`、`youtube`、`zhihu`）均支援終端機 QR Code 登入，並將憑證以 `0600` 權限儲存到 `.env.local`：
+所有 12 個支援登入的平台（`bilibili`、`douban`、`douyin`、`instagram`、`kuaishou`、`threads`、`tiktok`、`twitter`、`weixin_channels`、`xhs`、`youtube`、`zhihu`）均支援終端機 QR Code 登入，並將憑證、各平台代理與顯示語言以 `0600` 權限儲存到本機 SQLite 資料庫（預設 `./mogu.db`，可用 `MOGU_DB` 指定路徑）：
 
 ```bash
 mogu auth login <platform>     # 終端機 QR Code 登入（原生 QR 或本機區網 QR 橋接）
+mogu auth set <platform>       # 隱藏輸入手動儲存平台 Cookie
 mogu auth status               # 查看各平台憑證狀態
-mogu bilibili login            # 嗶哩嗶哩原生 QR 快捷登入 -> BILIBILI_COOKIE
-mogu weixin login              # 微信視頻號原生 QR 快捷登入 -> YUANBAO_COOKIE
+mogu bilibili login            # 嗶哩嗶哩原生 QR 快捷登入
+mogu weixin login              # 微信視頻號原生 QR 快捷登入
 ```
+
+支援的執行期環境變數（若目前目錄存在 `.env` 亦會依白名單載入，範例見 [.env.example](./.env.example)）：
+
+- `MOGU_DB` — SQLite 資料庫路徑（預設 `./mogu.db`）
+- `MOGU_LANG` — 顯示語言（`en`、`zh-TW`、`zh-CN`、`ja`、`ru`）
+- `MOGU_OUT` — 預設下載目錄（預設 `./downloads`）
+- `MOGU_PROXY` — 全域備用代理網址
+- `MOGU_FFPROBE` — `ffprobe` 執行檔絕對路徑
+- `MOGU_YTDLP` — `yt-dlp` 執行檔路徑
 
 ## 開發
 

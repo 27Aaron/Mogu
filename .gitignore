@@ -3,7 +3,9 @@
 **/*.rs.bk
 rustc-ice-*.txt
 
-# Local environment and secrets
+# Local state database and secrets
+mogu.db
+mogu.db-*
 .env
 .env.local
 .env.*.local

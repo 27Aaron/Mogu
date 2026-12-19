@@ -123,7 +123,7 @@ pub enum Commands {
     Download {
         /// Share URL or pasted share text.
         input: String,
-        /// Output directory; defaults to `OUTPUT_DIR` or `./downloads`.
+        /// Output directory; defaults to `MOGU_OUT` or `./downloads`.
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Order for automatic source selection.
@@ -236,7 +236,7 @@ pub enum AuthCmd {
         /// Platform ID.
         platform: String,
     },
-    /// Remove the saved Cookie for a platform from `.env.local`.
+    /// Remove the saved Cookie for a platform from the local SQLite database.
     Logout {
         /// Platform ID.
         platform: String,
@@ -366,9 +366,9 @@ impl fmt::Debug for SetCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum BilibiliCmd {
-    /// Scan with Bilibili and save the cookie to `.env.local`.
+    /// Scan with Bilibili and save the cookie to the local SQLite database.
     Login,
-    /// Remove `BILIBILI_COOKIE` from `.env.local`.
+    /// Remove the saved Bilibili cookie from the local SQLite database.
     Logout,
     /// Check the local Bilibili cookie shape.
     Status,
@@ -376,9 +376,9 @@ pub enum BilibiliCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum WeixinCmd {
-    /// Scan with Weixin and save the Yuanbao cookie to `.env.local`.
+    /// Scan with Weixin and save the Yuanbao cookie to the local SQLite database.
     Login,
-    /// Remove `YUANBAO_COOKIE` from `.env.local`.
+    /// Remove the saved Yuanbao cookie from the local SQLite database.
     Logout,
     /// Check the local Yuanbao cookie shape.
     Status,

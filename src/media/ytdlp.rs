@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::{Error, Result, media::DownloadProgress, model::VideoCodec};
 
 const DEFAULT_YTDLP_BINARY: &str = "yt-dlp";
+const YTDLP_BINARY_ENV: &str = "MOGU_YTDLP";
 const DEFAULT_METADATA_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_YTDLP_JSON_BYTES: u64 = 16 * 1024 * 1024;
@@ -59,8 +60,12 @@ impl fmt::Debug for YtDlpConfig {
 
 impl Default for YtDlpConfig {
     fn default() -> Self {
+        let binary = std::env::var_os(YTDLP_BINARY_ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_YTDLP_BINARY));
         Self {
-            binary: PathBuf::from(DEFAULT_YTDLP_BINARY),
+            binary,
             metadata_timeout: DEFAULT_METADATA_TIMEOUT,
             download_timeout: DEFAULT_DOWNLOAD_TIMEOUT,
             proxy: None,

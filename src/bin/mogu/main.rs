@@ -18,7 +18,7 @@ use self::commands::{DownloadCmdOptions, ResolveCmdOptions};
 fn main() -> ExitCode {
     reset_sigpipe_to_default();
     let cli = Cli::parse();
-    // Apply an early locale before loading `.env.local` so startup errors are localized.
+    // Apply an early locale before loading `.env` so startup errors are localized.
     if let Some(raw) = cli.lang.as_deref()
         && let Some(locale) = mogu::Locale::parse(raw)
     {

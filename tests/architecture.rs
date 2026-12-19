@@ -170,9 +170,11 @@ fn live_integration_tests_are_ignored() {
 }
 
 #[test]
-fn platforms_and_media_do_not_touch_dotenv_local() {
-    assert_no_source_contains("src/platforms", ".env.local");
-    assert_no_source_contains("src/media", ".env.local");
+fn platforms_and_media_do_not_touch_cli_state_storage() {
+    for forbidden in [".env.local", "mogu.db", "rusqlite"] {
+        assert_no_source_contains("src/platforms", forbidden);
+        assert_no_source_contains("src/media", forbidden);
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ Rust library and CLI (`mogu`) for resolving social-media share links and downloa
 - Download videos, image sets, and article images through one secure downloader.
 - Save article bodies as Markdown with local image links.
 - Emit structured JSON for scripts and pipelines.
-- Keep login credentials in a private `.env.local`.
+- Keep login credentials, proxies, and locale settings in a private SQLite database (`./mogu.db`, or `MOGU_DB`).
 
 ## Supported platforms
 
@@ -83,14 +83,24 @@ mogu doctor
 
 ## Credentials
 
-Terminal QR login works for all 12 login-capable platforms (`bilibili`, `douban`, `douyin`, `instagram`, `kuaishou`, `threads`, `tiktok`, `twitter`, `weixin_channels`, `xhs`, `youtube`, `zhihu`) and stores credentials in `.env.local` with private `0600` permissions:
+Terminal QR login works for all 12 login-capable platforms (`bilibili`, `douban`, `douyin`, `instagram`, `kuaishou`, `threads`, `tiktok`, `twitter`, `weixin_channels`, `xhs`, `youtube`, `zhihu`) and stores credentials, per-platform proxies, and display locale in a private `0600` SQLite database (`./mogu.db` by default; override with `MOGU_DB`):
 
 ```bash
 mogu auth login <platform>     # terminal QR login (native QR or local LAN QR bridge)
+mogu auth set <platform>       # paste a platform Cookie interactively (hidden input)
 mogu auth status               # inspect credential status across platforms
-mogu bilibili login            # shorthand for Bilibili native QR -> BILIBILI_COOKIE
-mogu weixin login              # shorthand for Weixin Channels native QR -> YUANBAO_COOKIE
+mogu bilibili login            # shorthand for Bilibili native QR login
+mogu weixin login              # shorthand for Weixin Channels native QR login
 ```
+
+Runtime environment variables (also loaded from `./.env` when present; see [.env.example](./.env.example)):
+
+- `MOGU_DB` — SQLite database path (default `./mogu.db`)
+- `MOGU_LANG` — display language (`en`, `zh-TW`, `zh-CN`, `ja`, `ru`)
+- `MOGU_OUT` — default download directory (default `./downloads`)
+- `MOGU_PROXY` — global fallback proxy URL
+- `MOGU_FFPROBE` — absolute `ffprobe` executable path
+- `MOGU_YTDLP` — `yt-dlp` executable path
 
 ## Development
 

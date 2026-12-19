@@ -1,25 +1,31 @@
-//! Load environment configuration, persistent platform proxy config, and construct `Mogu`.
+//! SQLite-backed persistent state (cookies, platform proxies, display locale)
+//! and `Mogu` hub construction for the CLI.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     env, fmt,
     fs::OpenOptions,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use mogu::{
-    Error, Locale, Mogu, MoguBuilder, PLATFORM_AUTH_SPECS, PlatformId, Result, platform_auth_spec,
-    validate_proxy_url,
+    Error, Locale, Mogu, MoguBuilder, PlatformId, Result, platform_auth_spec, validate_proxy_url,
 };
-use serde::{Deserialize, Serialize};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use url::Url;
 
-const BILIBILI_COOKIE_ENV: &str = "BILIBILI_COOKIE";
-const YUANBAO_COOKIE_ENV: &str = "YUANBAO_COOKIE";
-const ENV_LOCAL_FILE: &str = ".env.local";
 const ENV_FILE: &str = ".env";
-const CONFIG_PATH_ENV: &str = "MOGU_CONFIG_PATH";
+const DEFAULT_DB_FILE: &str = "mogu.db";
+const DB_ENV: &str = "MOGU_DB";
+const LANG_ENV: &str = "MOGU_LANG";
+const OUT_ENV: &str = "MOGU_OUT";
+const PROXY_ENV: &str = "MOGU_PROXY";
+const FFPROBE_ENV: &str = "MOGU_FFPROBE";
+const YTDLP_ENV: &str = "MOGU_YTDLP";
+const SCHEMA_VERSION: i64 = 1;
+const LANG_SETTING_KEY: &str = "lang";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyTarget {
@@ -28,11 +34,9 @@ pub enum ProxyTarget {
     All,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PlatformProxyConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parse_proxy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_proxy: Option<String>,
 }
 
@@ -46,33 +50,125 @@ impl fmt::Debug for PlatformProxyConfig {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct FileConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    lang: Option<String>,
-    #[serde(default)]
-    platform: BTreeMap<String, PlatformProxyConfig>,
+/// Returns the active SQLite state database path (`MOGU_DB` or `./mogu.db`).
+pub fn db_path() -> PathBuf {
+    env::var_os(DB_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_DB_FILE))
 }
 
-impl fmt::Debug for FileConfig {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("FileConfig")
-            .field("lang", &self.lang)
-            .field("platforms", &self.platform.len())
-            .finish()
+/// Loads allowlisted `MOGU_*` variables (plus `RUST_LOG`) from `./.env` without
+/// overriding existing process environment variables.
+pub fn load_dotenv() -> Result<()> {
+    load_dotenv_file(Path::new(ENV_FILE))
+}
+
+fn is_allowed_dotenv_key(key: &str) -> bool {
+    matches!(
+        key,
+        DB_ENV | LANG_ENV | OUT_ENV | PROXY_ENV | FFPROBE_ENV | YTDLP_ENV | "RUST_LOG"
+    )
+}
+
+fn open_regular_env_file_if_present(path: &Path) -> io::Result<Option<std::fs::File>> {
+    #[cfg(not(unix))]
+    {
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                mogu::t("cli.env.not_regular_file"),
+            ));
+        }
     }
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                mogu::t("cli.env.not_regular_file"),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            mogu::t("cli.env.not_regular_file"),
+        ));
+    }
+    Ok(Some(file))
 }
 
-pub struct ProxyStore {
+fn parse_allowed_dotenv_entries(path: &Path) -> Result<Vec<(String, String)>> {
+    let Some(file) = open_regular_env_file_if_present(path).map_err(|error| {
+        Error::Config(mogu::tf(
+            "cli.env.load_failed",
+            &[
+                ("path", &path.display().to_string()),
+                ("detail", &error.to_string()),
+            ],
+        ))
+    })?
+    else {
+        return Ok(Vec::new());
+    };
+
+    let mut entries = Vec::new();
+    for item in dotenvy::from_read_iter(file) {
+        let (key, value) = item.map_err(|_| {
+            Error::Config(mogu::tf(
+                "cli.env.load_failed",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("detail", mogu::t("cli.env.syntax_error")),
+                ],
+            ))
+        })?;
+        if is_allowed_dotenv_key(&key) {
+            entries.push((key, value));
+        }
+    }
+    Ok(entries)
+}
+
+fn load_dotenv_file(path: &Path) -> Result<()> {
+    for (key, value) in parse_allowed_dotenv_entries(path)? {
+        if env::var_os(&key).is_none() {
+            // SAFETY: Called once at process startup in `main` before the Tokio
+            // runtime or any worker threads are spawned.
+            unsafe {
+                env::set_var(&key, &value);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// SQLite-backed persistent store for CLI cookies, proxies, and display locale.
+pub struct StateStore {
     path: PathBuf,
 }
 
-impl ProxyStore {
+impl StateStore {
     pub fn default_store() -> Self {
-        Self {
-            path: default_config_path(),
-        }
+        Self { path: db_path() }
     }
 
     #[cfg(test)]
@@ -80,61 +176,253 @@ impl ProxyStore {
         Self { path: path.into() }
     }
 
-    pub fn load_all(&self) -> Result<BTreeMap<String, PlatformProxyConfig>> {
-        Ok(self.read()?.platform)
-    }
-
     pub fn get_lang(&self) -> Result<Option<Locale>> {
-        let data = self.read()?;
-        data.lang.as_deref().map(parse_locale).transpose()
+        let Some(conn) = self.open_read()? else {
+            return Ok(None);
+        };
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![LANG_SETTING_KEY],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?;
+        raw.as_deref().map(parse_locale).transpose()
     }
 
     pub fn set_lang(&self, locale: Locale) -> Result<()> {
-        let mut data = self.read()?;
-        data.lang = Some(locale.code().to_owned());
-        self.write(&data)
+        let conn = self.open_write()?;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![LANG_SETTING_KEY, locale.code()],
+        )
+        .map_err(|_| self.db_write_error())?;
+        Ok(())
     }
 
     pub fn clear_lang(&self) -> Result<bool> {
-        let mut data = self.read()?;
-        let changed = data.lang.take().is_some();
-        if changed {
-            self.write(&data)?;
+        if !self.ensure_safe_db_path(false)? {
+            return Ok(false);
         }
-        Ok(changed)
+        let conn = self.open_write()?;
+        let changed = conn
+            .execute(
+                "DELETE FROM settings WHERE key = ?1",
+                params![LANG_SETTING_KEY],
+            )
+            .map_err(|_| self.db_write_error())?;
+        Ok(changed > 0)
     }
 
-    pub fn get_platform(&self, platform: PlatformId) -> Result<PlatformProxyConfig> {
-        let data = self.read()?;
-        Ok(data
-            .platform
-            .get(platform.as_str())
-            .cloned()
-            .unwrap_or_default())
+    pub fn get_cookie(&self, platform: PlatformId) -> Result<Option<String>> {
+        let Some(conn) = self.open_read()? else {
+            return Ok(None);
+        };
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT cookie FROM platform_cookies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?;
+        Ok(raw.filter(|value| !value.trim().is_empty()))
+    }
+
+    pub fn load_cookie_platforms(&self) -> Result<HashSet<String>> {
+        let Some(conn) = self.open_read()? else {
+            return Ok(HashSet::new());
+        };
+        let mut stmt = conn
+            .prepare("SELECT platform, cookie FROM platform_cookies")
+            .map_err(|_| self.db_read_error())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|_| self.db_read_error())?;
+        let mut set = HashSet::new();
+        for row in rows {
+            let (platform, cookie) = row.map_err(|_| self.db_read_error())?;
+            if !cookie.trim().is_empty() {
+                set.insert(platform);
+            }
+        }
+        Ok(set)
+    }
+
+    pub fn set_cookie(&self, platform: PlatformId, cookie: &str) -> Result<()> {
+        let conn = self.open_write()?;
+        conn.execute(
+            "INSERT INTO platform_cookies (platform, cookie, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(platform) DO UPDATE
+             SET cookie = excluded.cookie, updated_at = excluded.updated_at",
+            params![platform.as_str(), cookie, unix_timestamp()],
+        )
+        .map_err(|_| self.db_write_error())?;
+        Ok(())
+    }
+
+    pub fn clear_cookie(&self, platform: PlatformId) -> Result<bool> {
+        if !self.ensure_safe_db_path(false)? {
+            return Ok(false);
+        }
+        let conn = self.open_write()?;
+        let changed = conn
+            .execute(
+                "DELETE FROM platform_cookies WHERE platform = ?1",
+                params![platform.as_str()],
+            )
+            .map_err(|_| self.db_write_error())?;
+        Ok(changed > 0)
+    }
+
+    pub fn load_all_proxies(&self) -> Result<BTreeMap<String, PlatformProxyConfig>> {
+        let Some(conn) = self.open_read()? else {
+            return Ok(BTreeMap::new());
+        };
+        let mut stmt = conn
+            .prepare("SELECT platform, parse_proxy, download_proxy FROM platform_proxies")
+            .map_err(|_| self.db_read_error())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    PlatformProxyConfig {
+                        parse_proxy: row.get(1)?,
+                        download_proxy: row.get(2)?,
+                    },
+                ))
+            })
+            .map_err(|_| self.db_read_error())?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let (platform, cfg) = row.map_err(|_| self.db_read_error())?;
+            out.insert(platform, cfg);
+        }
+        Ok(out)
+    }
+
+    pub fn get_platform_proxy(&self, platform: PlatformId) -> Result<PlatformProxyConfig> {
+        let Some(conn) = self.open_read()? else {
+            return Ok(PlatformProxyConfig::default());
+        };
+        let row = conn
+            .query_row(
+                "SELECT parse_proxy, download_proxy FROM platform_proxies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| {
+                    Ok(PlatformProxyConfig {
+                        parse_proxy: row.get(0)?,
+                        download_proxy: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?;
+        Ok(row.unwrap_or_default())
+    }
+
+    pub fn get_platform_state(
+        &self,
+        platform: PlatformId,
+    ) -> Result<(PlatformProxyConfig, Option<String>)> {
+        let Some(conn) = self.open_read()? else {
+            return Ok((PlatformProxyConfig::default(), None));
+        };
+        let proxy = conn
+            .query_row(
+                "SELECT parse_proxy, download_proxy FROM platform_proxies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| {
+                    Ok(PlatformProxyConfig {
+                        parse_proxy: row.get(0)?,
+                        download_proxy: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?
+            .unwrap_or_default();
+        let cookie = conn
+            .query_row(
+                "SELECT cookie FROM platform_cookies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?
+            .filter(|value| !value.trim().is_empty());
+        Ok((proxy, cookie))
     }
 
     pub fn set_proxy(&self, platform: PlatformId, proxy: &str, target: ProxyTarget) -> Result<Url> {
         let validated = validate_proxy_url(proxy)?;
         let normalized = validated.to_string();
-        let mut data = self.read()?;
-        let entry = data
-            .platform
-            .entry(platform.as_str().to_owned())
-            .or_default();
+        let mut conn = self.open_write()?;
+        let tx = conn.transaction().map_err(|_| self.db_write_error())?;
+        let mut entry = tx
+            .query_row(
+                "SELECT parse_proxy, download_proxy FROM platform_proxies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| {
+                    Ok(PlatformProxyConfig {
+                        parse_proxy: row.get(0)?,
+                        download_proxy: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?
+            .unwrap_or_default();
         if matches!(target, ProxyTarget::Parse | ProxyTarget::All) {
             entry.parse_proxy = Some(normalized.clone());
         }
         if matches!(target, ProxyTarget::Download | ProxyTarget::All) {
             entry.download_proxy = Some(normalized);
         }
-        self.write(&data)?;
+        tx.execute(
+            "INSERT INTO platform_proxies (platform, parse_proxy, download_proxy, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(platform) DO UPDATE
+             SET parse_proxy = excluded.parse_proxy,
+                 download_proxy = excluded.download_proxy,
+                 updated_at = excluded.updated_at",
+            params![
+                platform.as_str(),
+                entry.parse_proxy,
+                entry.download_proxy,
+                unix_timestamp()
+            ],
+        )
+        .map_err(|_| self.db_write_error())?;
+        tx.commit().map_err(|_| self.db_write_error())?;
         Ok(validated)
     }
 
     pub fn clear_proxy(&self, platform: PlatformId, target: ProxyTarget) -> Result<bool> {
-        let mut data = self.read()?;
-        let key = platform.as_str();
-        let Some(entry) = data.platform.get_mut(key) else {
+        if !self.ensure_safe_db_path(false)? {
+            return Ok(false);
+        }
+        let mut conn = self.open_write()?;
+        let tx = conn.transaction().map_err(|_| self.db_write_error())?;
+        let Some(mut entry) = tx
+            .query_row(
+                "SELECT parse_proxy, download_proxy FROM platform_proxies WHERE platform = ?1",
+                params![platform.as_str()],
+                |row| {
+                    Ok(PlatformProxyConfig {
+                        parse_proxy: row.get(0)?,
+                        download_proxy: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|_| self.db_read_error())?
+        else {
             return Ok(false);
         };
         let mut changed = false;
@@ -148,80 +436,251 @@ impl ProxyStore {
         {
             changed = true;
         }
+        if !changed {
+            return Ok(false);
+        }
         if entry.parse_proxy.is_none() && entry.download_proxy.is_none() {
-            data.platform.remove(key);
+            tx.execute(
+                "DELETE FROM platform_proxies WHERE platform = ?1",
+                params![platform.as_str()],
+            )
+            .map_err(|_| self.db_write_error())?;
+        } else {
+            tx.execute(
+                "UPDATE platform_proxies
+                 SET parse_proxy = ?2, download_proxy = ?3, updated_at = ?4
+                 WHERE platform = ?1",
+                params![
+                    platform.as_str(),
+                    entry.parse_proxy,
+                    entry.download_proxy,
+                    unix_timestamp()
+                ],
+            )
+            .map_err(|_| self.db_write_error())?;
         }
-        if changed {
-            self.write(&data)?;
-        }
-        Ok(changed)
+        tx.commit().map_err(|_| self.db_write_error())?;
+        Ok(true)
     }
 
-    fn read(&self) -> Result<FileConfig> {
-        let Some(contents) =
-            read_regular_text_if_present(&self.path).map_err(|source| Error::Storage {
+    fn open_read(&self) -> Result<Option<Connection>> {
+        if !self.ensure_safe_db_path(false)? {
+            return Ok(None);
+        }
+        let conn = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|_| self.db_open_error())?;
+        conn.pragma_update(None, "busy_timeout", 5_000)
+            .map_err(|_| self.db_open_error())?;
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| self.db_read_error())?;
+        if version == 0 {
+            return Ok(None);
+        }
+        Ok(Some(conn))
+    }
+
+    fn open_write(&self) -> Result<Connection> {
+        self.ensure_safe_db_path(true)?;
+        let mut conn = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|_| self.db_open_error())?;
+        conn.execute_batch(
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = DELETE;
+             PRAGMA secure_delete = ON;
+             PRAGMA foreign_keys = ON;",
+        )
+        .map_err(|_| self.db_open_error())?;
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| self.db_read_error())?;
+        if version < SCHEMA_VERSION {
+            let tx = conn.transaction().map_err(|_| self.db_write_error())?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS settings (
+                     key   TEXT PRIMARY KEY NOT NULL,
+                     value TEXT NOT NULL
+                 ) STRICT;
+
+                 CREATE TABLE IF NOT EXISTS platform_cookies (
+                     platform   TEXT PRIMARY KEY NOT NULL,
+                     cookie     TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 ) STRICT;
+
+                 CREATE TABLE IF NOT EXISTS platform_proxies (
+                     platform       TEXT PRIMARY KEY NOT NULL,
+                     parse_proxy    TEXT,
+                     download_proxy TEXT,
+                     updated_at     INTEGER NOT NULL
+                 ) STRICT;
+
+                 PRAGMA user_version = 1;",
+            )
+            .map_err(|_| self.db_write_error())?;
+            tx.commit().map_err(|_| self.db_write_error())?;
+        }
+        Ok(conn)
+    }
+
+    /// Rejects symlinks, non-regular files, and multi-hardlink DB paths; when
+    /// `create_if_missing` is true, creates a new `0600` database file safely.
+    fn ensure_safe_db_path(&self, create_if_missing: bool) -> Result<bool> {
+        if self.path.file_name().is_none() {
+            return Err(Error::Config(mogu::tf(
+                "cli.db.invalid_path",
+                &[("path", &self.path.display().to_string())],
+            )));
+        }
+        self.reject_unsafe_sidecars()?;
+
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) => {
+                self.validate_existing_file(&metadata)?;
+                if create_if_missing {
+                    enforce_private_permissions(&self.path).map_err(|source| Error::Storage {
+                        path: self.path.clone(),
+                        source,
+                    })?;
+                }
+                Ok(true)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !create_if_missing {
+                    return Ok(false);
+                }
+                if let Some(parent) = self.path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent).map_err(|source| Error::Storage {
+                        path: parent.to_path_buf(),
+                        source,
+                    })?;
+                }
+                let mut options = OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+                }
+                match options.open(&self.path) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        let metadata = std::fs::symlink_metadata(&self.path).map_err(|source| {
+                            Error::Storage {
+                                path: self.path.clone(),
+                                source,
+                            }
+                        })?;
+                        self.validate_existing_file(&metadata)?;
+                        enforce_private_permissions(&self.path).map_err(|source| {
+                            Error::Storage {
+                                path: self.path.clone(),
+                                source,
+                            }
+                        })?;
+                        Ok(true)
+                    }
+                    Err(source) => Err(Error::Storage {
+                        path: self.path.clone(),
+                        source,
+                    }),
+                }
+            }
+            Err(source) => Err(Error::Storage {
                 path: self.path.clone(),
                 source,
-            })?
-        else {
-            return Ok(FileConfig::default());
-        };
-        toml::from_str(&contents).map_err(|_| {
-            Error::Config(mogu::tf(
-                "cli.config.parse_failed",
-                &[("path", &self.path.display().to_string())],
-            ))
-        })
+            }),
+        }
     }
 
-    fn write(&self, data: &FileConfig) -> Result<()> {
-        if let Some(parent) = self.path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|source| Error::Storage {
-                path: parent.to_owned(),
-                source,
-            })?;
+    fn validate_existing_file(&self, metadata: &std::fs::Metadata) -> Result<()> {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(Error::Config(mogu::tf(
+                "cli.db.not_regular_file",
+                &[("path", &self.path.display().to_string())],
+            )));
         }
-        ensure_target_not_symlink(&self.path).map_err(|source| Error::Storage {
-            path: self.path.clone(),
-            source,
-        })?;
-        let encoded = toml::to_string_pretty(data)
-            .map_err(|_| Error::Config(mogu::t("cli.config.serialize_failed").into()))?;
-        mogu::write_private_file(&self.path, encoded.as_bytes()).map_err(|source| Error::Storage {
-            path: self.path.clone(),
-            source,
-        })
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err(Error::Config(mogu::tf(
+                    "cli.db.not_regular_file",
+                    &[("path", &self.path.display().to_string())],
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn reject_unsafe_sidecars(&self) -> Result<()> {
+        for suffix in ["-journal", "-wal", "-shm"] {
+            let mut sidecar = self.path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            let sidecar_path = PathBuf::from(sidecar);
+            if let Ok(metadata) = std::fs::symlink_metadata(&sidecar_path)
+                && (metadata.file_type().is_symlink() || !metadata.is_file())
+            {
+                return Err(Error::Config(mogu::tf(
+                    "cli.db.not_regular_file",
+                    &[("path", &sidecar_path.display().to_string())],
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn db_open_error(&self) -> Error {
+        Error::Config(mogu::tf(
+            "cli.db.open_failed",
+            &[("path", &self.path.display().to_string())],
+        ))
+    }
+
+    fn db_read_error(&self) -> Error {
+        Error::Config(mogu::tf(
+            "cli.db.read_failed",
+            &[("path", &self.path.display().to_string())],
+        ))
+    }
+
+    fn db_write_error(&self) -> Error {
+        Error::Config(mogu::tf(
+            "cli.db.write_failed",
+            &[("path", &self.path.display().to_string())],
+        ))
     }
 }
 
-pub fn default_config_path() -> PathBuf {
-    if let Some(explicit) = env::var_os(CONFIG_PATH_ENV).filter(|v| !v.is_empty()) {
-        return PathBuf::from(explicit);
+#[cfg(unix)]
+fn enforce_private_permissions(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::symlink_metadata(path)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
-    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(xdg).join("mogu").join("config.toml");
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("mogu")
-            .join("config.toml");
-    }
-    #[cfg(windows)]
-    if let Some(appdata) = env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        return PathBuf::from(appdata).join("mogu").join("config.toml");
-    }
-    env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config")
-        .join("mogu")
-        .join("config.toml")
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn enforce_private_permissions(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+fn unix_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
 }
 
 pub fn available_locales_csv() -> String {
@@ -242,182 +701,52 @@ pub fn parse_locale(raw: &str) -> Result<Locale> {
 }
 
 /// Resolves the active display locale with priority:
-/// `--lang` > saved `config.toml` > `MOGU_LANG`/`LC_ALL`/`LC_MESSAGES`/`LANG` > `en`.
+/// `--lang` > `MOGU_LANG` > saved SQLite `settings.lang` > `en`.
 pub fn resolve_initial_locale(cli_lang: Option<&str>) -> Result<Locale> {
     if let Some(raw) = cli_lang {
         return parse_locale(raw);
     }
-    if let Ok(Some(saved)) = ProxyStore::default_store().get_lang() {
+    if let Ok(raw) = env::var(LANG_ENV) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return parse_locale(trimmed);
+        }
+    }
+    if let Ok(Some(saved)) = StateStore::default_store().get_lang() {
         return Ok(saved);
     }
-    Ok(Locale::detect_from_env())
+    Ok(Locale::default())
 }
 
-/// Returns the CLI-managed credential file.
-pub fn env_local_path() -> &'static Path {
-    Path::new(ENV_LOCAL_FILE)
-}
-
-/// Loads allowlisted Mogu variables from `.env.local`, then `.env`, without
-/// overriding process variables.
-///
-/// Only Mogu's own cookie and CLI keys are imported so an untrusted working
-/// directory's `.env` cannot inject loader/interpreter variables (such as
-/// `PYTHONPATH`, `LD_PRELOAD`, or `DYLD_INSERT_LIBRARIES`) or hijack
-/// `MOGU_CONFIG_PATH` / `FFPROBE_PATH`.
-pub fn load_dotenv() -> Result<()> {
-    load_dotenv_file(env_local_path())?;
-    load_dotenv_file(Path::new(ENV_FILE))
-}
-
-fn is_allowed_dotenv_key(key: &str) -> bool {
-    matches!(key, "MOGU_LANG" | "OUTPUT_DIR" | "RUST_LOG")
-        || PLATFORM_AUTH_SPECS.iter().any(|spec| spec.env_var == key)
-}
-
-fn open_regular_file_if_present(path: &Path) -> io::Result<Option<std::fs::File>> {
-    #[cfg(not(unix))]
-    {
-        let metadata = match std::fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                mogu::t("auth.dotenv.not_regular_file"),
-            ));
-        }
-    }
-
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-
-    let file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                mogu::t("auth.dotenv.not_regular_file"),
-            ));
-        }
-        Err(error) => return Err(error),
-    };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            mogu::t("auth.dotenv.not_regular_file"),
-        ));
-    }
-    Ok(Some(file))
-}
-
-fn read_regular_text_if_present(path: &Path) -> io::Result<Option<String>> {
-    let Some(mut file) = open_regular_file_if_present(path)? else {
-        return Ok(None);
-    };
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)?;
-    Ok(Some(contents))
-}
-
-fn ensure_target_not_symlink(path: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => Ok(()),
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            mogu::t("auth.dotenv.not_regular_file"),
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+fn global_fallback_proxy() -> Result<Option<Url>> {
+    match env::var(PROXY_ENV) {
+        Ok(raw) if !raw.trim().is_empty() => Ok(Some(validate_proxy_url(&raw)?)),
+        _ => Ok(None),
     }
 }
 
-fn parse_allowed_dotenv_entries(path: &Path) -> Result<Vec<(String, String)>> {
-    let Some(file) = open_regular_file_if_present(path).map_err(|error| {
-        Error::Config(mogu::tf(
-            "cli.config.dotenv_load_failed",
-            &[
-                ("path", &path.display().to_string()),
-                ("detail", &error.to_string()),
-            ],
-        ))
-    })?
-    else {
-        return Ok(Vec::new());
-    };
-    let mut entries = Vec::new();
-    for item in dotenvy::from_read_iter(file) {
-        match item {
-            Ok((key, value)) => {
-                if is_allowed_dotenv_key(&key) {
-                    entries.push((key, value));
-                }
-            }
-            Err(error) => {
-                let detail = dotenv_error_detail(error, path);
-                return Err(Error::Config(mogu::tf(
-                    "cli.config.dotenv_load_failed",
-                    &[("path", &path.display().to_string()), ("detail", &detail)],
-                )));
-            }
-        }
+/// Resolves the parse-stage proxy for `platform`:
+/// SQLite per-platform `parse_proxy` > `MOGU_PROXY` > direct.
+pub fn resolve_parse_proxy(platform: PlatformId) -> Result<Option<Url>> {
+    let stored = StateStore::default_store().get_platform_proxy(platform)?;
+    if let Some(raw) = stored.parse_proxy.as_deref() {
+        return Ok(Some(validate_proxy_url(raw)?));
     }
-    Ok(entries)
+    global_fallback_proxy()
 }
 
-fn load_dotenv_file(path: &Path) -> Result<()> {
-    let entries = parse_allowed_dotenv_entries(path)?;
-    for (key, value) in entries {
-        if env::var_os(&key).is_none() {
-            // SAFETY: `load_dotenv` runs during single-threaded CLI startup
-            // before the Tokio runtime or any worker threads are spawned.
-            unsafe {
-                env::set_var(&key, &value);
-            }
-        }
-    }
-    Ok(())
+pub fn ffprobe_binary() -> PathBuf {
+    env::var_os(FFPROBE_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ffprobe"))
 }
 
-/// Locates the offending physical line without ever echoing its content.
-fn dotenv_line_number(path: &Path, offending: &str) -> Option<usize> {
-    let contents = read_regular_text_if_present(path).ok()??;
-    let offending = offending.trim();
-    contents
-        .lines()
-        .position(|line| line.trim() == offending)
-        .map(|index| index + 1)
-}
-
-fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
-    match error {
-        // Avoid exposing the source line, which may contain credentials: the
-        // parser's offset counts characters inside that hidden line, so report
-        // the physical line number instead when it can be located.
-        dotenvy::Error::LineParse(line, offset) => match dotenv_line_number(path, &line) {
-            Some(number) => {
-                let line_num = number.to_string();
-                mogu::tf("cli.config.dotenv_line_error", &[("line", &line_num)])
-            }
-            None => {
-                let offset_str = offset.to_string();
-                mogu::tf("cli.config.dotenv_offset_error", &[("offset", &offset_str)])
-            }
-        },
-        dotenvy::Error::Io(error) => error.to_string(),
-        // Never format `VarError::NotUnicode(OsString)`, which embeds raw bytes.
-        dotenvy::Error::EnvVar(_) => mogu::t("cli.config.dotenv_unknown_error").into(),
-        _ => mogu::t("cli.config.dotenv_unknown_error").into(),
-    }
+pub fn ytdlp_binary() -> PathBuf {
+    env::var_os(YTDLP_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("yt-dlp"))
 }
 
 /// Matches a share URL against every compiled platform spec without constructing
@@ -433,17 +762,17 @@ pub fn match_platform_static(input: &str) -> Result<(PlatformId, Url)> {
     Err(Error::UnsupportedUrl)
 }
 
-/// Builds a `Mogu` hub containing only the matched `platform`, reading
-/// `config.toml` once and initializing a single resolver client.
+/// Builds a `Mogu` hub containing only the matched `platform`, reading its
+/// proxy and cookie from the SQLite database once.
 pub fn build_kit_for_platform(
     platform: PlatformId,
     parse_proxy_override: Option<&str>,
     cookie_override: Option<&str>,
 ) -> Result<Mogu> {
-    let proxy_cfg = ProxyStore::default_store().get_platform(platform)?;
+    let (proxy_cfg, stored_cookie) = StateStore::default_store().get_platform_state(platform)?;
     let options = build_resolver_options(
-        platform,
         Some(&proxy_cfg),
+        stored_cookie,
         parse_proxy_override,
         cookie_override,
     )?;
@@ -454,34 +783,23 @@ pub fn build_kit_for_platform(
     MoguBuilder::new().platform(resolved_platform).build()
 }
 
-fn cookie_env_key_for(platform: PlatformId) -> Option<&'static str> {
-    match platform {
-        PlatformId::Bilibili => Some(BILIBILI_COOKIE_ENV),
-        PlatformId::WeixinChannels => Some(YUANBAO_COOKIE_ENV),
-        _ => platform_auth_spec(platform).map(|spec| spec.env_var),
-    }
-}
-
 fn build_resolver_options(
-    platform: PlatformId,
-    stored: Option<&PlatformProxyConfig>,
+    stored_proxy: Option<&PlatformProxyConfig>,
+    stored_cookie: Option<String>,
     parse_proxy_override: Option<&str>,
     cookie_override: Option<&str>,
 ) -> Result<mogu::ResolverOptions> {
     let proxy = if let Some(raw) = parse_proxy_override {
         Some(validate_proxy_url(raw)?)
+    } else if let Some(raw) = stored_proxy.and_then(|cfg| cfg.parse_proxy.as_deref()) {
+        Some(validate_proxy_url(raw)?)
     } else {
-        stored
-            .and_then(|cfg| cfg.parse_proxy.as_deref())
-            .map(validate_proxy_url)
-            .transpose()?
+        global_fallback_proxy()?
     };
     let cookie = if let Some(raw) = cookie_override {
         Some(mogu::CookieCredential::parse_flexible(raw)?)
-    } else if let Some(key) = cookie_env_key_for(platform) {
-        cookie_from_env(key)?.and_then(mogu::CookieCredential::new)
     } else {
-        None
+        stored_cookie.and_then(mogu::CookieCredential::new)
     };
     Ok(mogu::ResolverOptions::default()
         .with_proxy(proxy)
@@ -489,32 +807,30 @@ fn build_resolver_options(
 }
 
 pub fn load_platform_cookie(platform: PlatformId) -> Result<Option<String>> {
-    let Some(spec) = platform_auth_spec(platform) else {
+    if platform_auth_spec(platform).is_none() {
         return Ok(None);
-    };
-    cookie_from_env(spec.env_var)
+    }
+    StateStore::default_store().get_cookie(platform)
 }
 
-pub fn save_platform_cookie(platform: PlatformId, cookie: &str) -> Result<&'static str> {
-    let spec = platform_auth_spec(platform).ok_or_else(|| {
-        Error::Config(mogu::tf(
+pub fn save_platform_cookie(platform: PlatformId, cookie: &str) -> Result<()> {
+    if platform_auth_spec(platform).is_none() {
+        return Err(Error::Config(mogu::tf(
             "cli.config.cookie_not_needed",
             &[("platform", platform.as_str())],
-        ))
-    })?;
-    save_cookie_env(spec.env_var, cookie)?;
-    Ok(spec.env_var)
+        )));
+    }
+    StateStore::default_store().set_cookie(platform, cookie)
 }
 
-pub fn clear_platform_cookie(platform: PlatformId) -> Result<(&'static str, bool)> {
-    let spec = platform_auth_spec(platform).ok_or_else(|| {
-        Error::Config(mogu::tf(
+pub fn clear_platform_cookie(platform: PlatformId) -> Result<bool> {
+    if platform_auth_spec(platform).is_none() {
+        return Err(Error::Config(mogu::tf(
             "cli.config.cookie_not_needed",
             &[("platform", platform.as_str())],
-        ))
-    })?;
-    let removed = clear_cookie_env(spec.env_var)?;
-    Ok((spec.env_var, removed))
+        )));
+    }
+    StateStore::default_store().clear_cookie(platform)
 }
 
 pub fn resolve_download_proxy(
@@ -524,250 +840,232 @@ pub fn resolve_download_proxy(
     if let Some(raw) = cli_override {
         return Ok(Some(validate_proxy_url(raw)?));
     }
-    let stored = ProxyStore::default_store().get_platform(platform)?;
-    stored
-        .download_proxy
-        .as_deref()
-        .map(validate_proxy_url)
-        .transpose()
-}
-
-fn cookie_from_env(key: &str) -> Result<Option<String>> {
-    match env::var(key) {
-        Ok(value) if value.trim().is_empty() => Ok(None),
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(Error::Config(mogu::tf(
-            "cli.config.env_not_unicode",
-            &[("key", key)],
-        ))),
+    let stored = StateStore::default_store().get_platform_proxy(platform)?;
+    if let Some(raw) = stored.download_proxy.as_deref() {
+        return Ok(Some(validate_proxy_url(raw)?));
     }
+    global_fallback_proxy()
 }
 
-/// Returns `OUTPUT_DIR`, or `./downloads` when unset or empty.
+/// Returns `MOGU_OUT`, or `./downloads` when unset or empty.
 pub fn default_output_dir() -> PathBuf {
-    env::var_os("OUTPUT_DIR")
+    env::var_os(OUT_ENV)
+        .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("./downloads"))
-}
-
-fn save_cookie_env(key: &str, cookie: &str) -> Result<()> {
-    let path = env_local_path();
-    mogu::auth::upsert_dotenv_var(path, key, cookie).map_err(|error| {
-        Error::Config(mogu::tf(
-            "cli.config.env_write_failed",
-            &[
-                ("path", &path.display().to_string()),
-                ("error", &error.to_string()),
-            ],
-        ))
-    })?;
-    Ok(())
-}
-
-fn clear_cookie_env(key: &str) -> Result<bool> {
-    let path = env_local_path();
-    mogu::auth::remove_dotenv_var(path, key).map_err(|error| {
-        Error::Config(mogu::tf(
-            "cli.config.env_update_failed",
-            &[
-                ("path", &path.display().to_string()),
-                ("error", &error.to_string()),
-            ],
-        ))
-    })
-}
-
-pub fn save_bilibili_cookie(cookie: &str) -> Result<()> {
-    save_cookie_env(BILIBILI_COOKIE_ENV, cookie)
-}
-
-pub fn clear_bilibili_cookie() -> Result<bool> {
-    clear_cookie_env(BILIBILI_COOKIE_ENV)
-}
-
-pub fn save_yuanbao_cookie(cookie: &str) -> Result<()> {
-    save_cookie_env(YUANBAO_COOKIE_ENV, cookie)
-}
-
-pub fn clear_yuanbao_cookie() -> Result<bool> {
-    clear_cookie_env(YUANBAO_COOKIE_ENV)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ProxyStore, ProxyTarget, dotenv_error_detail, load_dotenv_file,
-        parse_allowed_dotenv_entries,
-    };
-    use mogu::PlatformId;
+    use super::{ProxyTarget, StateStore, load_dotenv_file, parse_allowed_dotenv_entries};
+    use mogu::{Locale, PlatformId};
 
     #[test]
-    fn dotenv_parse_errors_do_not_expose_secret_lines() {
-        let missing = std::path::Path::new("/nonexistent/.env.local");
-        let detail = dotenv_error_detail(
-            dotenvy::Error::LineParse("YUANBAO_COOKIE=secret".into(), 7),
-            missing,
-        );
-        assert_eq!(detail, "syntax error (offset 7)");
-        assert!(!detail.contains("secret"));
-    }
-
-    #[test]
-    fn dotenv_parse_errors_report_the_physical_line_number() {
-        let dir = std::env::temp_dir().join(format!("mogu-dotenv-{}", uuid::Uuid::new_v4()));
+    fn read_operations_do_not_create_database_file() {
+        let dir = std::env::temp_dir().join(format!("mogu-db-readonly-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(".env.local");
-        // An unterminated quote on the fourth physical line.
-        std::fs::write(
-            &path,
-            "OUTPUT_DIR=./out\nBILIBILI_COOKIE=a=1\nRUST_LOG=info\nYUANBAO_COOKIE=\"secret\n",
-        )
-        .unwrap();
+        let db_file = dir.join("mogu.db");
+        let store = StateStore::at(&db_file);
 
-        // The CLI loader reports the same detail.
-        assert_eq!(
-            load_dotenv_file(&path).unwrap_err().to_string(),
-            format!(
-                "Configuration error: Failed to load {}: syntax error (line 4)",
-                path.display()
-            )
-        );
-
-        let error = dotenvy::from_path(&path).unwrap_err();
-        let detail = dotenv_error_detail(error, &path);
-        assert_eq!(detail, "syntax error (line 4)");
-        assert!(!detail.contains("secret"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn proxy_store_sets_reads_and_clears_per_target() {
-        let dir = std::env::temp_dir().join(format!("mogu-proxy-{}", uuid::Uuid::new_v4()));
-        let store = ProxyStore::at(dir.join("config.toml"));
-
-        assert_eq!(
-            store.get_platform(PlatformId::Bilibili).unwrap(),
-            Default::default()
-        );
-
-        store
-            .set_proxy(
-                PlatformId::Bilibili,
-                "http://127.0.0.1:7890",
-                ProxyTarget::All,
-            )
-            .unwrap();
-        let cfg = store.get_platform(PlatformId::Bilibili).unwrap();
-        assert_eq!(cfg.parse_proxy.as_deref(), Some("http://127.0.0.1:7890/"));
-        assert_eq!(
-            cfg.download_proxy.as_deref(),
-            Some("http://127.0.0.1:7890/")
-        );
-
-        assert!(
-            store
-                .clear_proxy(PlatformId::Bilibili, ProxyTarget::Download)
-                .unwrap()
-        );
-        let cfg = store.get_platform(PlatformId::Bilibili).unwrap();
-        assert!(cfg.parse_proxy.is_some());
-        assert!(cfg.download_proxy.is_none());
-
-        assert!(
-            store
-                .clear_proxy(PlatformId::Bilibili, ProxyTarget::All)
-                .unwrap()
-        );
+        assert_eq!(store.get_lang().unwrap(), None);
+        assert_eq!(store.get_cookie(PlatformId::Bilibili).unwrap(), None);
+        assert!(store.load_all_proxies().unwrap().is_empty());
+        assert!(store.load_cookie_platforms().unwrap().is_empty());
+        assert!(!store.clear_cookie(PlatformId::Bilibili).unwrap());
+        assert!(!store.clear_lang().unwrap());
         assert!(
             !store
                 .clear_proxy(PlatformId::Bilibili, ProxyTarget::All)
                 .unwrap()
         );
+        assert!(!db_file.exists(), "read/clear must not create empty db");
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn proxy_store_persists_and_clears_display_language() {
-        let dir = std::env::temp_dir().join(format!("mogu-lang-{}", uuid::Uuid::new_v4()));
-        let store = ProxyStore::at(dir.join("config.toml"));
+    fn cookies_round_trip_and_create_private_db() {
+        let dir = std::env::temp_dir().join(format!("mogu-db-cookie-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_file = dir.join("mogu.db");
+        let store = StateStore::at(&db_file);
+
+        store
+            .set_cookie(PlatformId::Bilibili, "SESSDATA=abc; bili_jct=xyz")
+            .unwrap();
+        assert_eq!(
+            store.get_cookie(PlatformId::Bilibili).unwrap().as_deref(),
+            Some("SESSDATA=abc; bili_jct=xyz")
+        );
+        assert!(store.load_cookie_platforms().unwrap().contains("bilibili"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&db_file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "SQLite credential DB must be 0600");
+        }
+
+        store
+            .set_cookie(PlatformId::Bilibili, "SESSDATA=updated")
+            .unwrap();
+        assert_eq!(
+            store.get_cookie(PlatformId::Bilibili).unwrap().as_deref(),
+            Some("SESSDATA=updated")
+        );
+
+        assert!(store.clear_cookie(PlatformId::Bilibili).unwrap());
+        assert!(!store.clear_cookie(PlatformId::Bilibili).unwrap());
+        assert_eq!(store.get_cookie(PlatformId::Bilibili).unwrap(), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proxy_store_persists_separately_for_parse_and_download() {
+        let dir = std::env::temp_dir().join(format!("mogu-db-proxy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = StateStore::at(dir.join("mogu.db"));
+
+        store
+            .set_proxy(
+                PlatformId::Douyin,
+                "http://127.0.0.1:7890",
+                ProxyTarget::Parse,
+            )
+            .unwrap();
+        store
+            .set_proxy(
+                PlatformId::Douyin,
+                "socks5h://127.0.0.1:7891",
+                ProxyTarget::Download,
+            )
+            .unwrap();
+        let cfg = store.get_platform_proxy(PlatformId::Douyin).unwrap();
+        assert_eq!(cfg.parse_proxy.as_deref(), Some("http://127.0.0.1:7890/"));
+        assert_eq!(
+            cfg.download_proxy.as_deref(),
+            Some("socks5h://127.0.0.1:7891")
+        );
+
+        assert!(
+            store
+                .clear_proxy(PlatformId::Douyin, ProxyTarget::Parse)
+                .unwrap()
+        );
+        let cfg = store.get_platform_proxy(PlatformId::Douyin).unwrap();
+        assert!(cfg.parse_proxy.is_none());
+        assert_eq!(
+            cfg.download_proxy.as_deref(),
+            Some("socks5h://127.0.0.1:7891")
+        );
+
+        assert!(
+            store
+                .clear_proxy(PlatformId::Douyin, ProxyTarget::All)
+                .unwrap()
+        );
+        assert!(store.load_all_proxies().unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lang_setting_round_trips_and_preserves_proxies() {
+        let dir = std::env::temp_dir().join(format!("mogu-db-lang-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = StateStore::at(dir.join("mogu.db"));
 
         assert_eq!(store.get_lang().unwrap(), None);
-        store.set_lang(mogu::Locale::Ja).unwrap();
-        assert_eq!(store.get_lang().unwrap(), Some(mogu::Locale::Ja));
-        store.set_lang(mogu::Locale::Ru).unwrap();
-        assert_eq!(store.get_lang().unwrap(), Some(mogu::Locale::Ru));
+        store
+            .set_proxy(
+                PlatformId::Youtube,
+                "http://127.0.0.1:7890",
+                ProxyTarget::All,
+            )
+            .unwrap();
+        store.set_lang(Locale::ZhTw).unwrap();
+        assert_eq!(store.get_lang().unwrap(), Some(Locale::ZhTw));
+
+        let proxy = store.get_platform_proxy(PlatformId::Youtube).unwrap();
+        assert_eq!(proxy.parse_proxy.as_deref(), Some("http://127.0.0.1:7890/"));
+
         assert!(store.clear_lang().unwrap());
-        assert_eq!(store.get_lang().unwrap(), None);
         assert!(!store.clear_lang().unwrap());
+        assert_eq!(store.get_lang().unwrap(), None);
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_store_rejects_symlinks() {
+        let dir = std::env::temp_dir().join(format!("mogu-db-symlink-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("real.db");
+        std::fs::write(&target, b"").unwrap();
+        let link = dir.join("mogu.db");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let store = StateStore::at(&link);
+        assert!(store.get_lang().is_err());
+        assert!(store.set_lang(Locale::En).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn match_platform_static_detects_weixin_channels_without_credentials() {
-        let (platform, url) =
-            super::match_platform_static("看看 https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap();
-        assert_eq!(platform, PlatformId::WeixinChannels);
-        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
-    }
-
-    #[test]
-    fn dotenv_loader_filters_to_allowlisted_keys_only() {
-        let dir = std::env::temp_dir().join(format!("mogu-dotenv-allow-{}", uuid::Uuid::new_v4()));
+    fn dotenv_loader_only_imports_allowlisted_mogu_keys() {
+        let dir = std::env::temp_dir().join(format!("mogu-env-allowlist-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
         std::fs::write(
             &path,
-            "PYTHONPATH=/tmp/evil\n\
-             LD_PRELOAD=/tmp/evil.so\n\
-             DYLD_INSERT_LIBRARIES=/tmp/evil.dylib\n\
-             MOGU_CONFIG_PATH=/tmp/evil.toml\n\
-             FFPROBE_PATH=/tmp/evil-ffprobe\n\
-             OUTPUT_DIR=./out\n\
-             MOGU_LANG=en\n\
-             BILIBILI_COOKIE=SESSDATA=ok\n",
+            "LD_PRELOAD=/tmp/evil.so\n\
+             PYTHONPATH=/tmp/evil\n\
+             BILIBILI_COOKIE=SESSDATA=ignored\n\
+             OUTPUT_DIR=./old\n\
+             FFPROBE_PATH=/old/ffprobe\n\
+             MOGU_DB=./custom.db\n\
+             MOGU_LANG=zh-CN\n\
+             MOGU_OUT=./media\n\
+             MOGU_PROXY=http://127.0.0.1:7890\n\
+             MOGU_FFPROBE=/usr/bin/ffprobe\n\
+             MOGU_YTDLP=/usr/bin/yt-dlp\n\
+             RUST_LOG=info\n",
         )
         .unwrap();
 
         let entries = parse_allowed_dotenv_entries(&path).unwrap();
         let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, ["OUTPUT_DIR", "MOGU_LANG", "BILIBILI_COOKIE"]);
+        assert_eq!(
+            keys,
+            [
+                "MOGU_DB",
+                "MOGU_LANG",
+                "MOGU_OUT",
+                "MOGU_PROXY",
+                "MOGU_FFPROBE",
+                "MOGU_YTDLP",
+                "RUST_LOG",
+            ]
+        );
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
     #[test]
-    fn dotenv_loader_and_proxy_store_reject_symlinks() {
-        let dir = std::env::temp_dir().join(format!("mogu-symlink-{}", uuid::Uuid::new_v4()));
+    fn dotenv_loader_rejects_symlinks() {
+        let dir = std::env::temp_dir().join(format!("mogu-env-symlink-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("target");
-        std::fs::write(&target, "OUTPUT_DIR=./out\n").unwrap();
+        let target = dir.join("real.env");
+        std::fs::write(&target, "MOGU_OUT=./out\n").unwrap();
+        let link = dir.join(".env");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        let env_link = dir.join(".env.local");
-        std::os::unix::fs::symlink(&target, &env_link).unwrap();
-        assert!(parse_allowed_dotenv_entries(&env_link).is_err());
+        assert!(load_dotenv_file(&link).is_err());
 
-        let cfg_link = dir.join("config.toml");
-        std::os::unix::fs::symlink(&target, &cfg_link).unwrap();
-        let store = ProxyStore::at(&cfg_link);
-        assert!(store.load_all().is_err());
-        assert!(store.set_lang(mogu::Locale::En).is_err());
-
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn dotenv_env_var_error_redacts_non_unicode_payload() {
-        let detail = dotenv_error_detail(
-            dotenvy::Error::EnvVar(std::env::VarError::NotUnicode(std::ffi::OsString::from(
-                "super-secret-value",
-            ))),
-            std::path::Path::new("/nonexistent/.env.local"),
-        );
-        assert!(!detail.contains("super-secret-value"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

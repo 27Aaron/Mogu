@@ -120,22 +120,12 @@ impl Locale {
         }
     }
 
-    /// Detects the preferred locale from `MOGU_LANG`, `LC_ALL`, `LC_MESSAGES`,
-    /// and `LANG` in priority order, falling back to `Locale::En`.
+    /// Detects the preferred locale from `MOGU_LANG`, falling back to `Locale::En`.
     pub fn detect_from_env() -> Self {
-        for var in ["MOGU_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Ok(value) = env::var(var) {
-                let trimmed = value.trim();
-                if trimmed.is_empty()
-                    || trimmed.eq_ignore_ascii_case("C")
-                    || trimmed.eq_ignore_ascii_case("POSIX")
-                    || trimmed.to_ascii_uppercase().starts_with("C.")
-                {
-                    continue;
-                }
-                if let Some(locale) = Self::parse(trimmed) {
-                    return locale;
-                }
+        if let Ok(value) = env::var("MOGU_LANG") {
+            let trimmed = value.trim();
+            if let Some(locale) = Self::parse(trimmed) {
+                return locale;
             }
         }
         Self::default()

@@ -19,7 +19,7 @@ cli = [
     "dep:png",
     "dep:qrcode",
     "dep:rpassword",
-    "dep:toml",
+    "dep:rusqlite",
     "dep:tracing-subscriber",
     "dep:unicode-width",
 ]
@@ -37,7 +37,7 @@ jpeg-decoder = { version = "0.3", optional = true }
 png = { version = "0.17", optional = true }
 qrcode = { version = "0.15", default-features = false, optional = true }
 rpassword = { version = "7", optional = true }
-toml = { version = "0.8", optional = true }
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
 htmd = { version = "0.7", default-features = false, features = ["ego-tree"] }
 base64 = "0.23"
 ego-tree = "0.11"
@@ -68,7 +68,6 @@ rand = "0.8"
 rsa = "0.9"
 
 [dev-dependencies]
-dotenvy = "0.15"
 hex = "0.4"
 http = "1"
 

@@ -220,7 +220,7 @@ fn forward_safe_loader_env(command: &mut Command) {
 }
 
 fn resolve_ffprobe_from_environment() -> Result<PathBuf> {
-    if let Some(configured) = env::var_os("FFPROBE_PATH") {
+    if let Some(configured) = env::var_os("MOGU_FFPROBE").filter(|v| !v.is_empty()) {
         return resolve_ffprobe_path(Some(configured.as_os_str()), None);
     }
     if let Some(cached) = CACHED_PATH_FFPROBE.get() {
