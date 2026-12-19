@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::{
     args::Prefer,
-    config::{self, build_kit, build_kit_with_overrides, resolve_download_proxy},
+    config::{self, build_kit_for_platform, resolve_download_proxy},
     output::{
         post_json_value, print_json_value, print_post_json, print_post_summary, stream_post_header,
         stream_post_summary,
@@ -51,13 +51,8 @@ fn build_kit_for_input(
     parse_proxy_override: Option<&str>,
     cookie_override: Option<&str>,
 ) -> Result<mogu::Mogu> {
-    if parse_proxy_override.is_some() || cookie_override.is_some() {
-        let detected = config::match_platform_static(input)
-            .ok()
-            .map(|(platform, _)| platform);
-        return build_kit_with_overrides(detected, parse_proxy_override, cookie_override);
-    }
-    build_kit()
+    let (platform, _) = config::match_platform_static(input)?;
+    build_kit_for_platform(platform, parse_proxy_override, cookie_override)
 }
 
 pub async fn resolve(input: &str, opts: ResolveCmdOptions) -> Result<()> {

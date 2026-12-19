@@ -53,6 +53,10 @@ impl ProxyStore {
         Self { path: path.into() }
     }
 
+    pub fn load_all(&self) -> Result<BTreeMap<String, PlatformProxyConfig>> {
+        Ok(self.read()?.platform)
+    }
+
     pub fn get_platform(&self, platform: PlatformId) -> Result<PlatformProxyConfig> {
         let data = self.read()?;
         Ok(data
@@ -236,138 +240,152 @@ pub fn build_kit() -> Result<Mogu> {
     build_kit_with_overrides(None, None, None)
 }
 
+/// Builds a `Mogu` hub containing only the matched `platform`, reading
+/// `config.toml` once and initializing a single resolver client.
+pub fn build_kit_for_platform(
+    platform: PlatformId,
+    parse_proxy_override: Option<&str>,
+    cookie_override: Option<&str>,
+) -> Result<Mogu> {
+    let proxy_cfg = ProxyStore::default_store().get_platform(platform)?;
+    let options = build_resolver_options(
+        platform,
+        Some(&proxy_cfg),
+        parse_proxy_override,
+        cookie_override,
+    )?;
+    if platform == PlatformId::WeixinChannels && options.cookie.is_none() {
+        return Err(Error::LoginRequired);
+    }
+    let resolved_platform = build_single_platform(platform, options)?;
+    MoguBuilder::new().platform(resolved_platform).build()
+}
+
 pub fn build_kit_with_overrides(
     target_platform: Option<PlatformId>,
     parse_proxy_override: Option<&str>,
     cookie_override: Option<&str>,
 ) -> Result<Mogu> {
-    let proxy_store = ProxyStore::default_store();
-    let options_for =
-        |platform: PlatformId, env_key: Option<&str>| -> Result<mogu::ResolverOptions> {
-            let proxy = if target_platform == Some(platform)
-                && let Some(raw) = parse_proxy_override
-            {
-                Some(validate_proxy_url(raw)?)
-            } else {
-                proxy_store
-                    .get_platform(platform)?
-                    .parse_proxy
-                    .as_deref()
-                    .map(validate_proxy_url)
-                    .transpose()?
-            };
-            let cookie = if target_platform == Some(platform)
-                && let Some(raw) = cookie_override
-            {
-                Some(mogu::CookieCredential::parse_flexible(raw)?)
-            } else if let Some(key) = env_key {
-                cookie_from_env(key)?.and_then(mogu::CookieCredential::new)
-            } else {
-                None
-            };
-            Ok(mogu::ResolverOptions::default()
-                .with_proxy(proxy)
-                .with_cookie(cookie))
-        };
-
+    let stored_proxies = ProxyStore::default_store().load_all()?;
     let mut builder = MoguBuilder::new();
-    builder = builder.platform(mogu::Platform::Bangumi(
-        mogu::BangumiResolver::with_options(options_for(PlatformId::Bangumi, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Bilibili(
-        mogu::BilibiliResolver::with_options(options_for(
-            PlatformId::Bilibili,
-            Some(BILIBILI_COOKIE_ENV),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Coolapk(
-        mogu::CoolapkResolver::with_options(options_for(PlatformId::Coolapk, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Douban(mogu::DoubanResolver::with_options(
-        options_for(PlatformId::Douban, Some("DOUBAN_COOKIE"))?,
-    )?));
-    builder = builder.platform(mogu::Platform::Douyin(mogu::DouyinResolver::with_options(
-        options_for(PlatformId::Douyin, Some("DOUYIN_COOKIE"))?,
-    )?));
-    builder = builder.platform(mogu::Platform::Facebook(
-        mogu::FacebookResolver::with_options(options_for(PlatformId::Facebook, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Instagram(
-        mogu::InstagramResolver::with_options(options_for(
-            PlatformId::Instagram,
-            Some("INSTAGRAM_COOKIE"),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Jandan(mogu::JandanResolver::with_options(
-        options_for(PlatformId::Jandan, None)?,
-    )?));
-    builder = builder.platform(mogu::Platform::Kuaishou(
-        mogu::KuaishouResolver::with_options(options_for(
-            PlatformId::Kuaishou,
-            Some("KUAISHOU_COOKIE"),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Medium(mogu::MediumResolver::with_options(
-        options_for(PlatformId::Medium, None)?,
-    )?));
-    builder = builder.platform(mogu::Platform::Pipix(mogu::PipixResolver::with_options(
-        options_for(PlatformId::Pipix, None)?,
-    )?));
-    builder = builder.platform(mogu::Platform::Snapchat(
-        mogu::SnapchatResolver::with_options(options_for(PlatformId::Snapchat, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Threads(
-        mogu::ThreadsResolver::with_options(options_for(
-            PlatformId::Threads,
-            Some("THREADS_COOKIE"),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Tieba(mogu::TiebaResolver::with_options(
-        options_for(PlatformId::Tieba, None)?,
-    )?));
-    builder = builder.platform(mogu::Platform::Tiktok(mogu::TikTokResolver::with_options(
-        options_for(PlatformId::Tiktok, Some("TIKTOK_COOKIE"))?,
-    )?));
-    builder = builder.platform(mogu::Platform::Toutiao(
-        mogu::ToutiaoResolver::with_options(options_for(PlatformId::Toutiao, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Twitter(
-        mogu::TwitterResolver::with_options(options_for(
-            PlatformId::Twitter,
-            Some("TWITTER_COOKIE"),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Weibo(mogu::WeiboResolver::with_options(
-        options_for(PlatformId::Weibo, None)?,
-    )?));
-    builder = builder.platform(mogu::Platform::WeixinArticle(
-        mogu::WeixinArticleResolver::with_options(options_for(PlatformId::WeixinArticle, None)?)?,
-    ));
-    let wx_opts = options_for(PlatformId::WeixinChannels, Some(YUANBAO_COOKIE_ENV))?;
-    if wx_opts.cookie.is_some() {
-        builder = builder.platform(mogu::Platform::WeixinChannels(
-            mogu::WeixinChannelsResolver::with_options(wx_opts)?,
-        ));
+    for platform in PlatformId::ALL {
+        let proxy_override = if target_platform == Some(platform) {
+            parse_proxy_override
+        } else {
+            None
+        };
+        let ck_override = if target_platform == Some(platform) {
+            cookie_override
+        } else {
+            None
+        };
+        let options = build_resolver_options(
+            platform,
+            stored_proxies.get(platform.as_str()),
+            proxy_override,
+            ck_override,
+        )?;
+        if platform == PlatformId::WeixinChannels && options.cookie.is_none() {
+            continue;
+        }
+        builder = builder.platform(build_single_platform(platform, options)?);
     }
-    builder = builder.platform(mogu::Platform::Xhs(mogu::XhsResolver::with_options(
-        options_for(PlatformId::Xhs, Some("XHS_COOKIE"))?,
-    )?));
-    builder = builder.platform(mogu::Platform::Xiaoheihe(
-        mogu::XiaoheiheResolver::with_options(options_for(PlatformId::Xiaoheihe, None)?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Youtube(
-        mogu::YouTubeResolver::with_options(options_for(
-            PlatformId::Youtube,
-            Some("YOUTUBE_COOKIE"),
-        )?)?,
-    ));
-    builder = builder.platform(mogu::Platform::Zhihu(mogu::ZhihuResolver::with_options(
-        options_for(PlatformId::Zhihu, Some("ZHIHU_COOKIE"))?,
-    )?));
-    builder = builder.platform(mogu::Platform::Zuiyou(mogu::ZuiyouResolver::with_options(
-        options_for(PlatformId::Zuiyou, None)?,
-    )?));
     builder.build()
+}
+
+fn cookie_env_key_for(platform: PlatformId) -> Option<&'static str> {
+    match platform {
+        PlatformId::Bilibili => Some(BILIBILI_COOKIE_ENV),
+        PlatformId::WeixinChannels => Some(YUANBAO_COOKIE_ENV),
+        _ => platform_auth_spec(platform).map(|spec| spec.env_var),
+    }
+}
+
+fn build_resolver_options(
+    platform: PlatformId,
+    stored: Option<&PlatformProxyConfig>,
+    parse_proxy_override: Option<&str>,
+    cookie_override: Option<&str>,
+) -> Result<mogu::ResolverOptions> {
+    let proxy = if let Some(raw) = parse_proxy_override {
+        Some(validate_proxy_url(raw)?)
+    } else {
+        stored
+            .and_then(|cfg| cfg.parse_proxy.as_deref())
+            .map(validate_proxy_url)
+            .transpose()?
+    };
+    let cookie = if let Some(raw) = cookie_override {
+        Some(mogu::CookieCredential::parse_flexible(raw)?)
+    } else if let Some(key) = cookie_env_key_for(platform) {
+        cookie_from_env(key)?.and_then(mogu::CookieCredential::new)
+    } else {
+        None
+    };
+    Ok(mogu::ResolverOptions::default()
+        .with_proxy(proxy)
+        .with_cookie(cookie))
+}
+
+fn build_single_platform(
+    platform: PlatformId,
+    options: mogu::ResolverOptions,
+) -> Result<mogu::Platform> {
+    Ok(match platform {
+        PlatformId::Bangumi => {
+            mogu::Platform::Bangumi(mogu::BangumiResolver::with_options(options)?)
+        }
+        PlatformId::Bilibili => {
+            mogu::Platform::Bilibili(mogu::BilibiliResolver::with_options(options)?)
+        }
+        PlatformId::Coolapk => {
+            mogu::Platform::Coolapk(mogu::CoolapkResolver::with_options(options)?)
+        }
+        PlatformId::Douban => mogu::Platform::Douban(mogu::DoubanResolver::with_options(options)?),
+        PlatformId::Douyin => mogu::Platform::Douyin(mogu::DouyinResolver::with_options(options)?),
+        PlatformId::Facebook => {
+            mogu::Platform::Facebook(mogu::FacebookResolver::with_options(options)?)
+        }
+        PlatformId::Instagram => {
+            mogu::Platform::Instagram(mogu::InstagramResolver::with_options(options)?)
+        }
+        PlatformId::Jandan => mogu::Platform::Jandan(mogu::JandanResolver::with_options(options)?),
+        PlatformId::Kuaishou => {
+            mogu::Platform::Kuaishou(mogu::KuaishouResolver::with_options(options)?)
+        }
+        PlatformId::Medium => mogu::Platform::Medium(mogu::MediumResolver::with_options(options)?),
+        PlatformId::Pipix => mogu::Platform::Pipix(mogu::PipixResolver::with_options(options)?),
+        PlatformId::Snapchat => {
+            mogu::Platform::Snapchat(mogu::SnapchatResolver::with_options(options)?)
+        }
+        PlatformId::Threads => {
+            mogu::Platform::Threads(mogu::ThreadsResolver::with_options(options)?)
+        }
+        PlatformId::Tieba => mogu::Platform::Tieba(mogu::TiebaResolver::with_options(options)?),
+        PlatformId::Tiktok => mogu::Platform::Tiktok(mogu::TikTokResolver::with_options(options)?),
+        PlatformId::Toutiao => {
+            mogu::Platform::Toutiao(mogu::ToutiaoResolver::with_options(options)?)
+        }
+        PlatformId::Twitter => {
+            mogu::Platform::Twitter(mogu::TwitterResolver::with_options(options)?)
+        }
+        PlatformId::Weibo => mogu::Platform::Weibo(mogu::WeiboResolver::with_options(options)?),
+        PlatformId::WeixinArticle => {
+            mogu::Platform::WeixinArticle(mogu::WeixinArticleResolver::with_options(options)?)
+        }
+        PlatformId::WeixinChannels => {
+            mogu::Platform::WeixinChannels(mogu::WeixinChannelsResolver::with_options(options)?)
+        }
+        PlatformId::Xhs => mogu::Platform::Xhs(mogu::XhsResolver::with_options(options)?),
+        PlatformId::Xiaoheihe => {
+            mogu::Platform::Xiaoheihe(mogu::XiaoheiheResolver::with_options(options)?)
+        }
+        PlatformId::Youtube => {
+            mogu::Platform::Youtube(mogu::YouTubeResolver::with_options(options)?)
+        }
+        PlatformId::Zhihu => mogu::Platform::Zhihu(mogu::ZhihuResolver::with_options(options)?),
+        PlatformId::Zuiyou => mogu::Platform::Zuiyou(mogu::ZuiyouResolver::with_options(options)?),
+    })
 }
 
 pub fn load_platform_cookie(platform: PlatformId) -> Result<Option<String>> {

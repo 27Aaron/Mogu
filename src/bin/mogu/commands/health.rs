@@ -225,10 +225,13 @@ pub fn set_proxy(
 }
 
 pub fn set_list(json: bool, pretty: bool) -> Result<()> {
-    let store = ProxyStore::default_store();
+    let stored_proxies = ProxyStore::default_store().load_all()?;
     let mut rows = Vec::with_capacity(PlatformId::ALL.len());
     for platform in PlatformId::ALL {
-        let proxy_cfg = store.get_platform(platform)?;
+        let proxy_cfg = stored_proxies
+            .get(platform.as_str())
+            .cloned()
+            .unwrap_or_default();
         let has_cookie =
             config::load_platform_cookie(platform)?.is_some_and(|c| !c.trim().is_empty());
         rows.push(serde_json::json!({
