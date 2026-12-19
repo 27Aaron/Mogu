@@ -35,6 +35,7 @@ const MAX_REDIRECTS: usize = 5;
 pub struct WeixinArticleResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl std::fmt::Debug for WeixinArticleResolver {
@@ -42,6 +43,7 @@ impl std::fmt::Debug for WeixinArticleResolver {
         formatter
             .debug_struct("WeixinArticleResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -58,7 +60,11 @@ impl WeixinArticleResolver {
             options.proxy.as_ref(),
             &crate::platforms::util::err_http_init(crate::PlatformId::WeixinArticle),
         )?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+        })
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -139,6 +145,10 @@ impl WeixinArticleResolver {
 impl PlatformResolver for WeixinArticleResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

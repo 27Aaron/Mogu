@@ -32,6 +32,7 @@ const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 pub struct BangumiResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl fmt::Debug for BangumiResolver {
@@ -39,6 +40,7 @@ impl fmt::Debug for BangumiResolver {
         formatter
             .debug_struct("BangumiResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -55,7 +57,11 @@ impl BangumiResolver {
             options.proxy.as_ref(),
             &crate::platforms::util::err_http_init(crate::PlatformId::Bangumi),
         )?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+        })
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -143,6 +149,10 @@ impl BangumiResolver {
 impl PlatformResolver for BangumiResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

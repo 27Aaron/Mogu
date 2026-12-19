@@ -61,6 +61,7 @@ fn should_try_html_fallback(error: &Error) -> bool {
 pub struct DouyinResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
     device: Arc<Mutex<Option<MobileDevice>>>,
 }
@@ -70,6 +71,7 @@ impl std::fmt::Debug for DouyinResolver {
         formatter
             .debug_struct("DouyinResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -96,6 +98,7 @@ impl DouyinResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
             device: Arc::new(Mutex::new(MobileDevice::from_env())),
         })
@@ -114,6 +117,7 @@ impl DouyinResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["douyin.com", "iesdouyin.com"])?;
         let url = extract_share_url(url.as_str())?;
         self.resolve_share_url(&url).await
     }
@@ -329,6 +333,10 @@ impl DouyinResolver {
 impl PlatformResolver for DouyinResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

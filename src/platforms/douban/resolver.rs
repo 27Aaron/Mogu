@@ -34,6 +34,7 @@ const MAX_REDIRECTS: usize = 6;
 pub struct DoubanResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -42,6 +43,7 @@ impl fmt::Debug for DoubanResolver {
         formatter
             .debug_struct("DoubanResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -68,6 +70,7 @@ impl DoubanResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -218,6 +221,10 @@ fn classify_error(status: StatusCode, body: &[u8]) -> Error {
 impl PlatformResolver for DoubanResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

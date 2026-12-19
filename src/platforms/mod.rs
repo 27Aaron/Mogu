@@ -249,6 +249,41 @@ pub enum Platform {
 }
 
 impl Platform {
+    /// Constructs the resolver for `id` with `options`.
+    pub fn from_id(id: PlatformId, options: ResolverOptions) -> Result<Self> {
+        Ok(match id {
+            PlatformId::Bangumi => Self::Bangumi(BangumiResolver::with_options(options)?),
+            PlatformId::Bilibili => Self::Bilibili(BilibiliResolver::with_options(options)?),
+            PlatformId::Coolapk => Self::Coolapk(CoolapkResolver::with_options(options)?),
+            PlatformId::Douban => Self::Douban(DoubanResolver::with_options(options)?),
+            PlatformId::Douyin => Self::Douyin(DouyinResolver::with_options(options)?),
+            PlatformId::Facebook => Self::Facebook(FacebookResolver::with_options(options)?),
+            PlatformId::Instagram => Self::Instagram(InstagramResolver::with_options(options)?),
+            PlatformId::Jandan => Self::Jandan(JandanResolver::with_options(options)?),
+            PlatformId::Kuaishou => Self::Kuaishou(KuaishouResolver::with_options(options)?),
+            PlatformId::Medium => Self::Medium(MediumResolver::with_options(options)?),
+            PlatformId::Pipix => Self::Pipix(PipixResolver::with_options(options)?),
+            PlatformId::Snapchat => Self::Snapchat(SnapchatResolver::with_options(options)?),
+            PlatformId::Threads => Self::Threads(ThreadsResolver::with_options(options)?),
+            PlatformId::Tieba => Self::Tieba(TiebaResolver::with_options(options)?),
+            PlatformId::Tiktok => Self::Tiktok(TikTokResolver::with_options(options)?),
+            PlatformId::Toutiao => Self::Toutiao(ToutiaoResolver::with_options(options)?),
+            PlatformId::Twitter => Self::Twitter(TwitterResolver::with_options(options)?),
+            PlatformId::Weibo => Self::Weibo(WeiboResolver::with_options(options)?),
+            PlatformId::WeixinArticle => {
+                Self::WeixinArticle(WeixinArticleResolver::with_options(options)?)
+            }
+            PlatformId::WeixinChannels => {
+                Self::WeixinChannels(WeixinChannelsResolver::with_options(options)?)
+            }
+            PlatformId::Xhs => Self::Xhs(XhsResolver::with_options(options)?),
+            PlatformId::Xiaoheihe => Self::Xiaoheihe(XiaoheiheResolver::with_options(options)?),
+            PlatformId::Youtube => Self::Youtube(YouTubeResolver::with_options(options)?),
+            PlatformId::Zhihu => Self::Zhihu(ZhihuResolver::with_options(options)?),
+            PlatformId::Zuiyou => Self::Zuiyou(ZuiyouResolver::with_options(options)?),
+        })
+    }
+
     pub fn spec(&self) -> &'static PlatformSpec {
         match self {
             Self::Bangumi(resolver) => resolver.spec(),
@@ -295,6 +330,45 @@ impl Platform {
 
     pub fn extract_share_url(&self, input: &str) -> Result<Url> {
         self.spec().extract_share_url(input)
+    }
+
+    /// Returns whether `url`'s own host belongs to this platform, preventing
+    /// `resolve_url(&Url)` from routing via an embedded URL in a query string.
+    pub(crate) fn accepts_direct_url_host(&self, url: &Url) -> bool {
+        let suffixes: &[&str] = match self.platform_id() {
+            PlatformId::Bangumi => &["bgm.tv", "bangumi.tv", "chii.in"],
+            PlatformId::Bilibili => &["bilibili.com", "bilibili.tv", "b23.tv", "bili2233.cn"],
+            PlatformId::Coolapk => &["coolapk.com"],
+            PlatformId::Douban => &["douban.com", "douc.cc"],
+            PlatformId::Douyin => &["douyin.com", "iesdouyin.com"],
+            PlatformId::Facebook => &["facebook.com", "fb.watch"],
+            PlatformId::Instagram => &["instagram.com"],
+            PlatformId::Jandan => &["jandan.net"],
+            PlatformId::Kuaishou => &["kuaishou.com", "chenzhongtech.com"],
+            PlatformId::Medium => &["medium.com"],
+            PlatformId::Pipix => &["h5.pipix.com"],
+            PlatformId::Snapchat => &["snapchat.com"],
+            PlatformId::Threads => &["threads.com", "threads.net"],
+            PlatformId::Tieba => &["tieba.baidu.com"],
+            PlatformId::Tiktok => &["tiktok.com"],
+            PlatformId::Toutiao => &["toutiao.com"],
+            PlatformId::Twitter => &[
+                "x.com",
+                "twitter.com",
+                "fixupx.com",
+                "vxtwitter.com",
+                "fxtwitter.com",
+            ],
+            PlatformId::Weibo => &["weibo.com", "weibo.cn"],
+            PlatformId::WeixinArticle => &["mp.weixin.qq.com"],
+            PlatformId::WeixinChannels => &["weixin.qq.com"],
+            PlatformId::Xhs => &["xiaohongshu.com", "xhslink.com", "rednote.com"],
+            PlatformId::Xiaoheihe => &["xiaoheihe.cn"],
+            PlatformId::Youtube => &["youtube.com", "youtu.be"],
+            PlatformId::Zhihu => &["zhihu.com"],
+            PlatformId::Zuiyou => &["share.xiaochuankeji.cn", "izuiyou.com"],
+        };
+        util::ensure_direct_url_host(url, suffixes).is_ok()
     }
 
     pub fn proxy(&self) -> Option<&Url> {

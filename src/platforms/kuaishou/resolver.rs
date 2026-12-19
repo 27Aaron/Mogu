@@ -36,6 +36,7 @@ const VISION_VIDEO_DETAIL_QUERY: &str = "query visionVideoDetail($photoId: Strin
 pub struct KuaishouResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -44,6 +45,7 @@ impl fmt::Debug for KuaishouResolver {
         formatter
             .debug_struct("KuaishouResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -70,6 +72,7 @@ impl KuaishouResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -280,6 +283,10 @@ impl KuaishouResolver {
 impl PlatformResolver for KuaishouResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

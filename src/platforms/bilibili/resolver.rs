@@ -177,6 +177,10 @@ impl BilibiliResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(
+            url,
+            &["bilibili.com", "bilibili.tv", "b23.tv", "bili2233.cn"],
+        )?;
         let url = extract_share_url(url.as_str())?;
         self.resolve_share_url(&url).await
     }

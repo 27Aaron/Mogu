@@ -42,6 +42,7 @@ const MAX_REDIRECTS: usize = 5;
 pub struct ToutiaoResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl std::fmt::Debug for ToutiaoResolver {
@@ -49,6 +50,7 @@ impl std::fmt::Debug for ToutiaoResolver {
         formatter
             .debug_struct("ToutiaoResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -65,7 +67,11 @@ impl ToutiaoResolver {
             options.proxy.as_ref(),
             &crate::platforms::util::err_http_init(crate::PlatformId::Toutiao),
         )?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+        })
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -266,6 +272,10 @@ pub(super) fn short_link_target(url: &Url) -> Result<ShareTarget> {
 impl PlatformResolver for ToutiaoResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

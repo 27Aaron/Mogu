@@ -175,6 +175,147 @@ fn platforms_and_media_do_not_touch_dotenv_local() {
     assert_no_source_contains("src/media", ".env.local");
 }
 
+#[test]
+fn every_platform_resolver_preserves_configured_proxy() {
+    let proxy = url::Url::parse("http://127.0.0.1:7890").unwrap();
+    let dummy_cookie = mogu::CookieCredential::new("hy_user=test; hy_token=test").unwrap();
+
+    for id in PlatformId::ALL {
+        let mut options = mogu::ResolverOptions::default().with_proxy(Some(proxy.clone()));
+        if id == PlatformId::WeixinChannels {
+            options = options.with_cookie(Some(dummy_cookie.clone()));
+        }
+        let platform = mogu::Platform::from_id(id, options)
+            .unwrap_or_else(|e| panic!("failed to construct {} resolver: {e}", id.as_str()));
+        assert_eq!(
+            platform.proxy(),
+            Some(&proxy),
+            "{} resolver dropped its configured proxy; size probing would bypass it",
+            id.as_str()
+        );
+    }
+}
+
+#[test]
+fn every_platform_resolve_url_rejects_smuggled_hosts() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("current-thread runtime");
+    let dummy_cookie = mogu::CookieCredential::new("hy_user=test; hy_token=test").unwrap();
+    let samples: &[(PlatformId, &str)] = &[
+        (PlatformId::Bangumi, "https://bgm.tv/blog/12345"),
+        (
+            PlatformId::Bilibili,
+            "https://www.bilibili.com/video/BV1GJ411x7h7",
+        ),
+        (PlatformId::Coolapk, "https://www.coolapk.com/feed/70163953"),
+        (
+            PlatformId::Douban,
+            "https://www.douban.com/group/topic/123456/",
+        ),
+        (
+            PlatformId::Douyin,
+            "https://www.douyin.com/video/7661946724177829115",
+        ),
+        (
+            PlatformId::Facebook,
+            "https://www.facebook.com/watch/?v=1234567890",
+        ),
+        (
+            PlatformId::Instagram,
+            "https://www.instagram.com/p/C1234567890/",
+        ),
+        (PlatformId::Jandan, "https://jandan.net/p/124561"),
+        (
+            PlatformId::Kuaishou,
+            "https://www.kuaishou.com/short-video/3xabcdef123456",
+        ),
+        (
+            PlatformId::Medium,
+            "https://medium.com/@author/post-abcdef123456",
+        ),
+        (
+            PlatformId::Pipix,
+            "https://h5.pipix.com/ppx/item/7023007472809941285",
+        ),
+        (
+            PlatformId::Snapchat,
+            "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYabcdef",
+        ),
+        (
+            PlatformId::Threads,
+            "https://www.threads.com/@user/post/C1234567890",
+        ),
+        (PlatformId::Tieba, "https://tieba.baidu.com/p/9939510114"),
+        (
+            PlatformId::Tiktok,
+            "https://www.tiktok.com/@user/video/7123456789012345678",
+        ),
+        (
+            PlatformId::Toutiao,
+            "https://www.toutiao.com/article/7714217577257386559/",
+        ),
+        (
+            PlatformId::Twitter,
+            "https://x.com/user/status/1234567890123456789",
+        ),
+        (
+            PlatformId::Weibo,
+            "https://weibo.com/detail/4588187286771006",
+        ),
+        (
+            PlatformId::WeixinArticle,
+            "https://mp.weixin.qq.com/s/AbCdEf123456",
+        ),
+        (
+            PlatformId::WeixinChannels,
+            "https://weixin.qq.com/sph/AzJ7CGPYWD",
+        ),
+        (
+            PlatformId::Xhs,
+            "https://www.xiaohongshu.com/explore/65abcdef0000000001020304",
+        ),
+        (
+            PlatformId::Xiaoheihe,
+            "https://www.xiaoheihe.cn/app/bbs/link/123456789",
+        ),
+        (
+            PlatformId::Youtube,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            PlatformId::Zhihu,
+            "https://www.zhihu.com/question/123456/answer/789012",
+        ),
+        (
+            PlatformId::Zuiyou,
+            "https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942",
+        ),
+    ];
+    assert_eq!(samples.len(), PlatformId::ALL.len());
+
+    rt.block_on(async {
+        for &(id, valid_url) in samples {
+            let mut options = mogu::ResolverOptions::default();
+            if id == PlatformId::WeixinChannels {
+                options = options.with_cookie(Some(dummy_cookie.clone()));
+            }
+            let platform = mogu::Platform::from_id(id, options).unwrap();
+            let smuggled =
+                url::Url::parse(&format!("https://evil.example/?u={valid_url}")).unwrap();
+            let err = platform
+                .resolve_url(&smuggled)
+                .await
+                .expect_err(&format!("{} accepted smuggled URL", id.as_str()));
+            assert!(
+                matches!(err, mogu::Error::UnsupportedUrl),
+                "{} returned {err:?} instead of UnsupportedUrl for smuggled URL",
+                id.as_str()
+            );
+        }
+    });
+}
+
 fn extract_readme_platform_ids(markdown: &str) -> Vec<&str> {
     let mut ids = Vec::new();
     let mut in_table = false;

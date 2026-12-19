@@ -36,6 +36,7 @@ const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 pub struct ZhihuResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -44,6 +45,7 @@ impl fmt::Debug for ZhihuResolver {
         formatter
             .debug_struct("ZhihuResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -70,6 +72,7 @@ impl ZhihuResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -87,6 +90,7 @@ impl ZhihuResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["zhihu.com"])?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
             self.timeout,
@@ -109,6 +113,7 @@ impl ZhihuResolver {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let origin = extract_daily_origin_url(body).ok_or(Error::NotFound)?;
+                crate::platforms::util::ensure_direct_url_host(&origin, &["zhihu.com"])?;
                 let extracted = extract_share_url(origin.as_str())?;
                 parse_target(&extracted)?
             }
@@ -303,6 +308,10 @@ impl ZhihuResolver {
 impl PlatformResolver for ZhihuResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

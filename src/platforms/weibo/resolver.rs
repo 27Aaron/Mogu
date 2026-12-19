@@ -41,6 +41,7 @@ const MAX_REDIRECTS: usize = 5;
 pub struct WeiboResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     visitor: VisitorCache,
 }
 
@@ -49,6 +50,7 @@ impl std::fmt::Debug for WeiboResolver {
         formatter
             .debug_struct("WeiboResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -68,6 +70,7 @@ impl WeiboResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             visitor: VisitorCache::default(),
         })
     }
@@ -298,6 +301,10 @@ pub(super) fn short_link_target(url: &Url) -> Result<ShareTarget> {
 impl PlatformResolver for WeiboResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

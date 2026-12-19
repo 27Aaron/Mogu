@@ -38,6 +38,7 @@ const MAX_REDIRECTS: usize = 8;
 pub struct XhsResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cookie: Option<CookieCredential>,
 }
 
@@ -46,6 +47,7 @@ impl fmt::Debug for XhsResolver {
         formatter
             .debug_struct("XhsResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .field("has_cookie", &self.cookie.is_some())
             .finish_non_exhaustive()
     }
@@ -72,6 +74,7 @@ impl XhsResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cookie: options.cookie,
         })
     }
@@ -89,6 +92,10 @@ impl XhsResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(
+            url,
+            &["xiaohongshu.com", "xhslink.com", "rednote.com"],
+        )?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
             self.timeout,
@@ -290,6 +297,10 @@ fn check_redirect_path(path: &str) -> Result<()> {
 impl PlatformResolver for XhsResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

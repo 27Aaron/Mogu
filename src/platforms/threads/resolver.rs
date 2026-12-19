@@ -125,6 +125,7 @@ impl ThreadsResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["threads.com", "threads.net"])?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
             self.timeout,

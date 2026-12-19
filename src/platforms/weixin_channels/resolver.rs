@@ -49,6 +49,7 @@ pub struct WeixinChannelsResolver {
     parse_endpoint: Url,
     feed_endpoint: Url,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl std::fmt::Debug for WeixinChannelsResolver {
@@ -56,6 +57,7 @@ impl std::fmt::Debug for WeixinChannelsResolver {
         formatter
             .debug_struct("WeixinChannelsResolver")
             .field("cookie", &self.cookie)
+            .field("has_proxy", &self.proxy.is_some())
             .field("endpoints", &"<redacted>")
             .finish_non_exhaustive()
     }
@@ -102,6 +104,7 @@ impl WeixinChannelsResolver {
             parse_endpoint,
             feed_endpoint,
             timeout,
+            proxy: options.proxy,
         })
     }
 
@@ -288,6 +291,10 @@ pub fn assess_yuanbao_cookie(cookie: &str) -> CredentialStatus {
 impl PlatformResolver for WeixinChannelsResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

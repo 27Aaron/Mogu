@@ -312,7 +312,7 @@ impl Mogu {
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
         let span = tracing::info_span!("mogu.resolve_url");
         async move {
-            let (platform, _) = self.matching_platform(url.as_str())?;
+            let (platform, _) = self.matching_platform_for_url(url)?;
             let spec = platform.spec();
             let id = platform.platform_id().as_str();
             let mut post = platform
@@ -337,6 +337,20 @@ impl Mogu {
         for platform in &self.platforms {
             match platform.extract_share_url(input) {
                 Ok(url) => return Ok((platform, url)),
+                Err(Error::UnsupportedUrl) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(Error::UnsupportedUrl)
+    }
+
+    fn matching_platform_for_url(&self, url: &Url) -> Result<(&Platform, Url)> {
+        for platform in &self.platforms {
+            if !platform.accepts_direct_url_host(url) {
+                continue;
+            }
+            match platform.extract_share_url(url.as_str()) {
+                Ok(canonical) => return Ok((platform, canonical)),
                 Err(Error::UnsupportedUrl) => {}
                 Err(error) => return Err(error),
             }
@@ -579,5 +593,32 @@ mod tests {
 
         assert_eq!(platform.platform_id(), crate::PlatformId::Bilibili);
         assert_eq!(url.as_str(), "https://www.bilibili.com/video/BV1GJ411x7h7");
+    }
+
+    #[test]
+    fn matching_platform_for_url_ignores_embedded_query_urls() {
+        let kit = Mogu::builder()
+            .bilibili()
+            .unwrap()
+            .douyin()
+            .unwrap()
+            .build()
+            .unwrap();
+        let douyin_with_bili_ref = Url::parse(
+            "https://www.douyin.com/video/7661946724177829115?ref=https://www.bilibili.com/video/BV1GJ411x7h7",
+        )
+        .unwrap();
+        let (platform, _) = kit
+            .matching_platform_for_url(&douyin_with_bili_ref)
+            .expect("should match Douyin by outer host");
+        assert_eq!(platform.platform_id(), crate::PlatformId::Douyin);
+
+        let evil_smuggle =
+            Url::parse("https://evil.example/?u=https://www.bilibili.com/video/BV1GJ411x7h7")
+                .unwrap();
+        assert!(matches!(
+            kit.matching_platform_for_url(&evil_smuggle),
+            Err(Error::UnsupportedUrl)
+        ));
     }
 }

@@ -39,6 +39,7 @@ const MAX_REDIRECTS: usize = 6;
 pub struct XiaoheiheResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
     cached_did: Arc<Mutex<Option<String>>>,
 }
 
@@ -47,6 +48,7 @@ impl fmt::Debug for XiaoheiheResolver {
         formatter
             .debug_struct("XiaoheiheResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -66,6 +68,7 @@ impl XiaoheiheResolver {
         Ok(Self {
             client,
             timeout,
+            proxy: options.proxy,
             cached_did: Arc::new(Mutex::new(None)),
         })
     }
@@ -76,6 +79,7 @@ impl XiaoheiheResolver {
     }
 
     pub async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {
+        crate::platforms::util::ensure_direct_url_host(url, &["xiaoheihe.cn"])?;
         let url = extract_share_url(url.as_str())?;
         resolve_with_timeout(
             self.timeout,
@@ -240,6 +244,10 @@ impl XiaoheiheResolver {
 impl PlatformResolver for XiaoheiheResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     async fn resolve_url(&self, url: &Url) -> Result<ResolvedPost> {

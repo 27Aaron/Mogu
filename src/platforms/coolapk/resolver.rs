@@ -35,6 +35,7 @@ const MAX_REDIRECTS: usize = 5;
 pub struct CoolapkResolver {
     client: Client,
     timeout: Duration,
+    proxy: Option<Url>,
 }
 
 impl std::fmt::Debug for CoolapkResolver {
@@ -42,6 +43,7 @@ impl std::fmt::Debug for CoolapkResolver {
         formatter
             .debug_struct("CoolapkResolver")
             .field("timeout", &self.timeout)
+            .field("has_proxy", &self.proxy.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -58,7 +60,11 @@ impl CoolapkResolver {
             options.proxy.as_ref(),
             &crate::platforms::util::err_http_init(crate::PlatformId::Coolapk),
         )?;
-        Ok(Self { client, timeout })
+        Ok(Self {
+            client,
+            timeout,
+            proxy: options.proxy,
+        })
     }
 
     pub async fn resolve_text(&self, input: &str) -> Result<ResolvedPost> {
@@ -140,6 +146,10 @@ impl CoolapkResolver {
 impl PlatformResolver for CoolapkResolver {
     fn spec(&self) -> &'static PlatformSpec {
         &SPEC
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        self.proxy.as_ref()
     }
 
     /// Uses the request URL so `shareKey` / `s` survive routing through the hub.
