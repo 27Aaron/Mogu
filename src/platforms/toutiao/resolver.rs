@@ -166,9 +166,11 @@ impl ToutiaoResolver {
                 }
             }
         }
-        if media.is_empty() {
-            // Nothing usable remains, so report why the videos failed.
-            return Err(first_video_error.unwrap_or(Error::MediaUnavailable));
+        if media.is_empty()
+            && let Some(error) = first_video_error
+        {
+            // Every embedded video failed and no other media remains.
+            return Err(error);
         }
         build_article_post(data, media, content, id.to_owned())
     }

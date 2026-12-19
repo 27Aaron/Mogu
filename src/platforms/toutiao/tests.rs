@@ -489,10 +489,23 @@ async fn a_failed_embedded_video_does_not_abort_the_article() {
 
     // With nothing else usable, the video error is still reported.
     let error = resolver
-        .build_article(&data(ARTICLE_FAILED_VIDEO_ONLY_FIXTURE), base, ARTICLE_ID)
+        .build_article(
+            &data(ARTICLE_FAILED_VIDEO_ONLY_FIXTURE),
+            base.clone(),
+            ARTICLE_ID,
+        )
         .await
         .expect_err("nothing usable remains");
     assert!(matches!(error, Error::UpstreamChanged));
+
+    // A pure text article (no failed video embeds) resolves as RichText.
+    let text_post = resolver
+        .build_article(&data(TEXT_ONLY_FIXTURE), base, ARTICLE_ID)
+        .await
+        .expect("text-only article should resolve as RichText");
+    assert_eq!(text_post.kind, ContentKind::RichText);
+    assert!(text_post.media.is_empty());
+    assert!(text_post.content.is_some());
 }
 
 #[test]
