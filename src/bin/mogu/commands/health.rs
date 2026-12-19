@@ -3,8 +3,8 @@ use std::{io, time::Duration};
 use clap::CommandFactory;
 use clap_complete::Shell;
 use mogu::{
-    CookieCredential, CredentialStatus, Error, PLATFORM_AUTH_SPECS, PlatformId, QrLoginMode,
-    Result, assess_cookie_for_platform, platform_auth_spec, weixin_channels,
+    AuthRequirement, CookieCredential, CredentialStatus, Error, PLATFORM_AUTH_SPECS, PlatformId,
+    QrLoginMode, Result, assess_cookie_for_platform, platform_auth_spec, weixin_channels,
 };
 
 use crate::{
@@ -219,12 +219,25 @@ fn print_platform_auth_status(platform: PlatformId) -> Result<()> {
                 &[("guide", spec.cookie_guide())],
             ),
         ),
-        CredentialStatus::Absent => ui::platform_status_row(
-            ui::RowTone::Note,
-            platform.as_str(),
-            platform.display_name(),
-            &mogu::tf("cli.auth.not_logged_in", &[("platform", platform.as_str())]),
-        ),
+        CredentialStatus::Absent => {
+            let requirement = match spec.requirement {
+                AuthRequirement::Required => mogu::t("cli.auth.req_required"),
+                AuthRequirement::Optional => mogu::t("cli.auth.req_optional"),
+            };
+            ui::platform_status_row(
+                ui::RowTone::Note,
+                platform.as_str(),
+                platform.display_name(),
+                &mogu::tf(
+                    "cli.auth.not_logged_in",
+                    &[
+                        ("requirement", requirement),
+                        ("note", spec.anonymous_note()),
+                        ("platform", platform.as_str()),
+                    ],
+                ),
+            );
+        }
     }
     Ok(())
 }

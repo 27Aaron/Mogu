@@ -111,9 +111,9 @@ pub mod zuiyou {
 }
 
 pub use auth::{
-    CookieCredential, CredentialStatus, PLATFORM_AUTH_SPECS, PlatformAuthSpec, QrLoginMode,
-    QrPayload, QrPollStatus, assess_cookie_for_platform, cookie_value, platform_auth_spec,
-    query_string_to_cookie_header, write_private_file,
+    AuthRequirement, CookieCredential, CredentialStatus, PLATFORM_AUTH_SPECS, PlatformAuthSpec,
+    QrLoginMode, QrPayload, QrPollStatus, assess_cookie_for_platform, cookie_value,
+    platform_auth_spec, query_string_to_cookie_header, write_private_file,
 };
 pub use error::{Error, FallbackAttempt, Result};
 pub use fallback::{FallbackStage, is_definitive_error, run_fallback};

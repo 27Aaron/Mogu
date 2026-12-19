@@ -3,7 +3,8 @@
 mod qr;
 
 pub use qr::{
-    PLATFORM_AUTH_SPECS, PlatformAuthSpec, QrLoginMode, QrPayload, QrPollStatus, platform_auth_spec,
+    AuthRequirement, PLATFORM_AUTH_SPECS, PlatformAuthSpec, QrLoginMode, QrPayload, QrPollStatus,
+    platform_auth_spec,
 };
 
 use std::{
