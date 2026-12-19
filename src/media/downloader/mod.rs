@@ -13,11 +13,13 @@ mod tests;
 pub use size_probe::{enrich_missing_size_hints, enrich_missing_size_hints_with_proxy};
 
 use std::{
-    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -36,17 +38,17 @@ use crate::{
 
 use self::http::{
     check_response_status, checked_content_length, extract_if_range_validator,
-    map_reqwest_download_error, parse_content_range, pinned_http_client, proxy_http_client,
+    map_reqwest_download_error, parse_content_range, pooled_public_http_client, proxy_http_client,
     reject_encoded_response, retry_transient_downloads, strong_etag,
 };
 use self::progress::ProgressReporter;
-use self::ssrf::{normalize_allowed_hosts, resolve_public_addresses, validate_media_url};
+use self::ssrf::{normalize_allowed_hosts, validate_media_url};
 use self::write::{
     PathClaim, WrittenMedia, acquire_path_claim, create_private_file, discard_stale_partials,
-    effective_resume_offset, enforce_disk_write_budget, ensure_free_disk_space,
+    effective_resume_offset, enforce_disk_write_budget_async, ensure_free_disk_space_async,
     existing_media_file, extension_from_content_type, extension_from_url, is_trusted_own_file,
     media_task_path, open_private_file_append, partial_task_path, path_with_better_extension,
-    safe_file_stem, write_chunks,
+    safe_file_stem, write_all_at_offset, write_chunks,
 };
 
 const MAX_REDIRECTS: usize = 5;
@@ -114,7 +116,7 @@ pub struct DownloadedMedia {
     pub bytes: u64,
     /// Whether an existing file was reused and retained on drop.
     pub skipped: bool,
-    armed: bool,
+    armed: AtomicBool,
     path_claim: Option<Arc<PathClaim>>,
 }
 
@@ -124,7 +126,7 @@ impl DownloadedMedia {
             path,
             bytes,
             skipped: false,
-            armed: true,
+            armed: AtomicBool::new(true),
             path_claim: None,
         }
     }
@@ -135,7 +137,7 @@ impl DownloadedMedia {
             path,
             bytes,
             skipped: true,
-            armed: false,
+            armed: AtomicBool::new(false),
             path_claim: None,
         }
     }
@@ -149,16 +151,20 @@ impl DownloadedMedia {
         if self.skipped {
             return Ok(());
         }
-        match tokio::fs::remove_file(&self.path).await {
+        let result = match tokio::fs::remove_file(&self.path).await {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(Error::Io(error)),
+        };
+        if result.is_ok() {
+            self.armed.store(false, Ordering::Release);
         }
+        result
     }
 
     /// Retains the file and returns its path.
     pub fn into_path(mut self) -> PathBuf {
-        self.armed = false;
+        self.armed.store(false, Ordering::Release);
         std::mem::take(&mut self.path)
     }
 
@@ -225,7 +231,7 @@ impl DownloadedMedia {
 
 impl Drop for DownloadedMedia {
     fn drop(&mut self) {
-        if self.armed {
+        if *self.armed.get_mut() {
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -238,7 +244,9 @@ pub struct MediaDownloader {
     allowed_hosts: Arc<std::collections::HashSet<String>>,
     request_timeout: Duration,
     request_identity: DownloadRequestIdentity,
-    disk_write_budget: Arc<StdMutex<DiskWriteBudget>>,
+    direct_client: Client,
+    proxy_client: Arc<OnceLock<Client>>,
+    disk_write_budget: Arc<DiskWriteBudget>,
     file_stem: Option<Arc<str>>,
     skip_existing: bool,
     decrypt: Option<DecryptFn>,
@@ -266,7 +274,7 @@ impl std::fmt::Debug for MediaDownloader {
 
 #[derive(Debug, Default)]
 pub(super) struct DiskWriteBudget {
-    pub(super) unchecked_bytes: u64,
+    pub(super) unchecked_bytes: AtomicU64,
 }
 
 impl MediaDownloader {
@@ -296,13 +304,17 @@ impl MediaDownloader {
         }
         let allowed_hosts = normalize_allowed_hosts(allowed_hosts)?;
         validate_request_identity(&request_identity)?;
+        let direct_client =
+            pooled_public_http_client(request_timeout, DOWNLOAD_IDLE_TIMEOUT.min(request_timeout))?;
 
         Ok(Self {
             workspace_dir: Arc::new(workspace_dir.into()),
             allowed_hosts: Arc::new(allowed_hosts),
             request_timeout,
             request_identity,
-            disk_write_budget: Arc::new(StdMutex::new(DiskWriteBudget::default())),
+            direct_client,
+            proxy_client: Arc::new(OnceLock::new()),
+            disk_write_budget: Arc::new(DiskWriteBudget::default()),
             file_stem: None,
             skip_existing: true,
             decrypt: None,
@@ -324,6 +336,7 @@ impl MediaDownloader {
 
     pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
         self.proxy = proxy;
+        self.proxy_client = Arc::new(OnceLock::new());
         self
     }
 
@@ -374,11 +387,22 @@ impl MediaDownloader {
                 crate::i18n::t("media.dl.timeout_positive").to_owned(),
             ));
         }
+        let effective_timeout = self.request_timeout.min(request_timeout);
+        let direct_client = if effective_timeout == self.request_timeout {
+            self.direct_client.clone()
+        } else {
+            pooled_public_http_client(
+                effective_timeout,
+                DOWNLOAD_IDLE_TIMEOUT.min(effective_timeout),
+            )?
+        };
         Ok(Self {
             workspace_dir: Arc::clone(&self.workspace_dir),
             allowed_hosts: Arc::clone(&self.allowed_hosts),
-            request_timeout: self.request_timeout.min(request_timeout),
+            request_timeout: effective_timeout,
             request_identity: self.request_identity.clone(),
+            direct_client,
+            proxy_client: Arc::new(OnceLock::new()),
             disk_write_budget: Arc::clone(&self.disk_write_budget),
             file_stem: self.file_stem.clone(),
             skip_existing: self.skip_existing,
@@ -959,6 +983,9 @@ impl MediaDownloader {
         ))
     }
 
+    /// Downloads byte ranges in parallel directly into their final offsets in a
+    /// single partial file (1x peak disk space, zero post-download merge copy).
+    ///
     /// Returns `Ok(None)` when the origin refuses `206 Partial Content` or
     /// its entity validator changes between segments.
     #[allow(clippy::too_many_arguments)]
@@ -972,8 +999,7 @@ impl MediaDownloader {
         progress_callback: Option<ProgressCallback>,
         target: ClaimedMediaPath,
     ) -> Result<Option<DownloadedMedia>> {
-        use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-        use tokio::io::AsyncWriteExt;
+        const SEGMENT_WRITE_BUF_BYTES: usize = 128 * 1024;
 
         let parent = target.path.parent().unwrap_or(self.workspace_dir.as_path());
         tokio::fs::create_dir_all(parent)
@@ -982,31 +1008,47 @@ impl MediaDownloader {
                 path: parent.to_path_buf(),
                 source,
             })?;
-        // Segments live alongside the merged partial until copy completes (2x peak).
-        ensure_free_disk_space(parent, total_bytes.saturating_mul(2))?;
+        ensure_free_disk_space_async(parent.to_path_buf(), total_bytes).await?;
 
-        let seg_count = ranges.len();
-        let seg_paths: Vec<PathBuf> = (0..seg_count)
-            .map(|idx| {
-                let mut name = target.path.as_os_str().to_os_string();
-                name.push(format!(".seg{idx}"));
-                PathBuf::from(name)
-            })
-            .collect();
-
-        for seg_path in &seg_paths {
-            let _ = tokio::fs::remove_file(seg_path).await;
+        let _ = tokio::fs::remove_file(&target.path).await;
+        let std_file = create_private_file(target.path.clone())
+            .await?
+            .into_std_file()?;
+        // Remove the partial file if any segment fails or is cancelled.
+        struct PartialCleanup {
+            path: PathBuf,
+            armed: bool,
         }
-
-        struct SegCleanup(Vec<PathBuf>);
-        impl Drop for SegCleanup {
+        impl Drop for PartialCleanup {
             fn drop(&mut self) {
-                for p in &self.0 {
-                    let _ = std::fs::remove_file(p);
+                if self.armed {
+                    let _ = std::fs::remove_file(&self.path);
                 }
             }
         }
-        let _cleanup = SegCleanup(seg_paths.clone());
+        let mut cleanup_guard = PartialCleanup {
+            path: target.path.clone(),
+            armed: true,
+        };
+
+        let shared_file = Arc::new(std_file);
+        {
+            let file_for_len = Arc::clone(&shared_file);
+            let target_path = target.path.clone();
+            tokio::task::spawn_blocking(move || file_for_len.set_len(total_bytes))
+                .await
+                .map_err(|error| Error::Storage {
+                    path: target_path.clone(),
+                    source: std::io::Error::other(crate::i18n::tf(
+                        "media.dl.bg_file_op_failed",
+                        &[("error", &error.to_string())],
+                    )),
+                })?
+                .map_err(|source| Error::Storage {
+                    path: target_path,
+                    source,
+                })?;
+        }
 
         let downloaded_total = Arc::new(AtomicU64::new(0));
         // Stores `percent + 1` (0 means nothing reported yet) so `fetch_max`
@@ -1015,12 +1057,14 @@ impl MediaDownloader {
         let validator: Option<Arc<str>> = if_range_validator.map(Arc::from);
         let etag_expected: Option<Arc<str>> = expected_etag.map(Arc::from);
         let parent_dir = Arc::new(parent.to_path_buf());
+        let target_path = Arc::new(target.path.clone());
         let mut join_set = tokio::task::JoinSet::new();
 
-        for (idx, range) in ranges.into_iter().enumerate() {
+        for range in ranges {
             let downloader = self.clone();
             let seg_url = url.clone();
-            let seg_path = seg_paths[idx].clone();
+            let file = Arc::clone(&shared_file);
+            let file_path = Arc::clone(&target_path);
             let counter = Arc::clone(&downloaded_total);
             let max_pct = Arc::clone(&max_reported_pct_plus_one);
             let cb = progress_callback.clone();
@@ -1031,31 +1075,36 @@ impl MediaDownloader {
                 let start = *range.start();
                 let end = *range.end();
                 let expected = end - start + 1;
+                let range_header = format!("bytes={start}-{end}");
                 let mut response = downloader
-                    .follow_redirects_range(seg_url, start, end, validator.as_deref())
+                    .follow_redirects_with_headers(
+                        seg_url,
+                        Some(&range_header),
+                        validator.as_deref(),
+                    )
                     .await?;
                 if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                    return Ok::<bool, Error>(false);
+                    return Ok::<Option<u64>, Error>(None);
                 }
                 reject_encoded_response(&response)?;
                 if let Some(expected_tag) = etag_expected.as_deref()
                     && strong_etag(response.headers()).is_some_and(|actual| actual != expected_tag)
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 let cr = parse_content_range(response.headers());
                 let valid = cr.is_some_and(|r| {
                     r.start == Some(start) && r.end == Some(end) && r.total == Some(total_bytes)
                 });
                 if !valid {
-                    return Ok(false);
+                    return Ok(None);
                 }
 
-                let mut file = create_private_file(seg_path.clone())
-                    .await?
-                    .into_tokio_file()?;
                 let mut written = 0_u64;
+                let mut flush_offset = start;
+                let mut buf = Vec::with_capacity(SEGMENT_WRITE_BUF_BYTES);
                 let mut checked_disk_space = false;
+
                 while let Some(chunk) = timeout(DOWNLOAD_IDLE_TIMEOUT, response.chunk())
                     .await
                     .map_err(|_| {
@@ -1073,21 +1122,44 @@ impl MediaDownloader {
                             crate::i18n::t("media.dl.segment_overflow").to_owned(),
                         ));
                     }
-                    enforce_disk_write_budget(
+                    enforce_disk_write_budget_async(
                         parent_dir.as_path(),
                         &downloader.disk_write_budget,
                         chunk_len,
                         &mut checked_disk_space,
-                    )?;
-                    file.write_all(&chunk)
+                    )
+                    .await?;
+                    buf.extend_from_slice(&chunk);
+                    if buf.len() >= SEGMENT_WRITE_BUF_BYTES {
+                        let to_write = std::mem::replace(
+                            &mut buf,
+                            Vec::with_capacity(SEGMENT_WRITE_BUF_BYTES),
+                        );
+                        let len = to_write.len() as u64;
+                        let write_offset = flush_offset;
+                        flush_offset = flush_offset.saturating_add(len);
+                        let file_ref = Arc::clone(&file);
+                        let err_path = file_path.as_ref().clone();
+                        tokio::task::spawn_blocking(move || {
+                            write_all_at_offset(&file_ref, write_offset, &to_write)
+                        })
                         .await
+                        .map_err(|error| Error::Storage {
+                            path: err_path.clone(),
+                            source: std::io::Error::other(crate::i18n::tf(
+                                "media.dl.bg_file_op_failed",
+                                &[("error", &error.to_string())],
+                            )),
+                        })?
                         .map_err(|source| Error::Storage {
-                            path: seg_path.clone(),
+                            path: err_path,
                             source,
                         })?;
+                    }
                     let done = counter.fetch_add(chunk_len, Ordering::Relaxed) + chunk_len;
                     if let Some(cb) = &cb {
-                        let pct = ((done.saturating_mul(100)) / total_bytes).min(100) as u8;
+                        // Reserve 100% until all segments have flushed cleanly.
+                        let pct = ((done.saturating_mul(100)) / total_bytes).min(99) as u8;
                         let encoded = pct + 1;
                         if max_pct.fetch_max(encoded, Ordering::Relaxed) < encoded {
                             cb(DownloadProgress {
@@ -1098,25 +1170,44 @@ impl MediaDownloader {
                         }
                     }
                 }
-                file.flush().await.map_err(|source| Error::Storage {
-                    path: seg_path.clone(),
-                    source,
-                })?;
+                if !buf.is_empty() {
+                    let write_offset = flush_offset;
+                    let file_ref = Arc::clone(&file);
+                    let err_path = file_path.as_ref().clone();
+                    tokio::task::spawn_blocking(move || {
+                        write_all_at_offset(&file_ref, write_offset, &buf)
+                    })
+                    .await
+                    .map_err(|error| Error::Storage {
+                        path: err_path.clone(),
+                        source: std::io::Error::other(crate::i18n::tf(
+                            "media.dl.bg_file_op_failed",
+                            &[("error", &error.to_string())],
+                        )),
+                    })?
+                    .map_err(|source| Error::Storage {
+                        path: err_path,
+                        source,
+                    })?;
+                }
                 if written != expected {
                     return Err(Error::Download(
                         crate::i18n::t("media.dl.segment_incomplete").to_owned(),
                     ));
                 }
-                Ok(true)
+                Ok(Some(written))
             });
         }
 
         let mut all_ranged = true;
+        let mut total_written = 0_u64;
         let mut first_error: Option<Error> = None;
         while let Some(res) = join_set.join_next().await {
             match res {
-                Ok(Ok(true)) => {}
-                Ok(Ok(false)) => {
+                Ok(Ok(Some(seg_bytes))) => {
+                    total_written = total_written.saturating_add(seg_bytes);
+                }
+                Ok(Ok(None)) => {
                     all_ranged = false;
                     join_set.abort_all();
                     break;
@@ -1136,8 +1227,9 @@ impl MediaDownloader {
                 }
             }
         }
-        // Drain aborted segment tasks so file handles close before `_cleanup` unlinks them.
+        // Drain aborted segment tasks so file handles close before `cleanup_guard` unlinks.
         while join_set.join_next().await.is_some() {}
+        drop(shared_file);
 
         if let Some(err) = first_error {
             return Err(err);
@@ -1145,99 +1237,61 @@ impl MediaDownloader {
         if !all_ranged {
             return Ok(None);
         }
-
-        ensure_free_disk_space(parent, total_bytes)?;
-        let _ = tokio::fs::remove_file(&target.path).await;
-        let mut merged = create_private_file(target.path.clone())
-            .await?
-            .into_tokio_file()?;
-        // Remove the partially merged file if copying fails or is cancelled.
-        struct MergeGuard {
-            path: PathBuf,
-            armed: bool,
-        }
-        impl Drop for MergeGuard {
-            fn drop(&mut self) {
-                if self.armed {
-                    let _ = std::fs::remove_file(&self.path);
-                }
-            }
-        }
-        let mut merge_guard = MergeGuard {
-            path: target.path.clone(),
-            armed: true,
-        };
-
-        let mut total_written = 0_u64;
-        for seg_path in &seg_paths {
-            let mut reader =
-                tokio::fs::File::open(seg_path)
-                    .await
-                    .map_err(|source| Error::Storage {
-                        path: seg_path.clone(),
-                        source,
-                    })?;
-            let copied = tokio::io::copy(&mut reader, &mut merged)
-                .await
-                .map_err(|source| Error::Storage {
-                    path: target.path.clone(),
-                    source,
-                })?;
-            total_written = total_written.saturating_add(copied);
-        }
-        merged.flush().await.map_err(|source| Error::Storage {
-            path: target.path.clone(),
-            source,
-        })?;
-        drop(merged);
         if total_written != total_bytes {
             return Err(Error::Download(
                 crate::i18n::t("media.dl.segment_merged_mismatch").to_owned(),
             ));
         }
 
-        merge_guard.armed = false;
+        cleanup_guard.armed = false;
+        if let Some(cb) = &progress_callback {
+            cb(DownloadProgress {
+                downloaded_bytes: total_written,
+                total_bytes,
+                percent: 100,
+            });
+        }
         let media = DownloadedMedia::new(target.path, total_written);
         Ok(Some(media.with_path_claim(target.path_claim)))
     }
 
-    async fn follow_redirects_range(
+    fn http_client(&self) -> Result<&Client> {
+        if let Some(proxy) = self.proxy.as_ref() {
+            if let Some(client) = self.proxy_client.get() {
+                return Ok(client);
+            }
+            let built = proxy_http_client(
+                proxy,
+                self.request_timeout,
+                DOWNLOAD_IDLE_TIMEOUT.min(self.request_timeout),
+            )?;
+            let _ = self.proxy_client.set(built);
+            return self.proxy_client.get().ok_or_else(|| {
+                Error::Download(crate::i18n::t("media.dl.http_client_init_failed").to_owned())
+            });
+        }
+        Ok(&self.direct_client)
+    }
+
+    async fn follow_redirects_with_headers(
         &self,
         initial_url: Url,
-        start: u64,
-        end: u64,
+        range_header: Option<&str>,
         if_range: Option<&str>,
     ) -> Result<Response> {
         let mut current = initial_url;
-        let mut pinned_clients = HashMap::<String, Client>::new();
-        let proxied_client = match self.proxy.as_ref() {
-            Some(proxy) => Some(proxy_http_client(proxy, self.request_timeout)?),
-            None => None,
-        };
-        let range_header = format!("bytes={start}-{end}");
+        let client = self.http_client()?;
 
         for redirect_count in 0..=MAX_REDIRECTS {
-            let host = validate_media_url(&current, &self.allowed_hosts)?.to_ascii_lowercase();
-            let client = if let Some(client) = proxied_client.as_ref() {
-                client
-            } else {
-                let port = current.port_or_known_default().unwrap_or(443);
-                let client_key = format!("{host}:{port}");
-                if !pinned_clients.contains_key(&client_key) {
-                    let addresses = resolve_public_addresses(&host, port).await?;
-                    let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
-                    pinned_clients.insert(client_key.clone(), client);
-                }
-                pinned_clients.get(&client_key).ok_or_else(|| {
-                    Error::Download(crate::i18n::t("media.dl.http_client_init_failed").to_owned())
-                })?
-            };
+            let _host = validate_media_url(&current, &self.allowed_hosts)?;
 
             let mut request = client
                 .get(current.clone())
                 .header(ACCEPT, "*/*")
-                .header(ACCEPT_ENCODING, "identity")
-                .header(reqwest::header::RANGE, &range_header);
+                .header(ACCEPT_ENCODING, "identity");
+            if let Some(range) = range_header {
+                request = request.header(reqwest::header::RANGE, range);
+            }
             if let Some(validator) = if_range {
                 request = request.header(reqwest::header::IF_RANGE, validator);
             }
@@ -1283,92 +1337,9 @@ impl MediaDownloader {
     }
 
     async fn follow_redirects(&self, initial_url: Url, resume_from: u64) -> Result<Response> {
-        let mut current = initial_url;
-        let mut pinned_clients = HashMap::<String, Client>::new();
-        let proxied_client = match self.proxy.as_ref() {
-            Some(proxy) => Some(proxy_http_client(proxy, self.request_timeout)?),
-            None => None,
-        };
-
-        for redirect_count in 0..=MAX_REDIRECTS {
-            let host = validate_media_url(&current, &self.allowed_hosts)?.to_ascii_lowercase();
-            let client = if let Some(client) = proxied_client.as_ref() {
-                client
-            } else {
-                let port = current.port_or_known_default().unwrap_or(443);
-                // Pin each host and port independently.
-                let client_key = format!("{host}:{port}");
-                if !pinned_clients.contains_key(&client_key) {
-                    let addresses = resolve_public_addresses(&host, port).await?;
-                    let client = pinned_http_client(&host, &addresses, self.request_timeout)?;
-                    pinned_clients.insert(client_key.clone(), client);
-                }
-                pinned_clients.get(&client_key).ok_or_else(|| {
-                    Error::Download(crate::i18n::t("media.dl.http_client_init_failed").to_owned())
-                })?
-            };
-
-            let response = self
-                .request_with_client(client, &current, resume_from)
-                .await?;
-
-            if !response.status().is_redirection() {
-                return Ok(response);
-            }
-
-            if redirect_count == MAX_REDIRECTS {
-                return Err(Error::Download(
-                    crate::i18n::t("media.dl.redirect_too_many").to_owned(),
-                ));
-            }
-
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .ok_or_else(|| {
-                    Error::Download(crate::i18n::t("media.dl.redirect_missing_location").to_owned())
-                })?
-                .to_str()
-                .map_err(|_| {
-                    Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
-                })?;
-
-            current = current.join(location).map_err(|_| {
-                Error::Download(crate::i18n::t("media.dl.redirect_invalid_location").to_owned())
-            })?;
-        }
-
-        Err(Error::Download(
-            crate::i18n::t("media.dl.redirect_too_many").to_owned(),
-        ))
-    }
-
-    async fn request_with_client(
-        &self,
-        client: &Client,
-        url: &Url,
-        resume_from: u64,
-    ) -> Result<Response> {
-        let mut request = client
-            .get(url.clone())
-            .header(ACCEPT, "*/*")
-            .header(ACCEPT_ENCODING, "identity");
-        if resume_from > 0 {
-            request = request.header(reqwest::header::RANGE, format!("bytes={resume_from}-"));
-        }
-        if let Some(origin) = self.request_identity.origin.as_deref() {
-            request = request.header(ORIGIN, origin);
-        }
-        if let Some(referer) = self.request_identity.referer.as_deref() {
-            request = request.header(REFERER, referer);
-        }
-        let user_agent = self
-            .request_identity
-            .user_agent
-            .as_deref()
-            .unwrap_or(DEFAULT_MEDIA_USER_AGENT);
-        request = request.header(USER_AGENT, user_agent);
-        request.send().await.map_err(map_reqwest_download_error)
+        let range = (resume_from > 0).then(|| format!("bytes={resume_from}-"));
+        self.follow_redirects_with_headers(initial_url, range.as_deref(), None)
+            .await
     }
 
     async fn stream_response(
@@ -1392,7 +1363,11 @@ impl MediaDownloader {
                 })?;
             // Fail before moving gigabytes when the remainder cannot fit.
             if let Some(total) = content_length {
-                ensure_free_disk_space(parent, total.saturating_sub(resume_from))?;
+                ensure_free_disk_space_async(
+                    parent.to_path_buf(),
+                    total.saturating_sub(resume_from),
+                )
+                .await?;
             }
         }
         let pending_file = if resume_from > 0 {
@@ -1491,15 +1466,7 @@ impl MediaDownloader {
             );
         }
 
-        let disk_bytes = match tokio::fs::metadata(&outcome.media.path).await {
-            Ok(metadata) => metadata.len(),
-            Err(source) => {
-                return Err(Error::Storage {
-                    path: self.workspace_dir.as_ref().clone(),
-                    source,
-                });
-            }
-        };
+        let disk_bytes = outcome.disk_bytes;
         if disk_bytes != outcome.media.bytes {
             return Err(Error::Download(
                 crate::i18n::t("media.dl.write_size_mismatch").to_owned(),
@@ -1525,6 +1492,7 @@ impl MediaDownloader {
 
         let WrittenMedia {
             media,
+            disk_bytes: _,
             mut progress_reporter,
         } = outcome;
         if let Some(reporter) = &mut progress_reporter {

@@ -175,7 +175,6 @@
   "media.dl.segment_timeout": "Тайм-аут сегментной загрузки",
   "media.dl.size_overflow": "Переполнение при вычислении размера медиа",
   "media.dl.size_probe_failed": "Ошибка запроса определения размера файла",
-  "media.dl.size_probe_init": "Не удалось инициализировать HTTP-клиент определения размера",
   "media.dl.source_count_overflow": "Количество источников медиа превышает допустимый предел",
   "media.dl.ssrf_allowlist_invalid": "Недопустимый список разрешённых хостов медиа",
   "media.dl.ssrf_disallowed_ip": "Хост медиа разрешился в запрещённый IP-адрес",

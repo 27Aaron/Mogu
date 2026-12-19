@@ -175,7 +175,6 @@
   "media.dl.segment_timeout": "Segmented download timed out",
   "media.dl.size_overflow": "Media size calculation overflow",
   "media.dl.size_probe_failed": "Size probe request failed",
-  "media.dl.size_probe_init": "Failed to initialize size probe HTTP client",
   "media.dl.source_count_overflow": "Media source count exceeds supported range",
   "media.dl.ssrf_allowlist_invalid": "Invalid media host allowlist",
   "media.dl.ssrf_disallowed_ip": "Media host resolved to a disallowed IP address",

@@ -175,7 +175,6 @@
   "media.dl.segment_timeout": "分割ダウンロードがタイムアウトしました",
   "media.dl.size_overflow": "メディアサイズの計算がオーバーフローしました",
   "media.dl.size_probe_failed": "サイズ取得リクエストに失敗しました",
-  "media.dl.size_probe_init": "サイズ取得用 HTTP クライアントを初期化できませんでした",
   "media.dl.source_count_overflow": "メディアソース件数がサポート範囲を超えています",
   "media.dl.ssrf_allowlist_invalid": "メディアホスト許可リストが無効です",
   "media.dl.ssrf_disallowed_ip": "メディアホストが許可されていない IP アドレスに解決されました",

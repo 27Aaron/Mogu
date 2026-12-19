@@ -175,7 +175,6 @@
   "media.dl.segment_timeout": "分段下载超时",
   "media.dl.size_overflow": "媒体大小计算溢出",
   "media.dl.size_probe_failed": "容量探测请求失败",
-  "media.dl.size_probe_init": "无法初始化容量探测 HTTP 客户端",
   "media.dl.source_count_overflow": "媒体源数量超出支持范围",
   "media.dl.ssrf_allowlist_invalid": "媒体主机允许列表无效",
   "media.dl.ssrf_disallowed_ip": "媒体主机解析到了不允许的网络地址",

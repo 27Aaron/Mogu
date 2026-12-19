@@ -9,16 +9,14 @@ use std::{
 use reqwest::{
     Client, Method, StatusCode,
     header::{ACCEPT, ACCEPT_ENCODING, CONTENT_LENGTH, ORIGIN, RANGE, REFERER, USER_AGENT},
-    redirect::Policy,
 };
 use tokio::{sync::Semaphore, task::JoinSet, time::timeout_at};
 use url::Url;
 
 use crate::{MediaSourceKind, ResolvedPost, Result, media::DownloadRequestIdentity};
 
-use super::CONNECT_TIMEOUT;
-use super::http::{parse_content_range, proxy_http_client};
-use super::ssrf::{normalize_allowed_hosts, resolve_public_addresses, validate_media_url};
+use super::http::{parse_content_range, pooled_public_http_client, proxy_http_client};
+use super::ssrf::{normalize_allowed_hosts, validate_media_url};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CONCURRENT_PROBES: usize = 4;
@@ -63,21 +61,27 @@ pub async fn enrich_missing_size_hints_with_proxy(
         return;
     }
 
+    let Ok(client) = (match proxy {
+        Some(proxy_url) => proxy_http_client(proxy_url, PROBE_TIMEOUT, PROBE_TIMEOUT),
+        None => pooled_public_http_client(PROBE_TIMEOUT, PROBE_TIMEOUT),
+    }) else {
+        return;
+    };
+
     let identity = Arc::new(identity);
     let allowed = Arc::new(allowed);
-    let proxy = proxy.cloned().map(Arc::new);
     let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_PROBES));
     let mut probes = JoinSet::new();
     for (url, indices) in missing {
+        let client = client.clone();
         let identity = Arc::clone(&identity);
         let allowed = Arc::clone(&allowed);
-        let proxy = proxy.clone();
         let permits = Arc::clone(&permits);
         probes.spawn(async move {
             let Ok(_permit) = permits.acquire_owned().await else {
                 return (indices, None);
             };
-            let size = probe_content_length(&url, &identity, &allowed, proxy.as_deref())
+            let size = probe_content_length(&client, &url, &identity, &allowed)
                 .await
                 .ok()
                 .flatten();
@@ -107,37 +111,14 @@ pub async fn enrich_missing_size_hints_with_proxy(
 }
 
 async fn probe_content_length(
+    client: &Client,
     url: &Url,
     identity: &DownloadRequestIdentity,
     allowed: &HashSet<String>,
-    proxy: Option<&Url>,
 ) -> Result<Option<u64>> {
-    let proxied_client = match proxy {
-        Some(proxy_url) => Some(proxy_http_client(proxy_url, PROBE_TIMEOUT)?),
-        None => None,
-    };
     let mut current = url.clone();
     for _ in 0..=MAX_REDIRECTS {
-        let host = validate_media_url(&current, allowed)?.to_ascii_lowercase();
-        let owned_client;
-        let client = if let Some(client) = proxied_client.as_ref() {
-            client
-        } else {
-            let port = current.port_or_known_default().unwrap_or(443);
-            let addresses = resolve_public_addresses(&host, port).await?;
-            owned_client = Client::builder()
-                .redirect(Policy::none())
-                .connect_timeout(CONNECT_TIMEOUT)
-                .timeout(PROBE_TIMEOUT)
-                .https_only(true)
-                .no_proxy()
-                .resolve_to_addrs(&host, &addresses)
-                .build()
-                .map_err(|_| {
-                    crate::Error::Config(crate::i18n::t("media.dl.size_probe_init").into())
-                })?;
-            &owned_client
-        };
+        let _host = validate_media_url(&current, allowed)?;
 
         let head = request_raw(client, Method::HEAD, &current, identity, false).await?;
         if head.status().is_redirection() {

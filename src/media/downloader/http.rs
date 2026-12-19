@@ -1,6 +1,6 @@
 //! HTTP client pinning, response validation, and transient retries.
 
-use std::{future::Future, net::SocketAddr, time::Duration};
+use std::{error::Error as StdError, future::Future, sync::Arc, time::Duration};
 
 use reqwest::{
     Client, Proxy, Response, StatusCode,
@@ -12,7 +12,10 @@ use url::Url;
 
 use crate::{Error, Result};
 
-use super::CONNECT_TIMEOUT;
+use super::{
+    CONNECT_TIMEOUT,
+    ssrf::{PublicDnsResolver, SsrfDnsError},
+};
 
 pub(super) async fn retry_transient_downloads<T, F, Fut>(
     mut operation: F,
@@ -49,31 +52,50 @@ pub(super) fn is_transient_download_error(error: &Error) -> bool {
     matches!(error, Error::Network(_) | Error::RateLimited)
 }
 
-pub(super) fn pinned_http_client(
-    host: &str,
-    addresses: &[SocketAddr],
+/// Builds a pooled HTTPS client whose DNS resolver enforces public-IP checks
+/// on every connection, preserving HTTP keep-alive and TLS session reuse.
+pub(super) fn pooled_public_http_client(
     request_timeout: Duration,
+    read_timeout: Duration,
 ) -> Result<Client> {
     Client::builder()
         .redirect(Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
         .timeout(request_timeout)
         .https_only(true)
         .no_proxy()
-        .resolve_to_addrs(host, addresses)
+        .dns_resolver(Arc::new(PublicDnsResolver::new()))
         .build()
         .map_err(|_| Error::Config(crate::i18n::t("media.dl.http_client_init").to_owned()))
 }
 
-// Host allowlist and scheme validation still run before every request hop.
-pub(super) fn proxy_http_client(proxy: &Url, request_timeout: Duration) -> Result<Client> {
+// Host allowlist, scheme validation, and local DNS public-IP checks (for
+// socks4/socks5 local DNS) still run before every request hop.
+pub(super) fn proxy_http_client(
+    proxy: &Url,
+    request_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<Client> {
+    if !matches!(
+        proxy.scheme(),
+        "http" | "https" | "socks4" | "socks5" | "socks5h"
+    ) || proxy.host_str().is_none()
+    {
+        return Err(Error::Config(
+            crate::i18n::t("media.dl.proxy_invalid").to_owned(),
+        ));
+    }
+    let resolver = Arc::new(PublicDnsResolver::with_proxy_exempt(proxy));
     let proxy = Proxy::all(proxy.as_str())
         .map_err(|_| Error::Config(crate::i18n::t("media.dl.proxy_invalid").to_owned()))?;
     Client::builder()
         .redirect(Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
         .timeout(request_timeout)
         .https_only(true)
+        .dns_resolver(resolver)
         .proxy(proxy)
         .build()
         .map_err(|_| Error::Config(crate::i18n::t("media.dl.proxy_client_init").to_owned()))
@@ -208,6 +230,13 @@ pub(super) fn strong_etag(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub(super) fn map_reqwest_download_error(error: reqwest::Error) -> Error {
+    let mut source = error.source();
+    while let Some(err) = source {
+        if let Some(dns) = err.downcast_ref::<SsrfDnsError>() {
+            return dns.kind.into_error();
+        }
+        source = err.source();
+    }
     if error.is_timeout() {
         Error::Network(crate::i18n::t("media.dl.request_timeout").to_owned())
     } else {

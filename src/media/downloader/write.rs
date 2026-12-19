@@ -4,9 +4,9 @@ use std::{
     collections::hash_map::DefaultHasher,
     fs::{File, OpenOptions},
     hash::{Hash, Hasher},
-    io::Write,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -21,6 +21,7 @@ use super::{DiskWriteBudget, DownloadedMedia};
 #[cfg(unix)]
 pub(super) const MIN_FREE_DISK_BYTES: u64 = 512 * 1024 * 1024;
 const DISK_CHECK_INTERVAL_BYTES: u64 = 16 * 1024 * 1024;
+const FILE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const PARTIAL_SUFFIX: &str = ".part";
 
 /// Final name of a media slot: `{stem}`, `{stem}_{sequence}`, or a fresh UUID.
@@ -308,23 +309,23 @@ pub(super) fn is_trusted_own_file(_metadata: &std::fs::Metadata) -> bool {
 }
 
 async fn has_recognizable_media_header(path: &Path) -> bool {
-    if crate::media::file_prefix_looks_like_bmff(path)
-        .await
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    match tokio::fs::File::open(path).await {
+    let fast_match = match tokio::fs::File::open(path).await {
         Ok(mut file) => {
             use tokio::io::AsyncReadExt;
             let mut header = [0_u8; 512];
-            let Ok(n) = file.read(&mut header).await else {
-                return false;
-            };
-            looks_like_media_header(&header[..n])
+            match file.read(&mut header).await {
+                Ok(n) => looks_like_media_header(&header[..n]),
+                Err(_) => return false,
+            }
         }
-        Err(_) => false,
+        Err(_) => return false,
+    };
+    if fast_match {
+        return true;
     }
+    crate::media::file_prefix_looks_like_bmff(path)
+        .await
+        .unwrap_or(false)
 }
 
 pub(super) fn looks_like_media_header(header: &[u8]) -> bool {
@@ -531,6 +532,52 @@ pub(super) fn ensure_free_disk_space(_directory: &Path, _pending_write_bytes: u6
     Ok(())
 }
 
+/// Runs [`ensure_free_disk_space`] off the Tokio async worker thread.
+pub(super) async fn ensure_free_disk_space_async(
+    directory: PathBuf,
+    pending_write_bytes: u64,
+) -> Result<()> {
+    let storage_path = directory.clone();
+    tokio::task::spawn_blocking(move || ensure_free_disk_space(&directory, pending_write_bytes))
+        .await
+        .map_err(|error| Error::Storage {
+            path: storage_path,
+            source: std::io::Error::other(crate::i18n::tf(
+                "media.dl.bg_file_op_failed",
+                &[("error", &error.to_string())],
+            )),
+        })?
+}
+
+/// Writes `data` at exact byte `offset` in `file` without modifying the file cursor.
+#[cfg(unix)]
+pub(super) fn write_all_at_offset(file: &File, offset: u64, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(data, offset)
+}
+
+/// Writes `data` at exact byte `offset` in `file` without modifying the file cursor.
+#[cfg(windows)]
+pub(super) fn write_all_at_offset(
+    file: &File,
+    mut offset: u64,
+    mut data: &[u8],
+) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !data.is_empty() {
+        let written = file.seek_write(data, offset)?;
+        if written == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write whole buffer at offset",
+            ));
+        }
+        offset = offset.saturating_add(written as u64);
+        data = &data[written..];
+    }
+    Ok(())
+}
+
 pub(super) async fn create_private_file(path: PathBuf) -> Result<PendingFile> {
     let storage_path = path.clone();
     tokio::task::spawn_blocking(move || {
@@ -615,27 +662,51 @@ pub(super) async fn open_private_file_append(
 
 pub(super) fn enforce_disk_write_budget(
     directory: &Path,
-    disk_write_budget: &Arc<StdMutex<DiskWriteBudget>>,
+    disk_write_budget: &Arc<DiskWriteBudget>,
     chunk_bytes: u64,
     checked_disk_space: &mut bool,
 ) -> Result<()> {
-    let mut disk_budget = disk_write_budget
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let projected_bytes = disk_budget.unchecked_bytes.saturating_add(chunk_bytes);
-    let check_disk_space = !*checked_disk_space
-        || disk_budget.unchecked_bytes == 0
-        || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
+    let prev = disk_write_budget
+        .unchecked_bytes
+        .fetch_add(chunk_bytes, Ordering::Relaxed);
+    let projected_bytes = prev.saturating_add(chunk_bytes);
+    let check_disk_space =
+        !*checked_disk_space || prev == 0 || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
     if check_disk_space {
         ensure_free_disk_space(directory, DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes))?;
-        disk_budget.unchecked_bytes = 0;
+        disk_write_budget
+            .unchecked_bytes
+            .store(0, Ordering::Relaxed);
         *checked_disk_space = true;
     }
-    disk_budget.unchecked_bytes = if chunk_bytes >= DISK_CHECK_INTERVAL_BYTES {
-        0
-    } else {
-        disk_budget.unchecked_bytes.saturating_add(chunk_bytes)
-    };
+    Ok(())
+}
+
+/// Async-safe variant of [`enforce_disk_write_budget`] that only hops to
+/// `spawn_blocking` when the unchecked byte interval is reached.
+pub(super) async fn enforce_disk_write_budget_async(
+    directory: &Path,
+    disk_write_budget: &Arc<DiskWriteBudget>,
+    chunk_bytes: u64,
+    checked_disk_space: &mut bool,
+) -> Result<()> {
+    let prev = disk_write_budget
+        .unchecked_bytes
+        .fetch_add(chunk_bytes, Ordering::Relaxed);
+    let projected_bytes = prev.saturating_add(chunk_bytes);
+    let check_disk_space =
+        !*checked_disk_space || prev == 0 || projected_bytes > DISK_CHECK_INTERVAL_BYTES;
+    if check_disk_space {
+        ensure_free_disk_space_async(
+            directory.to_path_buf(),
+            DISK_CHECK_INTERVAL_BYTES.max(chunk_bytes),
+        )
+        .await?;
+        disk_write_budget
+            .unchecked_bytes
+            .store(0, Ordering::Relaxed);
+        *checked_disk_space = true;
+    }
     Ok(())
 }
 
@@ -643,7 +714,7 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
     mut pending_file: PendingFile,
     receiver: &mut mpsc::Receiver<T>,
     mut progress_reporter: Option<ProgressReporter>,
-    disk_write_budget: Arc<StdMutex<DiskWriteBudget>>,
+    disk_write_budget: Arc<DiskWriteBudget>,
     initial_bytes: u64,
 ) -> Result<WrittenMedia> {
     let mut bytes = initial_bytes;
@@ -667,28 +738,37 @@ pub(super) fn write_chunks<T: AsRef<[u8]>>(
             &mut checked_disk_space,
         )?;
 
-        pending_file.file_mut()?.write_all(buffer)?;
+        let write_path = pending_file.path.clone();
+        pending_file
+            .writer_mut()?
+            .write_all(buffer)
+            .map_err(|source| Error::Storage {
+                path: write_path,
+                source,
+            })?;
         bytes = next_bytes;
         if let Some(reporter) = &mut progress_reporter {
             reporter.report_intermediate(bytes);
         }
     }
 
-    let media = pending_file.finish(bytes)?;
+    let (media, disk_bytes) = pending_file.finish(bytes)?;
     Ok(WrittenMedia {
         media,
+        disk_bytes,
         progress_reporter,
     })
 }
 
 pub(super) struct WrittenMedia {
     pub(super) media: DownloadedMedia,
+    pub(super) disk_bytes: u64,
     pub(super) progress_reporter: Option<ProgressReporter>,
 }
 
 pub(super) struct PendingFile {
     path: PathBuf,
-    file: Option<File>,
+    writer: Option<BufWriter<File>>,
     armed: bool,
     path_claim: Option<Arc<PathClaim>>,
 }
@@ -697,7 +777,7 @@ impl PendingFile {
     pub(super) fn new(path: PathBuf, file: File) -> Self {
         Self {
             path,
-            file: Some(file),
+            writer: Some(BufWriter::with_capacity(FILE_WRITE_BUFFER_BYTES, file)),
             armed: true,
             path_claim: None,
         }
@@ -708,33 +788,54 @@ impl PendingFile {
         self
     }
 
-    pub(super) fn into_tokio_file(mut self) -> Result<tokio::fs::File> {
-        let std_file = self
-            .file
+    pub(super) fn into_std_file(mut self) -> Result<File> {
+        let writer = self
+            .writer
             .take()
             .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.temp_closed").to_owned()))?;
+        let file = writer.into_inner().map_err(|err| Error::Storage {
+            path: self.path.clone(),
+            source: err.into_error(),
+        })?;
         self.armed = false;
-        Ok(tokio::fs::File::from_std(std_file))
+        Ok(file)
     }
 
-    fn file_mut(&mut self) -> Result<&mut File> {
-        self.file
+    fn writer_mut(&mut self) -> Result<&mut BufWriter<File>> {
+        self.writer
             .as_mut()
             .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.temp_closed").to_owned()))
     }
 
-    fn finish(mut self, bytes: u64) -> Result<DownloadedMedia> {
-        let file = self.file_mut()?;
-        file.flush()?;
-        drop(self.file.take());
+    fn finish(mut self, bytes: u64) -> Result<(DownloadedMedia, u64)> {
+        let path = self.path.clone();
+        let writer = self
+            .writer
+            .take()
+            .ok_or_else(|| Error::Download(crate::i18n::t("media.dl.temp_closed").to_owned()))?;
+        let file = writer.into_inner().map_err(|err| Error::Storage {
+            path: path.clone(),
+            source: err.into_error(),
+        })?;
+        let disk_bytes = file
+            .metadata()
+            .map_err(|source| Error::Storage {
+                path: path.clone(),
+                source,
+            })?
+            .len();
+        drop(file);
         self.armed = false;
-        Ok(DownloadedMedia::new(self.path.clone(), bytes).with_path_claim(self.path_claim.take()))
+        Ok((
+            DownloadedMedia::new(path, bytes).with_path_claim(self.path_claim.take()),
+            disk_bytes,
+        ))
     }
 }
 
 impl Drop for PendingFile {
     fn drop(&mut self) {
-        drop(self.file.take());
+        drop(self.writer.take());
         if self.armed {
             let _ = std::fs::remove_file(&self.path);
         }

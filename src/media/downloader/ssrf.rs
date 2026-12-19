@@ -2,10 +2,12 @@
 
 use std::{
     collections::HashSet,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    fmt,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::Duration,
 };
 
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tokio::time::timeout;
 use url::{Host, Url};
 
@@ -63,29 +65,100 @@ pub(super) fn host_is_allowed(host: &str, allowed_hosts: &HashSet<String>) -> bo
     host_matches_rules(host, allowed_hosts.iter().map(String::as_str))
 }
 
-/// Resolves public addresses for the exact request port.
-pub(super) async fn resolve_public_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
-    let addresses = timeout(DNS_TIMEOUT, tokio::net::lookup_host((host, port)))
-        .await
-        .map_err(|_| Error::Network(crate::i18n::t("media.dl.dns_timeout").to_owned()))?
-        .map_err(|_| Error::Network(crate::i18n::t("media.dl.dns_failed").to_owned()))?
-        .collect::<Vec<_>>();
+/// Carries a typed SSRF/DNS error through `reqwest::dns::Resolve` so callers
+/// can distinguish blocked private IPs and DNS timeouts from generic failures.
+#[derive(Debug)]
+pub(super) struct SsrfDnsError {
+    pub(super) kind: SsrfDnsErrorKind,
+}
 
-    if addresses.is_empty() {
-        return Err(Error::Network(
-            crate::i18n::t("media.dl.dns_no_addr").to_owned(),
-        ));
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SsrfDnsErrorKind {
+    DisallowedIp,
+    Timeout,
+    NoAddr,
+    Failed,
+}
+
+impl SsrfDnsErrorKind {
+    pub(super) fn into_error(self) -> Error {
+        match self {
+            Self::DisallowedIp => {
+                Error::Download(crate::i18n::t("media.dl.ssrf_disallowed_ip").to_owned())
+            }
+            Self::Timeout => Error::Network(crate::i18n::t("media.dl.dns_timeout").to_owned()),
+            Self::NoAddr => Error::Network(crate::i18n::t("media.dl.dns_no_addr").to_owned()),
+            Self::Failed => Error::Network(crate::i18n::t("media.dl.dns_failed").to_owned()),
+        }
     }
-    if addresses
-        .iter()
-        .any(|address| is_forbidden_ip(address.ip()))
-    {
-        return Err(Error::Download(
-            crate::i18n::t("media.dl.ssrf_disallowed_ip").to_owned(),
-        ));
+}
+
+impl fmt::Display for SsrfDnsError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SSRF/DNS resolution rejected")
+    }
+}
+
+impl std::error::Error for SsrfDnsError {}
+
+/// Pooled `reqwest` DNS resolver that enforces [`DNS_TIMEOUT`] and rejects any
+/// private, loopback, link-local, or reserved IP address at connect time.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PublicDnsResolver {
+    /// When configured with a proxy, allow resolving the proxy's own hostname
+    /// (e.g. `localhost`) while still filtering every target host resolved locally.
+    exempt_proxy_host: Option<String>,
+}
+
+impl PublicDnsResolver {
+    pub(super) fn new() -> Self {
+        Self::default()
     }
 
-    Ok(addresses)
+    pub(super) fn with_proxy_exempt(proxy: &Url) -> Self {
+        Self {
+            exempt_proxy_host: proxy.host_str().map(str::to_ascii_lowercase),
+        }
+    }
+}
+
+impl Resolve for PublicDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        let exempt = self
+            .exempt_proxy_host
+            .as_deref()
+            .is_some_and(|proxy_host| host.eq_ignore_ascii_case(proxy_host));
+        Box::pin(async move {
+            let addresses = timeout(DNS_TIMEOUT, tokio::net::lookup_host((host.as_str(), 0)))
+                .await
+                .map_err(|_| -> Box<dyn std::error::Error + Send + Sync> {
+                    Box::new(SsrfDnsError {
+                        kind: SsrfDnsErrorKind::Timeout,
+                    })
+                })?
+                .map_err(|_| -> Box<dyn std::error::Error + Send + Sync> {
+                    Box::new(SsrfDnsError {
+                        kind: SsrfDnsErrorKind::Failed,
+                    })
+                })?
+                .collect::<Vec<_>>();
+            if addresses.is_empty() {
+                return Err(Box::new(SsrfDnsError {
+                    kind: SsrfDnsErrorKind::NoAddr,
+                })
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            if !exempt && addresses.iter().any(|addr| is_forbidden_ip(addr.ip())) {
+                return Err(Box::new(SsrfDnsError {
+                    kind: SsrfDnsErrorKind::DisallowedIp,
+                })
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: Addrs = Box::new(addresses.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 pub(super) fn is_forbidden_ip(ip: IpAddr) -> bool {

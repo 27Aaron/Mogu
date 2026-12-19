@@ -623,7 +623,7 @@ fn reports_each_crossed_threshold_once_after_writes() {
     sender.try_send(vec![7, 8]).unwrap();
     drop(sender);
 
-    let disk_write_budget = Arc::new(StdMutex::new(DiskWriteBudget::default()));
+    let disk_write_budget = Arc::new(DiskWriteBudget::default());
     let mut outcome =
         write_chunks(pending_file, &mut receiver, reporter, disk_write_budget, 0).unwrap();
     assert_eq!(

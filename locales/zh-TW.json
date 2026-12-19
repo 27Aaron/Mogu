@@ -175,7 +175,6 @@
   "media.dl.segment_timeout": "分段下載逾時",
   "media.dl.size_overflow": "媒體大小計算溢出",
   "media.dl.size_probe_failed": "容量探測請求失敗",
-  "media.dl.size_probe_init": "無法初始化容量探測 HTTP 用戶端",
   "media.dl.source_count_overflow": "媒體源數量超出支援範圍",
   "media.dl.ssrf_allowlist_invalid": "媒體主機允許列表無效",
   "media.dl.ssrf_disallowed_ip": "媒體主機解析到了不允許的網路位址",
