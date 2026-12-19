@@ -58,9 +58,7 @@ pub fn doctor() -> Result<()> {
 }
 
 pub fn clean_url(input: &str, json: bool) -> Result<()> {
-    let kit = build_kit()?;
-    let platform = kit.matching_platform_id(input)?;
-    let url = kit.canonical_url(input)?;
+    let (platform, url) = config::match_platform_static(input)?;
     if json {
         let value = serde_json::json!({
             "platform": platform,

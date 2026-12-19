@@ -29,7 +29,7 @@ const REVEAL_GAP_MS: u64 = 16;
 
 /// Returns whether human-oriented terminal output is available.
 pub fn interactive(json: bool) -> bool {
-    !json && io::stderr().is_terminal()
+    !json && io::stdout().is_terminal() && io::stderr().is_terminal()
 }
 
 fn stdout_tty() -> bool {

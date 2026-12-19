@@ -52,7 +52,9 @@ fn build_kit_for_input(
     cookie_override: Option<&str>,
 ) -> Result<mogu::Mogu> {
     if parse_proxy_override.is_some() || cookie_override.is_some() {
-        let detected = build_kit()?.matching_platform_id(input).ok();
+        let detected = config::match_platform_static(input)
+            .ok()
+            .map(|(platform, _)| platform);
         return build_kit_with_overrides(detected, parse_proxy_override, cookie_override);
     }
     build_kit()
@@ -386,112 +388,258 @@ async fn download_units(
         None
     };
 
-    let mut downloads: Vec<DownloadedMedia> = Vec::with_capacity(total_files);
-    let mut external_files: Vec<(PathBuf, u64, bool)> = Vec::new();
-    for (file_index, (sequence, sources)) in units.iter().enumerate() {
-        let file_no = file_index + 1;
-        let label_prefix = if total_files == 1 {
-            "Downloading…".to_owned()
-        } else {
-            format!("Downloading  {file_no}/{total_files}")
-        };
-        let label = download_spin.as_ref().map(|spinner| {
-            let label = spinner.label();
-            if total_files > 1 {
-                label.set(format!("{label_prefix}…"));
-            }
-            label
-        });
+    enum SavedUnit {
+        Direct(DownloadedMedia),
+        External { path: PathBuf, bytes: u64 },
+    }
 
-        if let Some(external_src) = sources
-            .first()
-            .copied()
-            .filter(|src| src.provenance == MediaSourceKind::External)
-        {
-            let stem = if total_files == 1 {
-                post.download_file_stem()
-            } else {
-                format!("{}_{sequence}", post.download_file_stem())
-            };
-            let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy.cloned());
-            if let Some(domain) = external_cookie_domain(post.platform, &external_src.url) {
-                ytdlp_cfg = ytdlp_cfg.with_cookie_header(external_cookie, domain);
-            }
-            if post.platform == PlatformId::Youtube {
-                ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
-            }
-            let result = ytdlp::download_media(
-                &external_src.url,
-                directory,
-                &stem,
-                &ytdlp_cfg,
-                move |progress| {
-                    if let Some(label) = &label {
-                        label.set(ui::download_progress_label(
-                            &label_prefix,
-                            progress.percent,
-                            progress.downloaded_bytes,
-                            progress.total_bytes,
-                        ));
+    impl SavedUnit {
+        async fn cleanup(self) {
+            match self {
+                Self::Direct(media) => {
+                    if let Err(error) = media.cleanup().await {
+                        tracing::warn!(
+                            path = %media.path.display(),
+                            %error,
+                            "failed to clean up a partial multi-file download"
+                        );
                     }
-                },
-            )
-            .await;
-            match result {
-                Ok(saved) => {
-                    external_files.push((saved.path, saved.bytes, false));
                 }
+                Self::External { path, .. } => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            }
+        }
+
+        fn into_saved_tuple(self) -> (PathBuf, u64, bool) {
+            match self {
+                Self::Direct(media) => {
+                    let bytes = media.bytes;
+                    let was_skipped = media.skipped;
+                    (media.keep(), bytes, was_skipped)
+                }
+                Self::External { path, bytes } => (path, bytes, false),
+            }
+        }
+    }
+
+    let ordered_units: Vec<SavedUnit> = if downloader.concurrency() > 1 && total_files > 1 {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let permits = Arc::new(tokio::sync::Semaphore::new(downloader.concurrency()));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let mut join_set = tokio::task::JoinSet::new();
+
+        for (file_index, (sequence, sources)) in units.iter().enumerate() {
+            let permit_pool = Arc::clone(&permits);
+            let completed = Arc::clone(&completed);
+            let label = download_spin.as_ref().map(Spinner::label);
+            let downloader = downloader.clone();
+            let sequence = *sequence;
+            let owned_sources: Vec<MediaSource> = sources.iter().map(|s| (*s).clone()).collect();
+            let platform = post.platform;
+            let stem_base = post.download_file_stem();
+            let directory = directory.to_path_buf();
+            let download_proxy = download_proxy.cloned();
+            let external_cookie = external_cookie.map(str::to_owned);
+
+            join_set.spawn(async move {
+                let _permit = permit_pool
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| mogu::Error::Download("並行下載控制器已關閉".into()))?;
+                let saved = if let Some(external_src) = owned_sources
+                    .first()
+                    .filter(|src| src.provenance == MediaSourceKind::External)
+                {
+                    let stem = format!("{stem_base}_{sequence}");
+                    let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy);
+                    if let Some(domain) = external_cookie_domain(platform, &external_src.url) {
+                        ytdlp_cfg =
+                            ytdlp_cfg.with_cookie_header(external_cookie.as_deref(), domain);
+                    }
+                    if platform == PlatformId::Youtube {
+                        ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
+                    }
+                    let result = ytdlp::download_media(
+                        &external_src.url,
+                        &directory,
+                        &stem,
+                        &ytdlp_cfg,
+                        |_| {},
+                    )
+                    .await?;
+                    SavedUnit::External {
+                        path: result.path,
+                        bytes: result.bytes,
+                    }
+                } else {
+                    let media = downloader
+                        .download_playable_indexed_with_progress(
+                            owned_sources.iter(),
+                            sequence,
+                            |_| {},
+                        )
+                        .await?;
+                    SavedUnit::Direct(media)
+                };
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(label) = &label {
+                    label.set(format!("Downloading  {done}/{total_files}…"));
+                }
+                Ok::<(usize, SavedUnit), mogu::Error>((file_index, saved))
+            });
+        }
+
+        let mut ordered: Vec<Option<SavedUnit>> = (0..total_files).map(|_| None).collect();
+        let mut first_error: Option<mogu::Error> = None;
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok(Ok((idx, saved))) => {
+                    if first_error.is_some() {
+                        saved.cleanup().await;
+                    } else {
+                        ordered[idx] = Some(saved);
+                    }
+                }
+                Ok(Err(error)) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                        join_set.abort_all();
+                    }
+                }
+                Err(join_err) => {
+                    if first_error.is_none() {
+                        first_error = Some(mogu::Error::Download(format!(
+                            "並行下載任務中止：{join_err}"
+                        )));
+                        join_set.abort_all();
+                    }
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            if let Some(spinner) = download_spin {
+                spinner.finish_err("Failed", "download").await;
+            }
+            for item in ordered.into_iter().flatten() {
+                item.cleanup().await;
+            }
+            return Err(error);
+        }
+        ordered.into_iter().flatten().collect()
+    } else {
+        let mut saved_items: Vec<SavedUnit> = Vec::with_capacity(total_files);
+        for (file_index, (sequence, sources)) in units.iter().enumerate() {
+            let file_no = file_index + 1;
+            let label_prefix = if total_files == 1 {
+                "Downloading…".to_owned()
+            } else {
+                format!("Downloading  {file_no}/{total_files}")
+            };
+            let label = download_spin.as_ref().map(|spinner| {
+                let label = spinner.label();
+                if total_files > 1 {
+                    label.set(format!("{label_prefix}…"));
+                }
+                label
+            });
+
+            if let Some(external_src) = sources
+                .first()
+                .copied()
+                .filter(|src| src.provenance == MediaSourceKind::External)
+            {
+                let stem = if total_files == 1 {
+                    post.download_file_stem()
+                } else {
+                    format!("{}_{sequence}", post.download_file_stem())
+                };
+                let mut ytdlp_cfg = YtDlpConfig::new().with_proxy(download_proxy.cloned());
+                if let Some(domain) = external_cookie_domain(post.platform, &external_src.url) {
+                    ytdlp_cfg = ytdlp_cfg.with_cookie_header(external_cookie, domain);
+                }
+                if post.platform == PlatformId::Youtube {
+                    ytdlp_cfg = ytdlp_cfg.with_extra_args(["-S", "+codec:h264,filesize~500M"]);
+                }
+                let result = ytdlp::download_media(
+                    &external_src.url,
+                    directory,
+                    &stem,
+                    &ytdlp_cfg,
+                    move |progress| {
+                        if let Some(label) = &label {
+                            label.set(ui::download_progress_label(
+                                &label_prefix,
+                                progress.percent,
+                                progress.downloaded_bytes,
+                                progress.total_bytes,
+                            ));
+                        }
+                    },
+                )
+                .await;
+                match result {
+                    Ok(saved) => {
+                        saved_items.push(SavedUnit::External {
+                            path: saved.path,
+                            bytes: saved.bytes,
+                        });
+                    }
+                    Err(error) => {
+                        if let Some(spinner) = download_spin {
+                            spinner.finish_err("Failed", "download").await;
+                        }
+                        for item in saved_items {
+                            item.cleanup().await;
+                        }
+                        return Err(error);
+                    }
+                }
+                continue;
+            }
+
+            let media_result = downloader
+                .download_playable_indexed_with_progress(
+                    sources.iter().copied(),
+                    *sequence,
+                    move |progress| {
+                        if let Some(label) = &label {
+                            label.set(ui::download_progress_label(
+                                &label_prefix,
+                                progress.percent,
+                                progress.downloaded_bytes,
+                                progress.total_bytes,
+                            ));
+                        }
+                    },
+                )
+                .await;
+            let media = match media_result {
+                Ok(media) => media,
                 Err(error) => {
                     if let Some(spinner) = download_spin {
                         spinner.finish_err("Failed", "download").await;
                     }
-                    cleanup_new_downloads(&mut downloads).await;
+                    for item in saved_items {
+                        item.cleanup().await;
+                    }
                     return Err(error);
                 }
-            }
-            continue;
+            };
+            saved_items.push(SavedUnit::Direct(media));
         }
+        saved_items
+    };
 
-        let media_result = downloader
-            .download_playable_indexed_with_progress(
-                sources.iter().copied(),
-                *sequence,
-                move |progress| {
-                    if let Some(label) = &label {
-                        label.set(ui::download_progress_label(
-                            &label_prefix,
-                            progress.percent,
-                            progress.downloaded_bytes,
-                            progress.total_bytes,
-                        ));
-                    }
-                },
-            )
-            .await;
-        let media = match media_result {
-            Ok(media) => media,
-            Err(error) => {
-                if let Some(spinner) = download_spin {
-                    spinner.finish_err("Failed", "download").await;
-                }
-                cleanup_new_downloads(&mut downloads).await;
-                return Err(error);
-            }
-        };
-        downloads.push(media);
-    }
-
-    let mut paths: Vec<(PathBuf, u64, bool)> = downloads
+    let paths: Vec<(PathBuf, u64, bool)> = ordered_units
         .into_iter()
-        .map(|media| {
-            let bytes = media.bytes;
-            let was_skipped = media.skipped;
-            (media.keep(), bytes, was_skipped)
-        })
+        .map(SavedUnit::into_saved_tuple)
         .collect();
-    paths.extend(external_files);
 
-    if let Some(spinner) = download_spin {
+    if human {
         let (action, detail) = if let [(path, bytes, skipped)] = paths.as_slice() {
             let action = if *skipped { "Already saved" } else { "Saved" };
             (
@@ -525,7 +673,13 @@ async fn download_units(
                 )
             }
         };
-        spinner.finish_ok(action, detail).await;
+        if let Some(spinner) = download_spin {
+            spinner.finish_ok(action, detail).await;
+        } else {
+            ui::ok(action, detail);
+        }
+    } else if let Some(spinner) = download_spin {
+        spinner.finish_silent().await;
     }
     let local_images = units
         .iter()
@@ -678,18 +832,6 @@ fn external_cookie_domain(platform: PlatformId, url: &Url) -> Option<&'static st
             Some("youtube.com")
         }
         _ => None,
-    }
-}
-
-async fn cleanup_new_downloads(downloads: &mut Vec<DownloadedMedia>) {
-    for media in downloads.drain(..) {
-        if let Err(error) = media.cleanup().await {
-            tracing::warn!(
-                path = %media.path.display(),
-                %error,
-                "failed to clean up a partial multi-file download"
-            );
-        }
     }
 }
 

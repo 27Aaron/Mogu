@@ -219,6 +219,19 @@ fn dotenv_error_detail(error: dotenvy::Error, path: &Path) -> String {
     }
 }
 
+/// Matches a share URL against every compiled platform spec without constructing
+/// HTTP clients or requiring platform credentials.
+pub fn match_platform_static(input: &str) -> Result<(PlatformId, Url)> {
+    for spec in mogu::PLATFORM_SPECS {
+        match spec.extract_share_url(input) {
+            Ok(url) => return Ok((spec.id(), url)),
+            Err(Error::UnsupportedUrl) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(Error::UnsupportedUrl)
+}
+
 pub fn build_kit() -> Result<Mogu> {
     build_kit_with_overrides(None, None, None)
 }
@@ -527,5 +540,13 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn match_platform_static_detects_weixin_channels_without_credentials() {
+        let (platform, url) =
+            super::match_platform_static("看看 https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap();
+        assert_eq!(platform, PlatformId::WeixinChannels);
+        assert_eq!(url.as_str(), "https://weixin.qq.com/sph/AzJ7CGPYWD");
     }
 }
