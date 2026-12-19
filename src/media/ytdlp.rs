@@ -3,6 +3,7 @@
 
 use std::{
     collections::VecDeque,
+    ffi::OsString,
     fmt,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -11,7 +12,7 @@ use std::{
 
 use serde_json::Value;
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, BufReader},
     process::{Child, Command},
     time::timeout,
 };
@@ -26,7 +27,9 @@ const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_YTDLP_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_YTDLP_STDERR_BYTES: u64 = 256 * 1024;
 const PROGRESS_PREFIX: &str = "__MOGU_YTDLP_PROGRESS__";
+const FILEPATH_PREFIX: &str = "__MOGU_YTDLP_FILEPATH__";
 const PROGRESS_TEMPLATE: &str = "download:__MOGU_YTDLP_PROGRESS__%(progress.status)s\t%(progress.downloaded_bytes)s\t%(progress.total_bytes)s\t%(progress.total_bytes_estimate)s\t%(progress.fragment_index)s\t%(progress.fragment_count)s";
+const MAX_STREAM_LINE_BYTES: usize = 64 * 1024;
 const TAIL_MAX_LINES: usize = 80;
 const TAIL_MAX_CHARS: usize = 4_096;
 
@@ -397,6 +400,7 @@ pub async fn fetch_info_json(url: &Url, config: &YtDlpConfig) -> Result<Value> {
     if !matches!(url.scheme(), "https" | "http") {
         return Err(Error::UnsupportedUrl);
     }
+    validate_ytdlp_proxy(config.proxy.as_ref())?;
     let cookie_file = match config.cookie_netscape.as_deref() {
         Some(content) => Some(TempSecretFile::create(".cookies.txt", content)?),
         None => None,
@@ -496,30 +500,31 @@ where
     if !matches!(url.scheme(), "https" | "http") {
         return Err(Error::UnsupportedUrl);
     }
+    validate_ytdlp_proxy(config.proxy.as_ref())?;
     tokio::fs::create_dir_all(output_dir)
         .await
         .map_err(|source| Error::Storage {
             path: output_dir.to_path_buf(),
             source,
         })?;
+    let canonical_output_dir = tokio::fs::canonicalize(output_dir)
+        .await
+        .map_err(|source| Error::Storage {
+            path: output_dir.to_path_buf(),
+            source,
+        })?;
 
-    let safe_stem: String = stem
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let safe_stem = crate::model::sanitize_filename_component(stem);
     let safe_stem = if safe_stem.is_empty() {
         "media".to_owned()
     } else {
         safe_stem
     };
 
-    // Pass `output_dir` via `-P` so `%` in directory names is never expanded as a template.
+    // Pass an explicit `home:` prefix with the canonical directory so relative
+    // directories (like `./downloads`), `%`, and `:` never misparse in `-P`.
+    let mut home_path_arg = OsString::from("home:");
+    home_path_arg.push(&canonical_output_dir);
     let output_template = format!("{safe_stem}.%(ext)s");
     let cookie_file = match config.cookie_netscape.as_deref() {
         Some(content) => Some(TempSecretFile::create(".cookies.txt", content)?),
@@ -535,9 +540,9 @@ where
         .arg("--progress-template")
         .arg(PROGRESS_TEMPLATE)
         .arg("--print")
-        .arg("after_move:filepath")
+        .arg(format!("after_move:{FILEPATH_PREFIX}%(filepath)s"))
         .arg("-P")
-        .arg(output_dir)
+        .arg(&home_path_arg)
         .arg("-o")
         .arg(&output_template)
         .arg("--")
@@ -554,14 +559,16 @@ where
     let mut reported_filepath: Option<PathBuf> = None;
 
     let run_future = async {
-        let mut out_lines = stdout.map(|s| BufReader::new(s).lines());
-        let mut err_lines = stderr.map(|s| BufReader::new(s).lines());
+        let mut out_reader = stdout.map(BufReader::new);
+        let mut err_reader = stderr.map(BufReader::new);
+        let mut out_buf = Vec::new();
+        let mut err_buf = Vec::new();
 
         loop {
-            match (&mut out_lines, &mut err_lines) {
+            match (&mut out_reader, &mut err_reader) {
                 (Some(out_r), Some(err_r)) => {
                     tokio::select! {
-                        line = out_r.next_line() => {
+                        line = read_bounded_line(out_r, &mut out_buf, MAX_STREAM_LINE_BYTES) => {
                             match line {
                                 Ok(Some(text)) => {
                                     handle_stream_line(
@@ -573,11 +580,11 @@ where
                                     );
                                 }
                                 Ok(None) | Err(_) => {
-                                    out_lines = None;
+                                    out_reader = None;
                                 }
                             }
                         }
-                        line = err_r.next_line() => {
+                        line = read_bounded_line(err_r, &mut err_buf, MAX_STREAM_LINE_BYTES) => {
                             match line {
                                 Ok(Some(text)) => {
                                     handle_stream_line(
@@ -589,40 +596,44 @@ where
                                     );
                                 }
                                 Ok(None) | Err(_) => {
-                                    err_lines = None;
+                                    err_reader = None;
                                 }
                             }
                         }
                     }
                 }
-                (Some(out_r), None) => match out_r.next_line().await {
-                    Ok(Some(text)) => {
-                        handle_stream_line(
-                            &text,
-                            true,
-                            &mut stdout_tail,
-                            &mut reported_filepath,
-                            &mut on_progress,
-                        );
+                (Some(out_r), None) => {
+                    match read_bounded_line(out_r, &mut out_buf, MAX_STREAM_LINE_BYTES).await {
+                        Ok(Some(text)) => {
+                            handle_stream_line(
+                                &text,
+                                true,
+                                &mut stdout_tail,
+                                &mut reported_filepath,
+                                &mut on_progress,
+                            );
+                        }
+                        Ok(None) | Err(_) => {
+                            out_reader = None;
+                        }
                     }
-                    Ok(None) | Err(_) => {
-                        out_lines = None;
+                }
+                (None, Some(err_r)) => {
+                    match read_bounded_line(err_r, &mut err_buf, MAX_STREAM_LINE_BYTES).await {
+                        Ok(Some(text)) => {
+                            handle_stream_line(
+                                &text,
+                                false,
+                                &mut stderr_tail,
+                                &mut reported_filepath,
+                                &mut on_progress,
+                            );
+                        }
+                        Ok(None) | Err(_) => {
+                            err_reader = None;
+                        }
                     }
-                },
-                (None, Some(err_r)) => match err_r.next_line().await {
-                    Ok(Some(text)) => {
-                        handle_stream_line(
-                            &text,
-                            false,
-                            &mut stderr_tail,
-                            &mut reported_filepath,
-                            &mut on_progress,
-                        );
-                    }
-                    Ok(None) | Err(_) => {
-                        err_lines = None;
-                    }
-                },
+                }
                 (None, None) => break,
             }
         }
@@ -663,7 +674,7 @@ where
     let raw_path = reported_filepath.ok_or_else(|| {
         Error::ExternalToolFailed(crate::i18n::t("media.ytdlp.missing_output_path").into())
     })?;
-    let path = verify_output_contained(output_dir, raw_path).await?;
+    let path = verify_output_contained(&canonical_output_dir, raw_path).await?;
     let metadata = tokio::fs::symlink_metadata(&path)
         .await
         .map_err(|source| Error::Storage {
@@ -761,25 +772,72 @@ fn handle_stream_line<F>(
     }
 
     let trimmed = line.trim();
-    if is_stdout && !trimmed.is_empty() {
-        *reported_filepath = Some(PathBuf::from(trimmed));
+    if is_stdout && let Some(reported) = trimmed.strip_prefix(FILEPATH_PREFIX) {
+        let reported = reported.trim();
+        if !reported.is_empty() {
+            *reported_filepath = Some(PathBuf::from(reported));
+        }
     }
 
+    // Sanitize before truncating from the front so truncation cannot slice off
+    // a URL scheme or auth header name and leak the trailing secret.
+    let safe_line = sanitize_tool_error_detail(line);
     if tail.len() == TAIL_MAX_LINES {
         tail.pop_front();
     }
-    tail.push_back(truncate_tail(line, TAIL_MAX_CHARS));
+    tail.push_back(truncate_tail(&safe_line, TAIL_MAX_CHARS));
 }
 
-fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile>> {
-    let Some(proxy) = proxy else {
-        return Ok(None);
-    };
-    if proxy.username().is_empty() && proxy.password().is_none() {
+/// Reads one newline-delimited line without unbounded buffering, draining any
+/// excess bytes beyond `max_bytes` until `\n` and decoding lossily as UTF-8.
+async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    buf.clear();
+    let mut saw_any = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            break;
+        }
+        saw_any = true;
+        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
+            let take = newline_pos.min(max_bytes.saturating_sub(buf.len()));
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(newline_pos + 1);
+            break;
+        }
+        let available_len = available.len();
+        let take = available_len.min(max_bytes.saturating_sub(buf.len()));
+        buf.extend_from_slice(&available[..take]);
+        reader.consume(available_len);
+    }
+    if !saw_any {
         return Ok(None);
     }
-    let raw = proxy.as_str();
-    if raw
+    while buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    Ok(Some(String::from_utf8_lossy(buf).into_owned()))
+}
+
+fn validate_ytdlp_proxy(proxy: Option<&Url>) -> Result<()> {
+    let Some(proxy) = proxy else {
+        return Ok(());
+    };
+    if !matches!(
+        proxy.scheme(),
+        "http" | "https" | "socks4" | "socks5" | "socks5h"
+    ) || proxy.host_str().is_none()
+    {
+        return Err(Error::Config(
+            crate::i18n::t("media.ytdlp.proxy_invalid_chars").into(),
+        ));
+    }
+    if proxy
+        .as_str()
         .bytes()
         .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
     {
@@ -787,9 +845,24 @@ fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile
             crate::i18n::t("media.ytdlp.proxy_invalid_chars").into(),
         ));
     }
+    Ok(())
+}
+
+fn create_proxy_config_file(proxy: Option<&Url>) -> Result<Option<TempSecretFile>> {
+    let Some(proxy) = proxy else {
+        return Ok(None);
+    };
+    validate_ytdlp_proxy(Some(proxy))?;
+    if proxy.username().is_empty() && proxy.password().is_none() {
+        return Ok(None);
+    }
+    let raw = proxy.as_str();
+    // Single-quote for Python `shlex.split(comments=True)` so `'` or `#` in
+    // proxy credentials never breaks or truncates `--proxy`.
+    let quoted = format!("'{}'", raw.replace('\'', "'\\''"));
     Ok(Some(TempSecretFile::create(
         ".proxy.conf",
-        &format!("--proxy {raw}\n"),
+        &format!("--proxy {quoted}\n"),
     )?))
 }
 
@@ -890,16 +963,17 @@ async fn terminate_child_group(guard: &mut ChildGroupGuard) {
         unsafe {
             libc::killpg(pgid, libc::SIGTERM);
         }
-        if timeout(Duration::from_secs(2), guard.child.wait())
+        let exited = timeout(Duration::from_secs(2), guard.child.wait())
             .await
-            .is_ok()
-        {
-            guard.disarm();
-            return;
-        }
-        // SAFETY: Same invariant as above.
+            .is_ok();
+        // Always SIGKILL the process group so grandchild workers (e.g. ffmpeg)
+        // cannot survive after yt-dlp itself exits on SIGTERM.
         unsafe {
             libc::killpg(pgid, libc::SIGKILL);
+        }
+        if exited {
+            guard.disarm();
+            return;
         }
     }
     let _ = guard.child.kill().await;
@@ -961,8 +1035,10 @@ fn sanitize_tool_error_detail(raw: &str) -> String {
             .expect("constant URL redaction regex must compile")
     });
     let header_re = SECRET_HEADER_RE.get_or_init(|| {
-        regex::Regex::new(r"(?im)\b(cookie|authorization|proxy-authorization)\s*:\s*[^\r\n]+")
-            .expect("constant header redaction regex must compile")
+        regex::Regex::new(
+            r#"(?im)['"]?\b(cookie|authorization|proxy-authorization)\b['"]?\s*:\s*[^\r\n]+"#,
+        )
+        .expect("constant header redaction regex must compile")
     });
     let redacted_urls = url_re.replace_all(raw, |caps: &regex::Captures<'_>| {
         let matched = caps.get(0).map_or("", |m| m.as_str());
@@ -1228,7 +1304,7 @@ mod tests {
         let script = base.join("fake-yt-dlp-escape.sh");
         std::fs::write(
             &script,
-            format!("#!/bin/sh\necho '{}'\n", outside.display()),
+            format!("#!/bin/sh\necho '{FILEPATH_PREFIX}{}'\n", outside.display()),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1239,6 +1315,71 @@ mod tests {
             .await
             .expect_err("path outside output_dir must be rejected");
         assert!(matches!(err, Error::ExternalToolFailed(_)));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn handle_stream_line_sanitizes_secrets_before_truncation_and_matches_quoted_headers() {
+        let mut tail = VecDeque::new();
+        let mut reported = None;
+        let pad = "a".repeat(TAIL_MAX_CHARS + 200);
+        let long_url_line = format!(
+            "ERROR: https://rr1.googlevideo.com/videoplayback?pad={pad}&sig=super_secret_sig"
+        );
+        handle_stream_line(&long_url_line, false, &mut tail, &mut reported, &mut |_| {});
+        let joined = format_tail(&tail);
+        assert!(!joined.contains("super_secret_sig"));
+
+        let quoted_header = "DEBUG: headers={'Cookie': 'SID=quoted_cookie_secret', 'X': '1'}";
+        let sanitized = sanitize_tool_error_detail(quoted_header);
+        assert!(!sanitized.contains("quoted_cookie_secret"));
+    }
+
+    #[test]
+    fn proxy_config_file_single_quotes_credentials_for_shlex() {
+        let proxy = Url::parse("http://user:pa'ss@127.0.0.1:7890").unwrap();
+        let file = create_proxy_config_file(Some(&proxy))
+            .unwrap()
+            .expect("credentialed proxy file");
+        let content = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(content, "--proxy 'http://user:pa'\\''ss@127.0.0.1:7890/'\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_media_accepts_relative_output_dir_and_survives_non_utf8_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!("mogu-ytdlp-rel-{}", Uuid::new_v4()));
+        let rel_dir = base.join("out:dir");
+        std::fs::create_dir_all(&rel_dir).unwrap();
+        let script = base.join("fake-yt-dlp-ok.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 target=\"\"\n\
+                 prev=\"\"\n\
+                 for arg in \"$@\"; do\n\
+                   if [ \"$prev\" = \"-P\" ]; then target=\"${{arg#home:}}\"; fi\n\
+                   prev=\"$arg\"\n\
+                 done\n\
+                 printf 'invalid-utf8-\\377\\376\\n'\n\
+                 printf 'video-bytes' > \"$target/clip.mp4\"\n\
+                 echo '{FILEPATH_PREFIX}'\"$target/clip.mp4\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg = YtDlpConfig::new().with_binary(&script);
+        let url = Url::parse("https://www.youtube.com/watch?v=abc123").unwrap();
+        let result = download_media(&url, &rel_dir, "clip", &cfg, |_| {})
+            .await
+            .expect("download should succeed");
+        assert_eq!(result.bytes, b"video-bytes".len() as u64);
+        assert!(result.path.ends_with("clip.mp4"));
 
         let _ = std::fs::remove_dir_all(&base);
     }
