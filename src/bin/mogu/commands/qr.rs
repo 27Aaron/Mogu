@@ -111,7 +111,7 @@ fn render_terminal_qr_png(image: &[u8]) -> std::result::Result<String, ()> {
     {
         return Err(());
     }
-    let buffer_size = reader.output_buffer_size();
+    let buffer_size = reader.output_buffer_size().ok_or(())?;
     if buffer_size > MAX_QR_IMAGE_DIMENSION * MAX_QR_IMAGE_DIMENSION * 4 {
         return Err(());
     }
