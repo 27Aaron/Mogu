@@ -65,7 +65,8 @@ des = "0.9"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 md-5 = "0.11"
 rand = "0.8"
-rsa = "0.9"
+# Upstream Shumei device-profile protocol (xiaoheihe) requires legacy PKCS#1 v1.5 encryption.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 
 [dev-dependencies]
 hex = "0.4"

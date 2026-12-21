@@ -14,7 +14,7 @@ use des::{TdesEde3, cipher::Block as DesBlock};
 use flate2::{Compression, GzBuilder};
 use rand::Rng;
 use reqwest::Client;
-use rsa::{Pkcs1v15Encrypt, RsaPublicKey, pkcs8::DecodePublicKey};
+use rsa::{PublicKey, pkcs8::DecodePublicKey};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -250,20 +250,24 @@ fn generate_smid() -> String {
     format!("{v}{smsk}0")
 }
 
-pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
-    let uid = Uuid::new_v4().to_string();
-    let pri_id = &md5_hex(uid.as_bytes())[..16];
-
-    static SM_PUBLIC_KEY: std::sync::OnceLock<RsaPublicKey> = std::sync::OnceLock::new();
+pub(super) fn encrypt_shumei_uid(uid: &str) -> Result<Vec<u8>> {
+    static SM_PUBLIC_KEY: std::sync::OnceLock<PublicKey> = std::sync::OnceLock::new();
     let pub_key = SM_PUBLIC_KEY.get_or_init(|| {
         let der = BASE64
             .decode(SM_PUBLIC_KEY_B64)
             .expect("constant Shumei public key base64");
-        RsaPublicKey::from_public_key_der(&der).expect("constant Shumei RSA public key DER")
+        PublicKey::from_public_key_der(&der).expect("constant Shumei RSA public key DER")
     });
-    let encrypted_uid = pub_key
-        .encrypt(&mut rand::thread_rng(), Pkcs1v15Encrypt, uid.as_bytes())
-        .map_err(|_| Error::UpstreamChanged)?;
+    pub_key
+        .pkcs1v15_encrypt(uid.as_bytes())
+        .map_err(|_| Error::UpstreamChanged)
+}
+
+pub(super) async fn fetch_shumei_did(client: &Client) -> Result<String> {
+    let uid = Uuid::new_v4().to_string();
+    let pri_id = &md5_hex(uid.as_bytes())[..16];
+
+    let encrypted_uid = encrypt_shumei_uid(&uid)?;
     let ep = BASE64.encode(encrypted_uid);
 
     let now_ms = SystemTime::now()
