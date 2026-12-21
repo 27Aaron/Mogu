@@ -61,7 +61,7 @@ wreq-util = "3.0.0-rc.14"
 futures-util = { version = "0.3", default-features = false }
 aes = "0.9"
 cbc = "0.2"
-des = "0.8"
+des = "0.9"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 md-5 = "0.11"
 rand = "0.8"
