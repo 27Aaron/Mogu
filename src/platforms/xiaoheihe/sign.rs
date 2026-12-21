@@ -7,13 +7,10 @@ use std::{
 
 use aes::{
     Aes128,
-    cipher::{BlockCipherEncrypt, KeyInit as AesKeyInit},
+    cipher::{BlockCipherEncrypt, KeyInit},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use des::{
-    TdesEde3,
-    cipher::{BlockEncrypt as DesBlockEncrypt, KeyInit as DesKeyInit, generic_array::GenericArray},
-};
+use des::{TdesEde3, cipher::Block as DesBlock};
 use flate2::{Compression, GzBuilder};
 use rand::Rng;
 use reqwest::Client;
@@ -171,7 +168,7 @@ fn inv_mix_columns(input: &[u8]) -> Vec<u8> {
     out
 }
 
-fn des_ecb_obfuscate(plaintext: &str, key8: &str) -> Result<String> {
+pub(super) fn des_ecb_obfuscate(plaintext: &str, key8: &str) -> Result<String> {
     let k = key8.as_bytes();
     if k.len() != 8 {
         return Err(Error::UpstreamChanged);
@@ -187,7 +184,7 @@ fn des_ecb_obfuscate(plaintext: &str, key8: &str) -> Result<String> {
     let full_blocks = (data.len() / 8) * 8;
     let mut out = Vec::with_capacity(full_blocks);
     for chunk in data[..full_blocks].as_chunks::<8>().0 {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = DesBlock::<TdesEde3>::from(*chunk);
         cipher.encrypt_block(&mut block);
         out.extend_from_slice(&block);
     }

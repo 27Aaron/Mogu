@@ -6,7 +6,7 @@ use super::{
     extract_share_url,
     parse::{original_image_url, parse_link_tree},
     share::extract_link_id,
-    sign::compute_hkey,
+    sign::{compute_hkey, des_ecb_obfuscate},
 };
 
 const LINK_VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/xiaoheihe/link_video.json");
@@ -22,6 +22,19 @@ fn hkey_matches_golden_vector_bit_for_bit() {
         "0123456789ABCDEF0123456789ABCDEF",
     );
     assert_eq!(hkey, "YT27P47");
+}
+
+#[test]
+fn des_ecb_obfuscate_matches_golden_vectors_bit_for_bit() {
+    assert_eq!(
+        des_ecb_obfuscate("heybox_website", "uy7mzc4h").unwrap(),
+        "2jpTW+3W6P//jTYLqlf0KA=="
+    );
+    assert_eq!(
+        des_ecb_obfuscate("12345678", "uy7mzc4h").unwrap(),
+        "NniIdMKAQUy8gmN9jFWuXg=="
+    );
+    assert_eq!(des_ecb_obfuscate("", "uy7mzc4h").unwrap(), "vIJjfYxVrl4=");
 }
 
 #[test]
