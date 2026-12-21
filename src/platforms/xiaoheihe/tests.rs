@@ -6,7 +6,7 @@ use super::{
     extract_share_url,
     parse::{original_image_url, parse_link_tree},
     share::extract_link_id,
-    sign::{compute_hkey, des_ecb_obfuscate},
+    sign::{compute_hkey, des_ecb_obfuscate, encrypt_shumei_uid},
 };
 
 const LINK_VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/xiaoheihe/link_video.json");
@@ -35,6 +35,15 @@ fn des_ecb_obfuscate_matches_golden_vectors_bit_for_bit() {
         "NniIdMKAQUy8gmN9jFWuXg=="
     );
     assert_eq!(des_ecb_obfuscate("", "uy7mzc4h").unwrap(), "vIJjfYxVrl4=");
+}
+
+#[test]
+fn shumei_rsa_public_key_decodes_and_encrypts_uid() {
+    let first = encrypt_shumei_uid("550e8400-e29b-41d4-a716-446655440000").unwrap();
+    let second = encrypt_shumei_uid("550e8400-e29b-41d4-a716-446655440000").unwrap();
+    assert_eq!(first.len(), 128);
+    assert_eq!(second.len(), 128);
+    assert_ne!(first, second);
 }
 
 #[test]
