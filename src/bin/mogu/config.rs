@@ -857,7 +857,9 @@ pub fn default_output_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProxyTarget, StateStore, load_dotenv_file, parse_allowed_dotenv_entries};
+    #[cfg(unix)]
+    use super::load_dotenv_file;
+    use super::{ProxyTarget, StateStore, parse_allowed_dotenv_entries};
     use mogu::{Locale, PlatformId};
 
     #[test]
