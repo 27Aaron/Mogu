@@ -6,7 +6,7 @@ use super::{
     extract_share_url,
     parse::{original_image_url, parse_link_tree},
     share::extract_link_id,
-    sign::{compute_hkey, des_ecb_obfuscate, encrypt_shumei_uid},
+    sign::{compute_hkey, des_ecb_obfuscate, encrypt_shumei_uid, sign_hkey},
 };
 
 const LINK_VIDEO_FIXTURE: &str = include_str!("../../../tests/fixtures/xiaoheihe/link_video.json");
@@ -22,6 +22,10 @@ fn hkey_matches_golden_vector_bit_for_bit() {
         "0123456789ABCDEF0123456789ABCDEF",
     );
     assert_eq!(hkey, "YT27P47");
+
+    let params = sign_hkey("/bbs/app/link/tree");
+    assert_eq!(params.hkey.len(), 7);
+    assert_eq!(params.nonce.len(), 32);
 }
 
 #[test]

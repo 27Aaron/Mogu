@@ -12,7 +12,6 @@ use aes::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use des::{TdesEde3, cipher::Block as DesBlock};
 use flate2::{Compression, GzBuilder};
-use rand::Rng;
 use reqwest::Client;
 use rsa::{PublicKey, pkcs8::DecodePublicKey};
 use serde_json::{Map, Value, json};
@@ -70,7 +69,7 @@ pub(super) fn sign_hkey(path: &str) -> HkeyParams {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let rand_val: f64 = rand::thread_rng().r#gen();
+    let rand_val: f64 = rand::random();
     let nonce_input = format!("{now}{rand_val}");
     let nonce = md5_hex(nonce_input.as_bytes()).to_ascii_uppercase();
     let hkey = compute_hkey(path, now + DEFAULT_TIME_OFFSET, &nonce);
