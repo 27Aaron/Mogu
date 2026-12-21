@@ -6,7 +6,7 @@ use crate::{ContentKind, CredentialStatus, Error, MediaItem, PlatformId};
 use super::{
     ZhihuResolver, extract_share_url,
     parse::{extract_daily_origin_url, parse_pin, parse_qa_answer, parse_zhuanlan},
-    sign::sign_x_zse_96_with_iv,
+    sign::{sign_x_zse_96, sign_x_zse_96_with_iv},
 };
 
 const QA_ANSWER_FIXTURE: &str = include_str!("../../../tests/fixtures/zhihu/qa_answer.json");
@@ -31,6 +31,10 @@ fn x_zse_96_matches_golden_vector_bit_for_bit() {
         sig,
         "2.0_rgb/g1IqLT5wpD5a70cS35rNy9WnRg6A7+xTrk7YS=Vjnd6LtWxp8dmfqxxnpR66"
     );
+
+    let random_sig = sign_x_zse_96(&url, &[("include", "data[*].content")], "ABCD-1234");
+    assert!(random_sig.starts_with("2.0_"));
+    assert_eq!(random_sig.len(), 68);
 }
 
 #[test]

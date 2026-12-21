@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rand::Rng;
+use rand::RngExt;
 
 use crate::platforms::util::md5_hex;
 
@@ -11,10 +11,10 @@ pub(super) fn generate_a1() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut rand_part = String::with_capacity(30);
     for _ in 0..30 {
-        rand_part.push(BASE36[rng.gen_range(0..36)] as char);
+        rand_part.push(BASE36[rng.random_range(0..36)] as char);
     }
     // Platform code "5" = PC web, "0000" reserved padding.
     let prefix = format!("{ts_ms:012x}{rand_part}50000");

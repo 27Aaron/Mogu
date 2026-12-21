@@ -1,6 +1,5 @@
 //! Zhihu `x-zse-96` (v2.0) request signing (MD5 + SM4-CBC + custom Base64).
 
-use rand::RngCore;
 use url::Url;
 
 use crate::platforms::util::md5_hex;
@@ -129,7 +128,7 @@ fn custom_base64_48(blob: &[u8; 48]) -> String {
 
 pub(super) fn sign_x_zse_96(url: &Url, params: &[(&str, &str)], d_c0: &str) -> String {
     let mut iv = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::fill(&mut iv);
     sign_x_zse_96_with_iv(url, params, d_c0, "", None, iv)
 }
 
