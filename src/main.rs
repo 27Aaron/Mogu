@@ -9,9 +9,9 @@ use std::{
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use prism::{
-    DownloadOptions, MediaKind, PlatformId, PostKind, Prism,
-    config::{ConfigStore, PlatformConfig, ProxyTarget, normalize_cookie},
-    download::{DownloadedFile, Progress as DownloadProgress},
+    DownloadOptions, Error, PlatformId, Prism, Result,
+    config::{ConfigStore, PlatformConfig, ProxyTarget, load_default_for, normalize_cookie},
+    download::{self, Progress as DownloadProgress},
     platforms::ParseRequest,
 };
 use serde_json::json;
@@ -67,12 +67,18 @@ struct OutputArgs {
     #[arg(long, conflicts_with = "pretty")]
     compact: bool,
 }
-
 impl OutputArgs {
-    fn mode(self) -> (bool, bool) {
-        let json = self.json || self.pretty || self.compact;
-        let pretty = !self.compact;
-        (json, pretty)
+    fn emit<T: serde::Serialize>(self, v: &T) -> Result<bool> {
+        if !(self.json || self.pretty || self.compact) {
+            return Ok(false);
+        }
+        let s = if self.compact {
+            serde_json::to_string(v)?
+        } else {
+            serde_json::to_string_pretty(v)?
+        };
+        println!("{s}");
+        Ok(true)
     }
 }
 
@@ -149,271 +155,189 @@ enum ProxyTargetArg {
     All,
 }
 
-impl From<ProxyTargetArg> for ProxyTarget {
-    fn from(value: ProxyTargetArg) -> Self {
-        match value {
-            ProxyTargetArg::Parse => Self::Parse,
-            ProxyTargetArg::Download => Self::Download,
-            ProxyTargetArg::All => Self::All,
-        }
-    }
-}
-
 fn main() -> ExitCode {
-    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let mut raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() {
-        let mut command = Cli::command();
-        let _ = command.print_help();
+        let _ = Cli::command().print_help();
         println!();
         return ExitCode::SUCCESS;
     }
-
-    let normalized = normalize_args(raw);
-    let cli = match Cli::try_parse_from(std::iter::once("prism".to_owned()).chain(normalized)) {
-        Ok(cli) => cli,
-        Err(error) => {
-            let code = if error.use_stderr() { 2 } else { 0 };
-            let _ = error.print();
-            return ExitCode::from(code);
+    let first = raw[0].as_str();
+    let known = "parse p download d dl platforms ls set help"
+        .split(' ')
+        .any(|c| c == first);
+    if !known && !first.starts_with('-') {
+        raw.insert(0, "parse".into());
+    }
+    let cli = match Cli::try_parse_from(std::iter::once("prism".into()).chain(raw)) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = e.print();
+            return ExitCode::from(if e.use_stderr() { 2 } else { 0 });
         }
     };
-
-    init_tracing();
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("错误: 无法初始化运行时: {error}");
-            return ExitCode::from(1);
-        }
+    let res = match cli.command {
+        Commands::Platforms(o) => run_platforms(o),
+        Commands::Set(c) => run_set(c),
+        Commands::Parse(a) => run_async(run_parse(a)),
+        Commands::Download(a) => run_async(run_download(a)),
     };
-
-    match runtime.block_on(run(cli)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            print_error(&error);
-            ExitCode::from(1)
+    if let Err(e) = res {
+        for (i, l) in e.to_string().lines().enumerate() {
+            eprintln!("{}{l}", if i == 0 { "错误: " } else { "  " });
         }
+        return ExitCode::from(1);
     }
+    ExitCode::SUCCESS
 }
 
-fn normalize_args(mut args: Vec<String>) -> Vec<String> {
-    let first = args.first().map(String::as_str).unwrap_or_default();
-    let is_command = matches!(
-        first,
-        "parse" | "p" | "download" | "d" | "dl" | "platforms" | "ls" | "set" | "help"
-    );
-    if !is_command && !first.starts_with('-') {
-        args.insert(0, "parse".to_owned());
-    }
-    args
-}
-
-fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> {
+    let env = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(env)
         .with_writer(std::io::stderr)
         .try_init();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::Config(format!("无法初始化运行时: {e}")))?
+        .block_on(fut)
 }
 
-async fn run(cli: Cli) -> prism::Result<()> {
-    match cli.command {
-        Commands::Parse(args) => run_parse(args).await,
-        Commands::Download(args) => run_download(args).await,
-        Commands::Platforms(output) => run_platforms(output),
-        Commands::Set(command) => run_set(command),
-    }
-}
-
-async fn run_parse(args: ParseArgs) -> prism::Result<()> {
-    let input = args.input.join(" ");
-    let prism = Prism::new();
-    let platform_id = prism.detect_platform(&input);
-    let config = load_config(platform_id)?;
-    let proxy = args.proxy.or(config.parse_proxy);
-    let cookie = args
-        .cookie
-        .map(|cookie| normalize_cookie(&cookie))
-        .filter(|cookie| !cookie.is_empty())
-        .or(config.cookie);
-
-    let post = prism.parse(&input, &ParseRequest { proxy, cookie }).await?;
-
-    let (json_output, pretty) = args.output.mode();
-    if json_output {
-        print_json(&post, pretty)
-    } else {
-        print_post_summary(&post);
-        Ok(())
-    }
-}
-
-async fn run_download(args: DownloadArgs) -> prism::Result<()> {
-    let input = args.input.join(" ");
-    let prism = Prism::new();
-    let platform_id = prism.detect_platform(&input);
-    let config = load_config(platform_id)?;
-    let parse_proxy = args.parse_proxy.or(config.parse_proxy);
-    let download_proxy = args.proxy.or(config.download_proxy);
-    let cookie = args
-        .cookie
-        .map(|cookie| normalize_cookie(&cookie))
-        .filter(|cookie| !cookie.is_empty())
-        .or(config.cookie);
-
-    let options = DownloadOptions {
-        output_dir: args
-            .output_dir
-            .unwrap_or_else(|| PathBuf::from("downloads")),
-        proxy: download_proxy,
-        connections: args.connections,
-        concurrency: args.concurrency,
-        save_metadata: args.save_metadata,
+type Resolved = (
+    Arc<dyn prism::Platform>,
+    url::Url,
+    ParseRequest,
+    PlatformConfig,
+);
+fn resolve_input(input: &[String], proxy: Option<String>, ck: Option<String>) -> Result<Resolved> {
+    let (p, url) = Prism::new().resolve_url(&input.join(" "))?;
+    let cfg = load_default_for(Some(p.id()))?;
+    let cookie = ck
+        .map(|c| normalize_cookie(&c))
+        .filter(|c| !c.is_empty())
+        .or_else(|| cfg.cookie.clone());
+    let req = ParseRequest {
+        proxy: proxy.or_else(|| cfg.parse_proxy.clone()),
+        cookie,
     };
-
-    let show_progress = !args.quiet && !args.no_progress && std::io::stderr().is_terminal();
-    if !args.quiet {
-        eprintln!("解析中...");
-    }
-    let cli_progress = show_progress.then(|| Arc::new(CliProgress::new()));
-    let progress: Option<Arc<dyn DownloadProgress>> = cli_progress
-        .as_ref()
-        .map(|progress| Arc::clone(progress) as Arc<dyn DownloadProgress>);
-
-    let result = prism
-        .download(
-            &input,
-            &ParseRequest {
-                proxy: parse_proxy,
-                cookie,
-            },
-            &options,
-            progress,
-        )
-        .await;
-
-    if let Some(progress) = &cli_progress {
-        progress.finish_all();
-    }
-    let result = result?;
-
-    let (json_output, pretty) = args.output.mode();
-    if json_output {
-        print_json(&result, pretty)
-    } else {
-        print_download_summary(&result);
-        Ok(())
-    }
+    Ok((p, url, req, cfg))
 }
 
-fn run_platforms(output: OutputArgs) -> prism::Result<()> {
-    let prism = Prism::new();
-    let infos = prism.platforms();
-    let (json_output, pretty) = output.mode();
-    if json_output {
-        let data: Vec<_> = infos
-            .iter()
-            .map(|info| {
-                json!({
-                    "id": info.id.as_str(),
-                    "name": info.name,
-                    "supported_types": info.supported_types,
-                })
-            })
-            .collect();
-        return print_json(&data, pretty);
-    }
-
-    let rows: Vec<(String, String, String)> = infos
-        .iter()
-        .map(|info| {
-            (
-                info.id.as_str().to_owned(),
-                info.name.to_owned(),
-                info.supported_types.join("、"),
-            )
-        })
-        .collect();
-    let id_width = rows
-        .iter()
-        .map(|row| display_width(&row.0))
-        .chain([display_width("平台")])
-        .max()
-        .unwrap_or(4);
-    let name_width = rows
-        .iter()
-        .map(|row| display_width(&row.1))
-        .chain([display_width("名称")])
-        .max()
-        .unwrap_or(4);
-
-    println!(
-        "{}  {}  支持类型",
-        pad_display("平台", id_width),
-        pad_display("名称", name_width)
-    );
-    println!(
-        "{}  {}  --------",
-        pad_display(&"-".repeat(id_width), id_width),
-        pad_display(&"-".repeat(name_width), name_width)
-    );
-    for (platform_id, name, supported_types) in rows {
-        println!(
-            "{}  {}  {}",
-            pad_display(&platform_id, id_width),
-            pad_display(&name, name_width),
-            supported_types
-        );
+async fn run_parse(args: ParseArgs) -> Result<()> {
+    let (p, url, req, _) = resolve_input(&args.input, args.proxy, args.cookie)?;
+    let post = p.resolve(url, &req).await?;
+    if !args.output.emit(&post)? {
+        print_post(&post);
     }
     Ok(())
 }
 
-fn run_set(command: SetCommand) -> prism::Result<()> {
-    let store = ConfigStore::open_default()?;
-    match command {
-        SetCommand::List(output) => {
-            let rows = store.rows(&PlatformId::ALL)?;
-            let (json_output, pretty) = output.mode();
-            if json_output {
-                let data: Vec<_> = rows
-                    .iter()
-                    .map(|(id, config)| platform_config_json(*id, config))
-                    .collect();
-                return print_json(&data, pretty);
+async fn run_download(args: DownloadArgs) -> Result<()> {
+    let (p, url, req, cfg) = resolve_input(&args.input, args.parse_proxy, args.cookie)?;
+    let opts = DownloadOptions {
+        output_dir: args.output_dir.unwrap_or_else(|| "downloads".into()),
+        proxy: args.proxy.or(cfg.download_proxy),
+        connections: args.connections,
+        concurrency: args.concurrency,
+        save_metadata: args.save_metadata,
+    };
+    if !args.quiet {
+        eprintln!("解析中...");
+    }
+    let show = !args.quiet && !args.no_progress && std::io::stderr().is_terminal();
+    let cli_prog = show.then(|| Arc::new(CliProgress::default()));
+    let prog = cli_prog
+        .as_ref()
+        .map(|x| Arc::clone(x) as Arc<dyn DownloadProgress>);
+    let post = p.resolve(url, &req).await?;
+    let res = download::download_post(&post, p, &opts, prog).await;
+    if let Some(x) = &cli_prog {
+        x.finish_all();
+    }
+    let res = res?;
+    if args.output.emit(&res)? {
+        return Ok(());
+    }
+    println!("下载完成: {}", res.output_dir.display());
+    if !res.media.is_empty() {
+        println!("媒体文件:");
+        for f in &res.media {
+            println!("  {}", f.path.display());
+            if let Some(v) = &f.video_path {
+                println!("  {}", v.display());
             }
-            print_config_table(&rows);
-            Ok(())
+        }
+    }
+    Ok(())
+}
+
+fn run_platforms(output: OutputArgs) -> Result<()> {
+    let infos = Prism::new().platforms();
+    let d: Vec<_> = infos
+        .iter()
+        .map(|i| json!({"id": i.id.as_str(), "name": i.name, "supported_types": i.supported_types}))
+        .collect();
+    if !output.emit(&d)? {
+        let rows: Vec<_> = infos
+            .iter()
+            .map(|i| {
+                vec![
+                    i.id.as_str().into(),
+                    i.name.into(),
+                    i.supported_types.join("、"),
+                ]
+            })
+            .collect();
+        print_table(&["平台", "名称", "支持类型"], &rows, false);
+    }
+    Ok(())
+}
+
+fn run_set(command: SetCommand) -> Result<()> {
+    let store = ConfigStore::open_default()?;
+    let cj = |p: PlatformId, c: &PlatformConfig| json!({"id": p.as_str(), "name": p.display_name(), "parse_proxy": c.parse_proxy, "download_proxy": c.download_proxy, "cookie": c.cookie.is_some()});
+    match command {
+        SetCommand::List(out) => {
+            let rows = store.rows(&PlatformId::ALL)?;
+            let d: Vec<_> = rows.iter().map(|(id, c)| cj(*id, c)).collect();
+            if !out.emit(&d)? {
+                let m = |on: bool| if on { "✓" } else { "✗" }.into();
+                let tbl: Vec<_> = rows
+                    .iter()
+                    .map(|(p, c)| {
+                        vec![
+                            p.as_str().into(),
+                            p.display_name().into(),
+                            m(c.parse_proxy.is_some()),
+                            m(c.download_proxy.is_some()),
+                            m(c.cookie.is_some()),
+                        ]
+                    })
+                    .collect();
+                print_table(
+                    &["平台", "名称", "解析代理", "下载代理", "Cookie"],
+                    &tbl,
+                    true,
+                );
+            }
         }
         SetCommand::Show { platform, output } => {
-            let platform = parse_platform(&platform)?;
-            let config = store.get(platform)?;
-            let (json_output, pretty) = output.mode();
-            if json_output {
-                return print_json(&platform_config_json(platform, &config), pretty);
+            let p = parse_platform(&platform)?;
+            let c = store.get(p)?;
+            if !output.emit(&cj(p, &c))? {
+                let (pp, dp) = (
+                    c.parse_proxy.as_deref().unwrap_or("未设置"),
+                    c.download_proxy.as_deref().unwrap_or("未设置"),
+                );
+                let ck = c.cookie.as_ref().map_or("未保存", |_| "已保存");
+                println!(
+                    "平台: {}\n名称: {}\n解析代理: {pp}\n下载代理: {dp}\nCookie: {ck}",
+                    p.as_str(),
+                    p.display_name()
+                );
             }
-            println!("平台: {}", platform.as_str());
-            println!("名称: {}", platform.display_name());
-            println!(
-                "解析代理: {}",
-                config.parse_proxy.as_deref().unwrap_or("未设置")
-            );
-            println!(
-                "下载代理: {}",
-                config.download_proxy.as_deref().unwrap_or("未设置")
-            );
-            println!(
-                "Cookie: {}",
-                if config.cookie.is_some() {
-                    "已保存"
-                } else {
-                    "未保存"
-                }
-            );
-            Ok(())
         }
         SetCommand::Proxy {
             platform,
@@ -421,366 +345,202 @@ fn run_set(command: SetCommand) -> prism::Result<()> {
             target,
             clear,
         } => {
-            let platform = parse_platform(&platform)?;
-            let target: ProxyTarget = target.into();
+            let p = parse_platform(&platform)?;
+            let (t, lbl) = match target {
+                ProxyTargetArg::Parse => (ProxyTarget::Parse, "解析代理"),
+                ProxyTargetArg::Download => (ProxyTarget::Download, "下载代理"),
+                ProxyTargetArg::All => (ProxyTarget::All, "解析代理和下载代理"),
+            };
             if clear {
                 if proxy.is_some() {
-                    return Err(prism::Error::Config(
+                    return Err(Error::Config(
                         "清除代理时不需要填写代理地址。\n示例: prism set proxy weibo --clear"
                             .into(),
                     ));
                 }
-                let changed = store.clear_proxy(platform, target)?;
-                if changed {
-                    println!(
-                        "已清除 {} 的{}。",
-                        platform.as_str(),
-                        proxy_target_label(target)
-                    );
+                if store.clear_proxy(p, t)? {
+                    println!("已清除 {} 的{lbl}。", p.as_str());
                 } else {
-                    println!(
-                        "{} 还没有配置{}，无需清除。",
-                        platform.as_str(),
-                        proxy_target_label(target)
-                    );
+                    println!("{} 还没有配置{lbl}，无需清除。", p.as_str());
                 }
                 return Ok(());
             }
-            let Some(proxy) = proxy.filter(|value| !value.trim().is_empty()) else {
-                return Err(prism::Error::Config(
-                    "缺少代理地址。\n示例: prism set proxy weibo http://127.0.0.1:7890".into(),
-                ));
-            };
-            store.set_proxy(platform, proxy.trim(), target)?;
-            println!(
-                "已设置 {} 的{}。",
-                platform.as_str(),
-                proxy_target_label(target)
-            );
-            println!("代理地址: {}", proxy.trim());
-            Ok(())
+            let px = proxy
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| {
+                    Error::Config(
+                        "缺少代理地址。\n示例: prism set proxy weibo http://127.0.0.1:7890".into(),
+                    )
+                })?;
+            store.set_proxy(p, px, t)?;
+            println!("已设置 {} 的{lbl}。\n代理地址: {px}", p.as_str());
         }
         SetCommand::Cookie { platform, clear } => {
-            let platform = parse_platform(&platform)?;
+            let p = parse_platform(&platform)?;
             if clear {
-                if store.clear_cookie(platform)? {
-                    println!("已清除 {} Cookie。", platform.as_str());
+                if store.clear_cookie(p)? {
+                    println!("已清除 {} Cookie。", p.as_str());
                 } else {
-                    println!("{} 还没有保存 Cookie，无需清除。", platform.as_str());
+                    println!("{} 还没有保存 Cookie，无需清除。", p.as_str());
                 }
                 return Ok(());
             }
             let raw = if std::io::stdin().is_terminal() {
                 rpassword::prompt_password(format!(
                     "请输入 {} Cookie（输入不会回显）: ",
-                    platform.as_str()
+                    p.as_str()
                 ))
-                .map_err(|error| prism::Error::Config(format!("读取 Cookie 失败: {error}")))?
             } else {
-                let mut buffer = String::new();
-                std::io::stdin()
-                    .read_to_string(&mut buffer)
-                    .map_err(|error| prism::Error::Config(format!("读取 Cookie 失败: {error}")))?;
-                buffer
-            };
-            let cookie = normalize_cookie(&raw);
-            if cookie.is_empty() {
-                return Err(prism::Error::Config("Cookie 不能为空".into()));
+                let mut b = String::new();
+                std::io::stdin().read_to_string(&mut b).map(|_| b)
             }
-            store.set_cookie(platform, &cookie)?;
+            .map_err(|e| Error::Config(format!("读取 Cookie 失败: {e}")))?;
+            let ck = normalize_cookie(&raw);
+            if ck.is_empty() {
+                return Err(Error::Config("Cookie 不能为空".into()));
+            }
+            store.set_cookie(p, &ck)?;
             println!(
                 "已保存 {} Cookie。之后解析或下载该平台内容时会自动使用。",
-                platform.as_str()
+                p.as_str()
             );
-            Ok(())
         }
     }
+    Ok(())
 }
 
-fn load_config(platform: Option<PlatformId>) -> prism::Result<PlatformConfig> {
-    let Some(platform) = platform else {
-        return Ok(PlatformConfig::default());
-    };
-    ConfigStore::open_default()?.get(platform)
-}
-
-fn parse_platform(raw: &str) -> prism::Result<PlatformId> {
+fn parse_platform(raw: &str) -> Result<PlatformId> {
     PlatformId::parse(raw).ok_or_else(|| {
-        let available = PlatformId::ALL
-            .iter()
-            .map(|platform| platform.as_str())
-            .collect::<Vec<_>>()
-            .join("、");
-        prism::Error::Config(format!(
-            "未知平台: {raw}\n可用平台: {available}\n查看全部平台: prism platforms"
+        let a = PlatformId::ALL.map(PlatformId::as_str).join("、");
+        Error::Config(format!(
+            "未知平台: {raw}\n可用平台: {a}\n查看全部平台: prism platforms"
         ))
     })
 }
 
-fn platform_config_json(platform: PlatformId, config: &PlatformConfig) -> serde_json::Value {
-    json!({
-        "id": platform.as_str(),
-        "name": platform.display_name(),
-        "parse_proxy": config.parse_proxy,
-        "download_proxy": config.download_proxy,
-        "cookie": config.cookie.is_some(),
-    })
-}
-
-fn print_config_table(rows: &[(PlatformId, PlatformConfig)]) {
-    let table: Vec<(String, String, String, String, String)> = rows
-        .iter()
-        .map(|(platform, config)| {
-            (
-                platform.as_str().to_owned(),
-                platform.display_name().to_owned(),
-                status_text(config.parse_proxy.is_some()),
-                status_text(config.download_proxy.is_some()),
-                status_text(config.cookie.is_some()),
-            )
+fn print_table(headers: &[&str], rows: &[Vec<String>], pad_last: bool) {
+    let w: Vec<_> = (0..headers.len())
+        .map(|i| {
+            rows.iter()
+                .map(|r| r[i].width())
+                .chain([headers[i].width()])
+                .max()
+                .unwrap_or(4)
         })
         .collect();
-    let widths = [
-        table
-            .iter()
-            .map(|row| display_width(&row.0))
-            .chain([display_width("平台")])
-            .max()
-            .unwrap_or(4),
-        table
-            .iter()
-            .map(|row| display_width(&row.1))
-            .chain([display_width("名称")])
-            .max()
-            .unwrap_or(4),
-        display_width("解析代理"),
-        display_width("下载代理"),
-        display_width("Cookie"),
-    ];
-    println!(
-        "{}  {}  {}  {}  {}",
-        pad_display("平台", widths[0]),
-        pad_display("名称", widths[1]),
-        pad_display("解析代理", widths[2]),
-        pad_display("下载代理", widths[3]),
-        pad_display("Cookie", widths[4])
-    );
-    println!(
-        "{}  {}  {}  {}  {}",
-        pad_display(&"-".repeat(widths[0]), widths[0]),
-        pad_display(&"-".repeat(widths[1]), widths[1]),
-        pad_display("--------", widths[2]),
-        pad_display("--------", widths[3]),
-        pad_display("------", widths[4])
-    );
-    for row in table {
-        println!(
-            "{}  {}  {}  {}  {}",
-            pad_display(&row.0, widths[0]),
-            pad_display(&row.1, widths[1]),
-            pad_display(&row.2, widths[2]),
-            pad_display(&row.3, widths[3]),
-            pad_display(&row.4, widths[4])
-        );
+    let line = |it: &mut dyn Iterator<Item = &str>| {
+        for (i, v) in it.enumerate() {
+            let pad = if pad_last || i + 1 < w.len() {
+                w[i].saturating_sub(v.width())
+            } else {
+                0
+            };
+            print!("{}{v}{}", if i > 0 { "  " } else { "" }, " ".repeat(pad));
+        }
+        println!();
+    };
+    line(&mut headers.iter().copied());
+    let sep: Vec<_> = (0..w.len())
+        .map(|i| {
+            "-".repeat(if !pad_last && i + 1 == w.len() {
+                headers[i].width()
+            } else {
+                w[i]
+            })
+        })
+        .collect();
+    line(&mut sep.iter().map(String::as_str));
+    for r in rows {
+        line(&mut r.iter().map(String::as_str));
     }
 }
 
-fn print_post_summary(post: &prism::Post) {
+fn print_post(post: &prism::Post) {
     println!(
-        "平台: {} ({})",
+        "平台: {} ({})\n类型: {}",
         post.platform.as_str(),
-        post.platform.display_name()
+        post.platform.display_name(),
+        post.kind.as_str()
     );
-    println!("类型: {}", post_kind_label(post.kind));
-    if !post.title.is_empty() {
-        println!("标题: {}", post.title);
-    }
-    if !post.content.is_empty() {
-        println!("正文: {}", post.content);
-    }
-    if let Some(author) = &post.author {
-        println!("作者: {author}");
-    }
-    println!("原链接: {}", post.raw_url);
-    if post.media.is_empty() {
-        println!("媒体: 0 个");
-        return;
-    }
-    println!("媒体: {} 个", post.media.len());
-    for (index, item) in post.media.iter().enumerate() {
-        let mut extra = Vec::new();
-        if item.width > 0 && item.height > 0 {
-            extra.push(format!("{}x{}", item.width, item.height));
+    for (k, v) in [("标题", &post.title), ("正文", &post.content)] {
+        if !v.is_empty() {
+            println!("{k}: {v}");
         }
-        if let Some(duration) = item.duration {
-            extra.push(format!("{duration:.1}s"));
+    }
+    if let Some(a) = &post.author {
+        println!("作者: {a}");
+    }
+    println!("原链接: {}\n媒体: {} 个", post.raw_url, post.media.len());
+    for (i, m) in post.media.iter().enumerate() {
+        let mut ex = Vec::new();
+        if m.width > 0 && m.height > 0 {
+            ex.push(format!("{}x{}", m.width, m.height));
         }
-        if item.video_url.is_some() {
-            extra.push("含视频".into());
+        if let Some(d) = m.duration {
+            ex.push(format!("{d:.1}s"));
         }
-        let suffix = if extra.is_empty() {
+        if m.video_url.is_some() {
+            ex.push("含视频".into());
+        }
+        let sfx = if ex.is_empty() {
             String::new()
         } else {
-            format!(" ({})", extra.join(", "))
+            format!(" ({})", ex.join(", "))
         };
-        println!(
-            "  {}. [{}] {}{}",
-            index + 1,
-            media_kind_label(item.kind),
-            item.url,
-            suffix
-        );
-        if let Some(thumb) = &item.thumb_url {
-            println!("     缩略图: {thumb}");
+        println!("  {}. [{}] {}{sfx}", i + 1, m.kind.as_str(), m.url);
+        if let Some(t) = &m.thumb_url {
+            println!("     缩略图: {t}");
         }
     }
 }
 
-fn print_download_summary(result: &prism::DownloadResult) {
-    println!("下载完成: {}", result.output_dir.display());
-    if result.media.is_empty() {
-        return;
-    }
-    println!("媒体文件:");
-    for file in &result.media {
-        print_downloaded_file(file);
-    }
-}
-
-fn print_downloaded_file(file: &DownloadedFile) {
-    println!("  {}", file.path.display());
-    if let Some(video_path) = &file.video_path {
-        println!("  {}", video_path.display());
-    }
-}
-
-fn print_json<T: serde::Serialize>(value: &T, pretty: bool) -> prism::Result<()> {
-    let text = if pretty {
-        serde_json::to_string_pretty(value)?
-    } else {
-        serde_json::to_string(value)?
-    };
-    println!("{text}");
-    Ok(())
-}
-
-fn post_kind_label(kind: PostKind) -> &'static str {
-    match kind {
-        PostKind::Text => "text",
-        PostKind::Image => "image",
-        PostKind::Video => "video",
-        PostKind::Mixed => "multimedia",
-        PostKind::Music => "music",
-    }
-}
-
-fn media_kind_label(kind: MediaKind) -> &'static str {
-    match kind {
-        MediaKind::Image => "image",
-        MediaKind::Video => "video",
-        MediaKind::Gif => "gif",
-        MediaKind::LivePhoto => "live_photo",
-        MediaKind::Audio => "audio",
-    }
-}
-
-fn proxy_target_label(target: ProxyTarget) -> &'static str {
-    match target {
-        ProxyTarget::Parse => "解析代理",
-        ProxyTarget::Download => "下载代理",
-        ProxyTarget::All => "解析代理和下载代理",
-    }
-}
-
-fn status_text(enabled: bool) -> String {
-    if enabled { "✓".into() } else { "✗".into() }
-}
-
-fn display_width(value: &str) -> usize {
-    UnicodeWidthStr::width(value)
-}
-
-fn pad_display(value: &str, width: usize) -> String {
-    let padding = width.saturating_sub(display_width(value));
-    format!("{value}{}", " ".repeat(padding))
-}
-
-fn print_error(error: &prism::Error) {
-    let text = error.to_string();
-    let mut lines = text.lines();
-    if let Some(first) = lines.next() {
-        eprintln!("错误: {first}");
-    }
-    for line in lines {
-        eprintln!("  {line}");
-    }
-}
-
+#[derive(Default)]
 struct CliProgress {
     multi: MultiProgress,
     bars: Mutex<HashMap<usize, ProgressBar>>,
 }
-
 impl CliProgress {
-    fn new() -> Self {
-        Self {
-            multi: MultiProgress::new(),
-            bars: Mutex::new(HashMap::new()),
-        }
-    }
-
     fn finish_all(&self) {
-        if let Ok(mut bars) = self.bars.lock() {
-            for (_, bar) in bars.drain() {
-                bar.finish_and_clear();
-            }
+        if let Ok(mut b) = self.bars.lock() {
+            b.drain().for_each(|(_, bar)| bar.finish_and_clear());
         }
     }
 }
-
 impl DownloadProgress for CliProgress {
-    fn on_file_start(&self, index: usize, total: usize, label: &str, total_bytes: Option<u64>) {
-        let bar = ProgressBar::new(total_bytes.unwrap_or(0));
-        if let Ok(style) =
-            ProgressStyle::with_template("{prefix:.bold} {spinner:.cyan} {bytes} {msg}")
+    fn on_file_start(&self, i: usize, total: usize, label: &str, bytes: Option<u64>) {
+        let bar = ProgressBar::new(bytes.unwrap_or(0));
+        if let Ok(s) = ProgressStyle::with_template("{prefix:.bold} {spinner:.cyan} {bytes} {msg}")
         {
-            bar.set_style(style);
+            bar.set_style(s);
         }
-        bar.set_prefix(format!("[{}/{}]", index + 1, total));
+        bar.set_prefix(format!("[{}/{}]", i + 1, total));
         bar.set_message(label.to_owned());
-        let bar = self.multi.add(bar);
-        if let Ok(mut bars) = self.bars.lock() {
-            bars.insert(index, bar);
+        if let Ok(mut b) = self.bars.lock() {
+            b.insert(i, self.multi.add(bar));
         }
     }
-
-    fn on_bytes(&self, index: usize, downloaded: u64, total_bytes: Option<u64>) {
-        let bar = self
-            .bars
-            .lock()
-            .ok()
-            .and_then(|bars| bars.get(&index).cloned());
-        let Some(bar) = bar else {
+    fn on_bytes(&self, i: usize, dl: u64, total: Option<u64>) {
+        let Some(bar) = self.bars.lock().ok().and_then(|b| b.get(&i).cloned()) else {
             return;
         };
-        if let Some(total) = total_bytes
-            && bar.length() != Some(total)
+        if let Some(t) = total
+            && bar.length() != Some(t)
         {
-            if bar.length().is_none_or(|current| current == 0)
-                && let Ok(style) = ProgressStyle::with_template(
-                    "{prefix:.bold} {bar:24.cyan/blue} {bytes}/{total_bytes} ({percent}%) {msg}",
-                )
+            let tpl = "{prefix:.bold} {bar:24.cyan/blue} {bytes}/{total_bytes} ({percent}%) {msg}";
+            if bar.length().is_none_or(|c| c == 0)
+                && let Ok(s) = ProgressStyle::with_template(tpl)
             {
-                bar.set_style(style.progress_chars("█░"));
+                bar.set_style(s.progress_chars("█░"));
             }
-            bar.set_length(total);
+            bar.set_length(t);
         }
-        bar.set_position(downloaded);
+        bar.set_position(dl);
     }
-
-    fn on_file_finish(&self, index: usize) {
-        if let Ok(mut bars) = self.bars.lock()
-            && let Some(bar) = bars.remove(&index)
+    fn on_file_finish(&self, i: usize) {
+        if let Ok(mut b) = self.bars.lock()
+            && let Some(bar) = b.remove(&i)
         {
             bar.finish_and_clear();
         }

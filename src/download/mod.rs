@@ -1,18 +1,21 @@
 use std::{
+    fs::File as StdFile,
+    io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
-use regex::Regex;
 use reqwest::{
     Client, Response, StatusCode,
-    header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, RANGE},
+    header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE},
 };
 use serde::Serialize;
-use tokio::{fs, io::AsyncWriteExt, sync::Semaphore, task::JoinSet};
+use tokio::{fs, sync::Semaphore, task::JoinSet};
 use url::Url;
-use uuid::Uuid;
 
 use crate::{
     error::{Error, Result},
@@ -23,8 +26,9 @@ use crate::{
 
 pub const MIN_SPLIT_SIZE: u64 = 10 * 1024 * 1024;
 pub const MAX_RETRIES: usize = 3;
+const WRITE_BUF: usize = 1024 * 1024;
+const EXTS: &str = "jpg jpeg png webp gif mp4 mov webm m4v m4a mp3 aac ogg wav flac";
 
-/// Receives download progress notifications.
 pub trait Progress: Send + Sync {
     fn on_file_start(&self, index: usize, total: usize, label: &str, total_bytes: Option<u64>);
     fn on_bytes(&self, index: usize, downloaded: u64, total_bytes: Option<u64>);
@@ -39,11 +43,10 @@ pub struct DownloadOptions {
     pub concurrency: usize,
     pub save_metadata: bool,
 }
-
 impl Default for DownloadOptions {
     fn default() -> Self {
         Self {
-            output_dir: PathBuf::from("downloads"),
+            output_dir: "downloads".into(),
             proxy: None,
             connections: 4,
             concurrency: 4,
@@ -71,1282 +74,772 @@ pub struct DownloadResult {
     pub media: Vec<DownloadedFile>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TaskRole {
-    Primary,
-    LiveVideo,
-    DashAudio,
-}
-
-#[derive(Debug, Clone)]
-struct FileTask {
-    index: usize,
-    media_index: usize,
-    role: TaskRole,
-    filename: String,
-    final_filename: Option<String>,
-    url: String,
-    backup_urls: Vec<String>,
-}
-
-#[derive(Debug)]
-enum AttemptError {
-    Retryable(String),
+enum Fail {
+    Retry(String),
     Fatal(String),
-    FallbackToSingle,
+    Single,
+}
+type ARes<T = ()> = std::result::Result<T, Fail>;
+type FirstPlan = (Option<(u64, u64)>, Option<u64>);
+type Task = (usize, String, Vec<String>);
+type Plan = (
+    Vec<Task>,
+    Vec<DownloadedFile>,
+    Vec<(PathBuf, PathBuf, PathBuf)>,
+);
+
+struct Job {
+    client: Client,
+    url: Url,
+    file: Arc<StdFile>,
+    total: Option<u64>,
+    dl: AtomicU64,
+    ranges: Vec<(u64, u64)>,
+    next: AtomicUsize,
+    prog: Option<Arc<dyn Progress>>,
+    idx: usize,
 }
 
-/// Download all media of a post into a new subdirectory.
+impl Job {
+    fn report(&self, n: u64) {
+        if let Some(p) = &self.prog {
+            p.on_bytes(self.idx, n, self.total);
+        }
+    }
+
+    async fn stream_at(&self, mut r: Response, mut off: u64, got: &mut u64) -> ARes {
+        let mut buf = Vec::with_capacity(self.total.map_or(65536, |n| (n as usize).min(WRITE_BUF)));
+        while let Some(c) = r.chunk().await.map_err(net_err)? {
+            let n = c.len() as u64;
+            *got += n;
+            self.report(self.dl.fetch_add(n, Ordering::Relaxed) + n);
+            buf.extend_from_slice(&c);
+            if buf.len() >= WRITE_BUF {
+                let (f, len) = (Arc::clone(&self.file), buf.len() as u64);
+                buf = run_io("写入文件失败", move || {
+                    write_all_at(&f, &buf, off)?;
+                    buf.clear();
+                    Ok(buf)
+                })
+                .await?;
+                off += len;
+            }
+        }
+        if !buf.is_empty() {
+            let f = Arc::clone(&self.file);
+            run_io("写入文件失败", move || write_all_at(&f, &buf, off)).await?;
+        }
+        Ok(())
+    }
+
+    async fn drain(&self) -> ARes {
+        let total = self.total.unwrap_or(0);
+        while let Some(&(s, e)) = self.ranges.get(self.next.fetch_add(1, Ordering::Relaxed)) {
+            for att in 0..=MAX_RETRIES {
+                let mut got = 0;
+                let res = async {
+                    let req = self
+                        .client
+                        .get(self.url.as_str())
+                        .header("accept-encoding", "identity");
+                    let r = req
+                        .header("range", format!("bytes={s}-{e}"))
+                        .send()
+                        .await
+                        .map_err(net_err)?;
+                    match r.status() {
+                        StatusCode::PARTIAL_CONTENT if !non_identity(&r) => {}
+                        StatusCode::OK | StatusCode::PARTIAL_CONTENT => return Err(Fail::Single),
+                        st => return Err(status_err(st)),
+                    }
+                    match parse_content_range(hdr(&r, CONTENT_RANGE).unwrap_or("")) {
+                        Some((Some(a), Some(b), Some(t))) if a == s && b == e && t == total => {}
+                        None => return Err(Fail::Retry("分片响应缺少 Content-Range".into())),
+                        _ => return Err(Fail::Retry("分片范围不匹配".into())),
+                    }
+                    self.stream_at(r, s, &mut got).await?;
+                    let exp = e - s + 1;
+                    (got == exp).then_some(()).ok_or_else(|| {
+                        Fail::Retry(format!("分片大小不匹配: 期望 {exp} 字节，实际 {got} 字节"))
+                    })
+                }
+                .await;
+                match res {
+                    Ok(()) => break,
+                    Err(e @ (Fail::Single | Fail::Fatal(_))) => return Err(e),
+                    Err(Fail::Retry(m)) => {
+                        if got > 0 {
+                            self.report(
+                                self.dl
+                                    .fetch_sub(got, Ordering::Relaxed)
+                                    .saturating_sub(got),
+                            );
+                        }
+                        if att == MAX_RETRIES {
+                            return Err(Fail::Retry(m));
+                        }
+                        tokio::time::sleep(Duration::from_secs(1 << att)).await;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub async fn download_post(
     post: &Post,
     platform: Arc<dyn Platform>,
-    options: &DownloadOptions,
-    progress: Option<Arc<dyn Progress>>,
+    opts: &DownloadOptions,
+    prog: Option<Arc<dyn Progress>>,
 ) -> Result<DownloadResult> {
     if post.media.is_empty() {
         return Err(Error::MediaUnavailable);
     }
-
-    let allow_platform = Arc::clone(&platform);
-    let client = http::download_client(
-        options.proxy.clone(),
-        &platform.download_identity(),
-        move |host| allow_platform.is_media_host(host),
-    )?;
-
-    let base_name = post.name();
-    let mut output_dir = options.output_dir.join(&base_name);
-    let mut counter = 2;
-    while output_dir.exists() {
-        output_dir = options.output_dir.join(format!("{base_name}_{counter}"));
-        counter += 1;
-    }
-    fs::create_dir_all(&output_dir)
-        .await
-        .map_err(|source| Error::Storage {
-            path: output_dir.clone(),
-            source,
-        })?;
-
-    if options.save_metadata {
-        let metadata_path = output_dir.join("metadata.json");
-        let metadata = serde_json::to_string_pretty(post)?;
-        if let Err(source) = fs::write(&metadata_path, metadata).await {
-            let _ = fs::remove_dir_all(&output_dir).await;
-            return Err(Error::Storage {
-                path: metadata_path,
-                source,
-            });
-        }
-    }
-
-    let tasks = build_tasks(post);
-    let total_tasks = tasks.len();
-    let connections = options.connections.max(1);
-    let concurrency = options.concurrency.max(1);
-    let semaphore = Arc::new(Semaphore::new(concurrency));
-    let mut set = JoinSet::new();
-
-    for task in tasks.clone() {
-        let permit_source = Arc::clone(&semaphore);
-        let task_client = client.clone();
-        let task_dir = output_dir.clone();
-        let task_progress = progress.clone();
-        set.spawn(async move {
-            let _permit = permit_source
-                .acquire_owned()
-                .await
-                .map_err(|_| Error::Download("下载任务已取消".into()))?;
-            download_file(
-                &task_client,
-                &task_dir,
-                &task,
-                total_tasks,
-                connections,
-                task_progress,
-            )
-            .await
-        });
-    }
-
-    let mut failure = None;
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                failure = Some(error);
-                set.abort_all();
-            }
-            Err(error) => {
-                failure = Some(Error::Download(format!("下载任务异常: {error}")));
-                set.abort_all();
-            }
-        }
-        if failure.is_some() {
-            while set.join_next().await.is_some() {}
+    let (allow, id) = (Arc::clone(&platform), platform.download_identity());
+    let client = http::download_client(opts.proxy.clone(), &id, move |h| allow.is_media_host(h))?;
+    let base = post.name();
+    let mut dir = opts.output_dir.join(&base);
+    for n in 2usize.. {
+        if !dir.exists() {
             break;
         }
+        dir = opts.output_dir.join(format!("{base}_{n}"));
     }
-
-    if let Some(error) = failure {
-        let _ = fs::remove_dir_all(&output_dir).await;
-        return Err(error);
-    }
-
-    let mut media = Vec::with_capacity(post.media.len());
-    for (media_index, item) in post.media.iter().enumerate() {
-        let Some(primary) = tasks
-            .iter()
-            .find(|task| task.media_index == media_index && task.role == TaskRole::Primary)
-        else {
-            continue;
-        };
-        let output_path = if let Some(final_filename) = &primary.final_filename {
-            let Some(audio) = tasks
-                .iter()
-                .find(|task| task.media_index == media_index && task.role == TaskRole::DashAudio)
-            else {
-                let _ = fs::remove_dir_all(&output_dir).await;
-                return Err(Error::Download("DASH 音频流任务缺失".into()));
-            };
-            let video_tmp = output_dir.join(&primary.filename);
-            let audio_tmp = output_dir.join(&audio.filename);
-            let final_path = output_dir.join(final_filename);
-            if let Err(error) = merge_av(&video_tmp, &audio_tmp, &final_path).await {
-                let _ = fs::remove_dir_all(&output_dir).await;
-                return Err(error);
-            }
-            let _ = fs::remove_file(&video_tmp).await;
-            let _ = fs::remove_file(&audio_tmp).await;
-            final_path
-        } else {
-            output_dir.join(&primary.filename)
-        };
-        let video_path = tasks
-            .iter()
-            .find(|task| task.media_index == media_index && task.role == TaskRole::LiveVideo)
-            .map(|task| output_dir.join(&task.filename));
-        media.push(DownloadedFile {
-            path: output_path,
-            kind: item.kind,
-            width: item.width,
-            height: item.height,
-            duration: item.duration,
-            video_path,
-        });
-    }
-
-    Ok(DownloadResult { output_dir, media })
-}
-
-async fn merge_av(video: &Path, audio: &Path, output: &Path) -> Result<()> {
-    let status = tokio::process::Command::new("ffmpeg")
-        .arg("-y")
-        .arg("-v")
-        .arg("error")
-        .arg("-i")
-        .arg(video)
-        .arg("-i")
-        .arg(audio)
-        .arg("-c")
-        .arg("copy")
-        .arg("-movflags")
-        .arg("+faststart")
-        .arg(output)
-        .status()
+    fs::create_dir_all(&dir)
         .await
-        .map_err(|error| Error::Download(format!("启动 ffmpeg 失败: {error}")))?;
-    if !status.success() {
-        return Err(Error::Download(format!(
-            "ffmpeg 合并音视频失败 (exit {status})"
-        )));
+        .map_err(|source| Error::Storage {
+            path: dir.clone(),
+            source,
+        })?;
+    let res: Result<Vec<DownloadedFile>> = async {
+        if opts.save_metadata {
+            let path = dir.join("metadata.json");
+            fs::write(&path, serde_json::to_string_pretty(post)?)
+                .await
+                .map_err(|source| Error::Storage { path, source })?;
+        }
+        let (tasks, media, merges_plan) = plan_post(post, &dir);
+        let (total, conns, sem) = (
+            tasks.len(),
+            opts.connections.max(1),
+            Arc::new(Semaphore::new(opts.concurrency.max(1))),
+        );
+        let mut set = JoinSet::new();
+        for (idx, name, urls) in tasks {
+            let (sem, c, dest, p) = (
+                Arc::clone(&sem),
+                client.clone(),
+                dir.join(&name),
+                prog.clone(),
+            );
+            set.spawn(async move {
+                let _g = sem
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| Error::Download("下载任务已取消".into()))?;
+                if let Some(pr) = &p {
+                    pr.on_file_start(idx, total, &name, None);
+                }
+                let mut last = None;
+                for raw in &urls {
+                    let Ok(url) = Url::parse(raw) else {
+                        last = Some(Error::Download("无效的下载链接".into()));
+                        continue;
+                    };
+                    match download_url(&c, &url, &dest, conns, p.clone(), idx).await {
+                        Ok(()) => {
+                            if let Some(pr) = &p {
+                                pr.on_file_finish(idx);
+                            }
+                            return Ok(());
+                        }
+                        Err(e) => last = Some(e),
+                    }
+                }
+                if let Some(pr) = &p {
+                    pr.on_file_finish(idx);
+                }
+                let msg = last.map_or_else(|| "没有可用的下载地址".into(), |e| e.to_string());
+                Err(Error::Download(format!(
+                    "{msg}（已尝试 {} 个地址）",
+                    urls.len()
+                )))
+            });
+        }
+        join_all(&mut set, |e| Error::Download(format!("下载任务异常: {e}"))).await?;
+        let mut merges = JoinSet::new();
+        for (v, a, out) in merges_plan {
+            merges.spawn(async move {
+                merge_av(&v, &a, &out).await?;
+                let _ = (fs::remove_file(&v).await, fs::remove_file(&a).await);
+                Ok::<(), Error>(())
+            });
+        }
+        join_all(&mut merges, |e| {
+            Error::Download(format!("合并任务异常: {e}"))
+        })
+        .await?;
+        Ok(media)
     }
-    Ok(())
+    .await;
+    match res {
+        Ok(media) => Ok(DownloadResult {
+            output_dir: dir,
+            media,
+        }),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir).await;
+            Err(e)
+        }
+    }
 }
 
-fn build_tasks(post: &Post) -> Vec<FileTask> {
-    let name = post.name();
-    let multiple = post.media.len() > 1;
-    let mut tasks = Vec::new();
-
-    for (media_index, item) in post.media.iter().enumerate() {
-        let stem = if multiple {
-            format!("{:03}_{}", media_index + 1, name)
+fn plan_post(post: &Post, dir: &Path) -> Plan {
+    let (name, multi) = (post.name(), post.media.len() > 1);
+    let (mut tasks, mut files, mut merges) =
+        (Vec::new(), Vec::with_capacity(post.media.len()), Vec::new());
+    for (i, m) in post.media.iter().enumerate() {
+        let stem = if multi {
+            format!("{:03}_{name}", i + 1)
         } else {
             name.clone()
         };
-
-        if item.kind == MediaKind::LivePhoto {
-            let image_ext = extension_for_url(&item.url, "jpg");
-            tasks.push(FileTask {
-                index: tasks.len(),
-                media_index,
-                role: TaskRole::Primary,
-                filename: format!("{stem}.{image_ext}"),
-                final_filename: None,
-                url: item.url.clone(),
-                backup_urls: item.backup_urls.clone(),
-            });
-            if let Some(video_url) = &item.video_url {
-                let video_ext = extension_for_url(video_url, "mp4");
-                tasks.push(FileTask {
-                    index: tasks.len(),
-                    media_index,
-                    role: TaskRole::LiveVideo,
-                    filename: format!("{stem}_video.{video_ext}"),
-                    final_filename: None,
-                    url: video_url.clone(),
-                    backup_urls: Vec::new(),
-                });
+        let mut add = |f: String, u: &str, b: &[String]| {
+            let mut urls = vec![u.to_owned()];
+            for x in b {
+                if !urls.contains(x) {
+                    urls.push(x.clone());
+                }
             }
-        } else if item.kind == MediaKind::Video
-            && let Some(audio_url) = &item.audio_url
+            tasks.push((tasks.len(), f, urls));
+        };
+        let (path, video_path) = if m.kind == MediaKind::LivePhoto {
+            let img = format!("{stem}.{}", ext_for(&m.url, "jpg"));
+            add(img.clone(), &m.url, &m.backup_urls);
+            let vp = m.video_url.as_deref().map(|v| {
+                let vf = format!("{stem}_video.{}", ext_for(v, "mp4"));
+                add(vf.clone(), v, &[]);
+                dir.join(vf)
+            });
+            (dir.join(img), vp)
+        } else if m.kind == MediaKind::Video
+            && let Some(a) = &m.audio_url
         {
-            tasks.push(FileTask {
-                index: tasks.len(),
-                media_index,
-                role: TaskRole::Primary,
-                filename: format!(".{stem}.video.m4s"),
-                final_filename: Some(format!("{stem}.mp4")),
-                url: item.url.clone(),
-                backup_urls: item.backup_urls.clone(),
-            });
-            tasks.push(FileTask {
-                index: tasks.len(),
-                media_index,
-                role: TaskRole::DashAudio,
-                filename: format!(".{stem}.audio.m4a"),
-                final_filename: None,
-                url: audio_url.clone(),
-                backup_urls: item.audio_backup_urls.clone(),
-            });
+            let (vf, af, out) = (
+                format!(".{stem}.video.m4s"),
+                format!(".{stem}.audio.m4a"),
+                dir.join(format!("{stem}.mp4")),
+            );
+            add(vf.clone(), &m.url, &m.backup_urls);
+            add(af.clone(), a, &m.audio_backup_urls);
+            merges.push((dir.join(vf), dir.join(af), out.clone()));
+            (out, None)
         } else {
-            let default_ext = match item.kind {
+            let def = match m.kind {
                 MediaKind::Image => "jpg",
-                MediaKind::Video | MediaKind::Gif => "mp4",
                 MediaKind::Audio => "m4a",
-                MediaKind::LivePhoto => unreachable!(),
+                _ => "mp4",
             };
-            let ext = extension_for_url(&item.url, default_ext);
-            tasks.push(FileTask {
-                index: tasks.len(),
-                media_index,
-                role: TaskRole::Primary,
-                filename: format!("{stem}.{ext}"),
-                final_filename: None,
-                url: item.url.clone(),
-                backup_urls: item.backup_urls.clone(),
-            });
-        }
-    }
-    tasks
-}
-
-async fn download_file(
-    client: &Client,
-    dir: &Path,
-    task: &FileTask,
-    total_files: usize,
-    connections: usize,
-    progress: Option<Arc<dyn Progress>>,
-) -> Result<()> {
-    let dest = dir.join(&task.filename);
-    if let Some(progress) = &progress {
-        progress.on_file_start(task.index, total_files, &task.filename, None);
-    }
-
-    let mut urls = Vec::with_capacity(1 + task.backup_urls.len());
-    urls.push(task.url.clone());
-    for backup in &task.backup_urls {
-        if !urls.contains(backup) {
-            urls.push(backup.clone());
-        }
-    }
-
-    let mut last_error = None;
-    let mut tried = 0usize;
-    for url_text in urls {
-        tried += 1;
-        let Ok(url) = Url::parse(&url_text) else {
-            last_error = Some(Error::Download("无效的下载链接".into()));
-            continue;
+            let f = format!("{stem}.{}", ext_for(&m.url, def));
+            add(f.clone(), &m.url, &m.backup_urls);
+            (dir.join(f), None)
         };
-        match download_from_url(
-            client,
-            &url,
-            &dest,
-            connections,
-            progress.clone(),
-            task.index,
-        )
-        .await
-        {
-            Ok(()) => {
-                if let Some(progress) = &progress {
-                    progress.on_file_finish(task.index);
-                }
-                return Ok(());
-            }
-            Err(error) => last_error = Some(error),
-        }
-    }
-
-    if let Some(progress) = &progress {
-        progress.on_file_finish(task.index);
-    }
-    let detail = last_error
-        .map(|error| error.to_string())
-        .unwrap_or_else(|| "没有可用的下载地址".into());
-    Err(Error::Download(format!(
-        "{detail}（已尝试 {tried} 个地址）"
-    )))
-}
-
-async fn download_from_url(
-    client: &Client,
-    url: &Url,
-    dest: &Path,
-    connections: usize,
-    progress: Option<Arc<dyn Progress>>,
-    index: usize,
-) -> Result<()> {
-    let probe = probe(client, url, connections).await;
-    let mut use_multipart = connections > 1
-        && probe.supports_range
-        && probe.total_size.is_some_and(|size| size >= MIN_SPLIT_SIZE);
-    let mut last_error = None;
-
-    for attempt in 0..=MAX_RETRIES {
-        if let Some(progress) = &progress {
-            progress.on_bytes(index, 0, probe.total_size);
-        }
-        let outcome = if use_multipart {
-            let total = probe.total_size.unwrap_or(0);
-            match download_multipart(
-                client,
-                url,
-                dest,
-                total,
-                connections,
-                progress.clone(),
-                index,
-            )
-            .await
-            {
-                Ok(()) => Ok(()),
-                Err(AttemptError::FallbackToSingle) => {
-                    use_multipart = false;
-                    continue;
-                }
-                Err(error) => Err(error),
-            }
-        } else {
-            download_single(
-                client,
-                url,
-                dest,
-                probe.total_size,
-                progress.as_deref(),
-                index,
-            )
-            .await
-        };
-
-        match outcome {
-            Ok(()) => return Ok(()),
-            Err(AttemptError::FallbackToSingle) => {
-                use_multipart = false;
-                continue;
-            }
-            Err(AttemptError::Fatal(message)) => return Err(Error::Download(message)),
-            Err(AttemptError::Retryable(message)) => {
-                last_error = Some(message);
-                if attempt < MAX_RETRIES {
-                    tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
-                }
-            }
-        }
-    }
-
-    Err(Error::Download(format!(
-        "达到最大重试次数: {}",
-        last_error.unwrap_or_default()
-    )))
-}
-
-#[derive(Debug, Clone, Copy)]
-struct RangeProbe {
-    supports_range: bool,
-    total_size: Option<u64>,
-}
-
-async fn probe(client: &Client, url: &Url, connections: usize) -> RangeProbe {
-    let mut total_size = None;
-    if let Ok(response) = client
-        .head(url.as_str())
-        .header(ACCEPT_ENCODING, "identity")
-        .send()
-        .await
-        && response.status().is_success()
-    {
-        total_size = content_length(&response);
-    }
-
-    if connections <= 1 {
-        return RangeProbe {
-            supports_range: false,
-            total_size,
-        };
-    }
-    if total_size.is_some_and(|size| size < MIN_SPLIT_SIZE) {
-        return RangeProbe {
-            supports_range: false,
-            total_size,
-        };
-    }
-
-    match client
-        .get(url.as_str())
-        .header(ACCEPT_ENCODING, "identity")
-        .header(RANGE, "bytes=0-0")
-        .send()
-        .await
-    {
-        Ok(response) if response.status() == StatusCode::PARTIAL_CONTENT => {
-            if has_non_identity_encoding(&response) {
-                return RangeProbe {
-                    supports_range: false,
-                    total_size,
-                };
-            }
-            if let Some((Some(start), Some(end), Some(total))) =
-                parse_content_range(header_str(&response, CONTENT_RANGE).unwrap_or_default())
-                && start == 0
-                && end == 0
-                && total > 0
-            {
-                return RangeProbe {
-                    supports_range: true,
-                    total_size: Some(total),
-                };
-            }
-        }
-        Ok(response) if response.status() == StatusCode::OK => {
-            return RangeProbe {
-                supports_range: false,
-                total_size: content_length(&response).or(total_size),
-            };
-        }
-        Ok(response) if response.status() == StatusCode::RANGE_NOT_SATISFIABLE => {
-            if let Some((_, _, Some(total))) =
-                parse_content_range(header_str(&response, CONTENT_RANGE).unwrap_or_default())
-            {
-                return RangeProbe {
-                    supports_range: false,
-                    total_size: Some(total),
-                };
-            }
-        }
-        _ => {}
-    }
-
-    RangeProbe {
-        supports_range: false,
-        total_size,
-    }
-}
-
-async fn download_single(
-    client: &Client,
-    url: &Url,
-    dest: &Path,
-    total_hint: Option<u64>,
-    progress: Option<&dyn Progress>,
-    index: usize,
-) -> std::result::Result<(), AttemptError> {
-    let response = client
-        .get(url.as_str())
-        .header(ACCEPT_ENCODING, "identity")
-        .send()
-        .await
-        .map_err(network_attempt)?;
-    if !response.status().is_success() {
-        return Err(classify_status(response.status()));
-    }
-
-    let identity_encoding = !has_non_identity_encoding(&response);
-    let expected = if identity_encoding {
-        content_length(&response)
-    } else {
-        None
-    };
-    let total = expected.or(total_hint);
-    let temp = temp_file_path(dest);
-    let mut file = fs::File::create(&temp)
-        .await
-        .map_err(|e| AttemptError::Fatal(format!("无法创建临时文件: {e}")))?;
-
-    if let Err(error) = stream_to_file(response, &mut file, total, progress, index).await {
-        drop(file);
-        let _ = fs::remove_file(&temp).await;
-        return Err(error);
-    }
-
-    let written = file
-        .metadata()
-        .await
-        .map_err(|e| AttemptError::Fatal(format!("无法读取临时文件信息: {e}")))?
-        .len();
-    if let Some(expected) = expected
-        && written != expected
-    {
-        drop(file);
-        let _ = fs::remove_file(&temp).await;
-        return Err(AttemptError::Retryable(format!(
-            "下载不完整: 期望 {expected} 字节，实际 {written} 字节"
-        )));
-    }
-    if let Err(error) = file.flush().await {
-        drop(file);
-        let _ = fs::remove_file(&temp).await;
-        return Err(AttemptError::Fatal(format!("写入文件失败: {error}")));
-    }
-    drop(file);
-
-    if let Err(error) = fs::rename(&temp, dest).await {
-        let _ = fs::remove_file(&temp).await;
-        return Err(AttemptError::Fatal(format!("保存文件失败: {error}")));
-    }
-    Ok(())
-}
-
-async fn stream_to_file(
-    mut response: Response,
-    file: &mut fs::File,
-    total: Option<u64>,
-    progress: Option<&dyn Progress>,
-    index: usize,
-) -> std::result::Result<(), AttemptError> {
-    let mut downloaded = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(network_attempt)? {
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| AttemptError::Fatal(format!("写入文件失败: {e}")))?;
-        downloaded += chunk.len() as u64;
-        if let Some(progress) = progress {
-            progress.on_bytes(index, downloaded, total);
-        }
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone)]
-struct Part {
-    index: usize,
-    start: u64,
-    end: u64,
-    path: PathBuf,
-}
-
-impl Part {
-    fn size(&self) -> u64 {
-        self.end - self.start + 1
-    }
-}
-
-async fn download_multipart(
-    client: &Client,
-    url: &Url,
-    dest: &Path,
-    total_size: u64,
-    connections: usize,
-    progress: Option<Arc<dyn Progress>>,
-    index: usize,
-) -> std::result::Result<(), AttemptError> {
-    let temp_dir = temp_dir_path(dest);
-    fs::create_dir_all(&temp_dir)
-        .await
-        .map_err(|e| AttemptError::Fatal(format!("无法创建临时目录: {e}")))?;
-    let result = download_multipart_inner(
-        client,
-        url,
-        dest,
-        total_size,
-        connections,
-        progress,
-        index,
-        &temp_dir,
-    )
-    .await;
-    let _ = fs::remove_dir_all(&temp_dir).await;
-    result
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn download_multipart_inner(
-    client: &Client,
-    url: &Url,
-    dest: &Path,
-    total_size: u64,
-    connections: usize,
-    progress: Option<Arc<dyn Progress>>,
-    index: usize,
-    temp_dir: &Path,
-) -> std::result::Result<(), AttemptError> {
-    let parts: Vec<Part> = part_ranges(total_size, connections)
-        .into_iter()
-        .map(|(part_index, start, end)| Part {
-            index: part_index,
-            start,
-            end,
-            path: temp_dir.join(format!("part-{part_index:06}")),
-        })
-        .collect();
-
-    let state = Arc::new(Mutex::new(vec![0u64; parts.len()]));
-    let mut set = JoinSet::new();
-    for part in parts.clone() {
-        let task_client = client.clone();
-        let task_url = url.clone();
-        let task_state = Arc::clone(&state);
-        let task_progress = progress.clone();
-        set.spawn(async move {
-            download_part(
-                &task_client,
-                &task_url,
-                &part,
-                total_size,
-                task_state,
-                task_progress,
-                index,
-            )
-            .await
+        files.push(DownloadedFile {
+            path,
+            kind: m.kind,
+            width: m.width,
+            height: m.height,
+            duration: m.duration,
+            video_path,
         });
     }
-
-    let mut failure = None;
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                failure = Some(error);
-                set.abort_all();
-            }
-            Err(error) => {
-                failure = Some(AttemptError::Retryable(format!("分片任务异常: {error}")));
-                set.abort_all();
-            }
-        }
-        if failure.is_some() {
-            while set.join_next().await.is_some() {}
-            break;
-        }
-    }
-    if let Some(error) = failure {
-        return Err(error);
-    }
-
-    let complete_path = temp_dir.join("complete.tmp");
-    {
-        let mut complete = fs::File::create(&complete_path)
-            .await
-            .map_err(|e| AttemptError::Fatal(format!("无法创建合并文件: {e}")))?;
-        for part in &parts {
-            let metadata = fs::metadata(&part.path)
-                .await
-                .map_err(|e| AttemptError::Fatal(format!("分片文件缺失: {e}")))?;
-            if metadata.len() != part.size() {
-                return Err(AttemptError::Retryable(format!(
-                    "分片文件不完整: 期望 {} 字节，实际 {} 字节",
-                    part.size(),
-                    metadata.len()
-                )));
-            }
-            let mut reader = fs::File::open(&part.path)
-                .await
-                .map_err(|e| AttemptError::Fatal(format!("无法打开分片文件: {e}")))?;
-            tokio::io::copy(&mut reader, &mut complete)
-                .await
-                .map_err(|e| AttemptError::Fatal(format!("合并分片文件失败: {e}")))?;
-        }
-        complete
-            .flush()
-            .await
-            .map_err(|e| AttemptError::Fatal(format!("写入合并文件失败: {e}")))?;
-        let actual = complete
-            .metadata()
-            .await
-            .map_err(|e| AttemptError::Fatal(format!("无法读取合并文件信息: {e}")))?
-            .len();
-        if actual != total_size {
-            return Err(AttemptError::Retryable(format!(
-                "合并后文件大小不匹配: 期望 {total_size} 字节，实际 {actual} 字节"
-            )));
-        }
-    }
-
-    fs::rename(&complete_path, dest)
-        .await
-        .map_err(|e| AttemptError::Fatal(format!("保存文件失败: {e}")))?;
-    Ok(())
+    (tasks, files, merges)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn download_part(
-    client: &Client,
+async fn download_url(
+    c: &Client,
     url: &Url,
-    part: &Part,
-    total_size: u64,
-    state: Arc<Mutex<Vec<u64>>>,
-    progress: Option<Arc<dyn Progress>>,
-    index: usize,
-) -> std::result::Result<(), AttemptError> {
-    for attempt in 0..=MAX_RETRIES {
-        update_part_progress(
-            &state,
-            part.index,
-            0,
-            progress.as_deref(),
-            index,
-            total_size,
-        );
-        let _ = fs::remove_file(&part.path).await;
-
-        let outcome: std::result::Result<(), AttemptError> = async {
-            let mut response = client
-                .get(url.as_str())
-                .header(ACCEPT_ENCODING, "identity")
-                .header(RANGE, format!("bytes={}-{}", part.start, part.end))
-                .send()
-                .await
-                .map_err(network_attempt)?;
-            let status = response.status();
-            if status == StatusCode::OK {
-                return Err(AttemptError::FallbackToSingle);
-            }
-            if status != StatusCode::PARTIAL_CONTENT {
-                return Err(classify_status(status));
-            }
-            if has_non_identity_encoding(&response) {
-                return Err(AttemptError::FallbackToSingle);
-            }
-            let range =
-                parse_content_range(header_str(&response, CONTENT_RANGE).unwrap_or_default())
-                    .ok_or_else(|| AttemptError::Retryable("分片响应缺少 Content-Range".into()))?;
-            match range {
-                (Some(start), Some(end), Some(total))
-                    if start == part.start && end == part.end && total == total_size => {}
-                _ => return Err(AttemptError::Retryable("分片范围不匹配".into())),
-            }
-
-            let mut file = fs::File::create(&part.path)
-                .await
-                .map_err(|e| AttemptError::Fatal(format!("无法创建分片文件: {e}")))?;
-            let mut received = 0u64;
-            while let Some(chunk) = response.chunk().await.map_err(network_attempt)? {
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| AttemptError::Fatal(format!("写入分片失败: {e}")))?;
-                received += chunk.len() as u64;
-                update_part_progress(
-                    &state,
-                    part.index,
-                    received,
-                    progress.as_deref(),
-                    index,
-                    total_size,
-                );
-            }
-            file.flush()
-                .await
-                .map_err(|e| AttemptError::Fatal(format!("写入分片失败: {e}")))?;
-            if received != part.size() {
-                return Err(AttemptError::Retryable(format!(
-                    "分片大小不匹配: 期望 {} 字节，实际 {received} 字节",
-                    part.size()
-                )));
-            }
-            Ok(())
-        }
-        .await;
-
-        match outcome {
+    dest: &Path,
+    conns: usize,
+    prog: Option<Arc<dyn Progress>>,
+    idx: usize,
+) -> Result<()> {
+    let (mut range, mut last) = (conns > 1, None);
+    for att in 0..=MAX_RETRIES {
+        match attempt(c, url, dest, conns, range, prog.clone(), idx).await {
             Ok(()) => return Ok(()),
-            Err(AttemptError::FallbackToSingle) => return Err(AttemptError::FallbackToSingle),
-            Err(AttemptError::Fatal(message)) => return Err(AttemptError::Fatal(message)),
-            Err(AttemptError::Retryable(message)) => {
-                let _ = fs::remove_file(&part.path).await;
-                if attempt < MAX_RETRIES {
-                    tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
-                } else {
-                    return Err(AttemptError::Retryable(message));
+            Err(Fail::Single) => range = false,
+            Err(Fail::Fatal(m)) => return Err(Error::Download(m)),
+            Err(Fail::Retry(m)) => {
+                last = Some(m);
+                if att < MAX_RETRIES {
+                    tokio::time::sleep(Duration::from_secs(1 << att)).await;
                 }
             }
         }
     }
-    Err(AttemptError::Retryable("分片下载失败".into()))
+    Err(Error::Download(format!(
+        "达到最大重试次数: {}",
+        last.unwrap_or_default()
+    )))
 }
 
-fn update_part_progress(
-    state: &Arc<Mutex<Vec<u64>>>,
-    part_index: usize,
-    received: u64,
-    progress: Option<&dyn Progress>,
-    file_index: usize,
-    total: u64,
-) {
-    let downloaded = {
-        let Ok(mut guard) = state.lock() else {
-            return;
-        };
-        if let Some(slot) = guard.get_mut(part_index) {
-            *slot = received;
+async fn attempt(
+    c: &Client,
+    url: &Url,
+    dest: &Path,
+    conns: usize,
+    range: bool,
+    prog: Option<Arc<dyn Progress>>,
+    idx: usize,
+) -> ARes {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut req = c.get(url.as_str()).header("accept-encoding", "identity");
+    if range {
+        req = req.header("range", format!("bytes=0-{}", MIN_SPLIT_SIZE - 1));
+    }
+    let resp = req.send().await.map_err(net_err)?;
+    let (split, exp) = classify_first(&resp, range)?;
+    if let Some(p) = &prog {
+        p.on_bytes(idx, 0, exp);
+    }
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("download");
+    let temp = dest.with_file_name(format!(
+        ".{name}.{}.{}.part",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if split.is_none() && exp.is_some_and(|n| n <= WRITE_BUF as u64) {
+        let data = resp.bytes().await.map_err(net_err)?;
+        let (got, e) = (data.len() as u64, exp.unwrap());
+        if got != e {
+            return Err(Fail::Retry(format!(
+                "下载不完整: 期望 {e} 字节，实际 {got} 字节"
+            )));
         }
-        guard.iter().sum::<u64>()
+        if let Some(p) = &prog {
+            p.on_bytes(idx, got, exp);
+        }
+        let d = dest.to_path_buf();
+        return run_io("保存文件失败", move || {
+            StdFile::create(&temp)?.write_all(&data)?;
+            std::fs::rename(&temp, &d).inspect_err(|_| {
+                let _ = std::fs::remove_file(&temp);
+            })
+        })
+        .await;
+    }
+    let (prealloc, t2) = (split.map(|(_, t)| t), temp.clone());
+    let file = run_io("无法创建临时文件", move || {
+        let f = StdFile::create(&t2)?;
+        if let Some(len) = prealloc {
+            f.set_len(len)?;
+        }
+        Ok(Arc::new(f))
+    })
+    .await?;
+    let ranges = split.map_or_else(Vec::new, |(fe, tot)| remaining_ranges(fe + 1, tot, conns));
+    let job = Arc::new(Job {
+        client: c.clone(),
+        url: url.clone(),
+        file,
+        total: exp,
+        dl: AtomicU64::new(0),
+        ranges,
+        next: AtomicUsize::new(0),
+        prog,
+        idx,
+    });
+    let res = if let Some((fe, tot)) = split {
+        let mut set = JoinSet::new();
+        let j0 = Arc::clone(&job);
+        set.spawn(async move {
+            let mut got = 0;
+            j0.stream_at(resp, 0, &mut got).await?;
+            if got != fe + 1 {
+                return Err(Fail::Retry(format!(
+                    "分片大小不匹配: 期望 {} 字节，实际 {got} 字节",
+                    fe + 1
+                )));
+            }
+            j0.drain().await
+        });
+        for _ in 0..conns.saturating_sub(1).min(job.ranges.len()) {
+            let j = Arc::clone(&job);
+            set.spawn(async move { j.drain().await });
+        }
+        join_all(&mut set, |e| Fail::Retry(format!("分片任务异常: {e}"))).await?;
+        let got = job.dl.load(Ordering::Relaxed);
+        (got == tot)
+            .then_some(())
+            .ok_or_else(|| Fail::Retry(format!("文件大小不匹配: 期望 {tot} 字节，实际 {got} 字节")))
+    } else {
+        let mut got = 0;
+        job.stream_at(resp, 0, &mut got).await?;
+        match exp {
+            Some(e) if got != e => Err(Fail::Retry(format!(
+                "下载不完整: 期望 {e} 字节，实际 {got} 字节"
+            ))),
+            _ => Ok(()),
+        }
     };
-    if let Some(progress) = progress {
-        progress.on_bytes(file_index, downloaded, Some(total));
+    drop(job);
+    if res.is_err() {
+        let _ = fs::remove_file(&temp).await;
+        return res;
     }
-}
-
-fn network_attempt(error: reqwest::Error) -> AttemptError {
-    if error.is_timeout() {
-        AttemptError::Retryable("网络超时".into())
-    } else {
-        AttemptError::Retryable(format!("网络错误: {}", error.without_url()))
-    }
-}
-
-fn classify_status(status: StatusCode) -> AttemptError {
-    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-        AttemptError::Retryable(format!("HTTP {}", status.as_u16()))
-    } else {
-        AttemptError::Fatal(format!("HTTP {}", status.as_u16()))
-    }
-}
-
-fn header_str(response: &Response, name: reqwest::header::HeaderName) -> Option<&str> {
-    response
-        .headers()
-        .get(name)
-        .and_then(|value| value.to_str().ok())
-}
-
-fn content_length(response: &Response) -> Option<u64> {
-    header_str(response, CONTENT_LENGTH).and_then(|value| value.trim().parse().ok())
-}
-
-fn has_non_identity_encoding(response: &Response) -> bool {
-    header_str(response, CONTENT_ENCODING).is_some_and(|value| {
-        let value = value.trim().to_ascii_lowercase();
-        !value.is_empty() && value != "identity"
+    fs::rename(&temp, dest).await.map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        Fail::Fatal(format!("保存文件失败: {e}"))
     })
 }
 
-fn temp_file_path(dest: &Path) -> PathBuf {
-    let file_name = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("download");
-    dest.with_file_name(format!(".{file_name}.{}.part", Uuid::new_v4().simple()))
-}
-
-fn temp_dir_path(dest: &Path) -> PathBuf {
-    let file_name = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("download");
-    dest.with_file_name(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()))
-}
-
-fn extension_for_url(raw: &str, default: &str) -> String {
-    let Ok(url) = Url::parse(raw) else {
-        return default.to_owned();
+fn classify_first(r: &Response, range: bool) -> ARes<FirstPlan> {
+    let len = || {
+        (!non_identity(r))
+            .then(|| hdr(r, CONTENT_LENGTH)?.trim().parse().ok())
+            .flatten()
     };
-    let ext = Path::new(url.path())
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase());
-    if let Some(ext) = ext
-        && matches!(
-            ext.as_str(),
-            "jpg"
-                | "jpeg"
-                | "png"
-                | "webp"
-                | "gif"
-                | "mp4"
-                | "mov"
-                | "webm"
-                | "m4v"
-                | "m4a"
-                | "mp3"
-                | "aac"
-                | "ogg"
-                | "wav"
-                | "flac"
-        )
-    {
-        return ext;
+    if !range {
+        return if r.status().is_success() {
+            Ok((None, len()))
+        } else {
+            Err(status_err(r.status()))
+        };
     }
-    default.to_owned()
-}
-
-fn parse_content_range(header: &str) -> Option<(Option<u64>, Option<u64>, Option<u64>)> {
-    static RANGE_RE: OnceLock<Regex> = OnceLock::new();
-    let re = RANGE_RE.get_or_init(|| {
-        Regex::new(r"(?i)^bytes\s+(?:(\d+)-(\d+)|(\*))/(\d+|\*)$")
-            .expect("constant Content-Range regex must compile")
-    });
-    let caps = re.captures(header.trim())?;
-    let start = caps.get(1).and_then(|m| m.as_str().parse().ok());
-    let end = caps.get(2).and_then(|m| m.as_str().parse().ok());
-    let total = match caps.get(4)?.as_str() {
-        "*" => None,
-        value => Some(value.parse().ok()?),
-    };
-    Some((start, end, total))
-}
-
-fn part_ranges(total_size: u64, connections: usize) -> Vec<(usize, u64, u64)> {
-    let max_parts = total_size.div_ceil(MIN_SPLIT_SIZE).max(1) as usize;
-    let part_count = connections.max(1).min(max_parts);
-    let part_size = total_size.div_ceil(part_count as u64);
-    let mut parts = Vec::with_capacity(part_count);
-    for index in 0..part_count {
-        let start = index as u64 * part_size;
-        if start >= total_size {
-            break;
+    match r.status() {
+        StatusCode::OK => Ok((None, len())),
+        StatusCode::PARTIAL_CONTENT if !non_identity(r) => {
+            match parse_content_range(hdr(r, CONTENT_RANGE).unwrap_or("")) {
+                Some((Some(0), Some(e), Some(t))) if t > 0 && e < t => {
+                    Ok(((e + 1 < t).then_some((e, t)), Some(t)))
+                }
+                _ => Err(Fail::Single),
+            }
         }
-        let end = (start + part_size - 1).min(total_size - 1);
-        parts.push((index, start, end));
+        StatusCode::RANGE_NOT_SATISFIABLE | StatusCode::PARTIAL_CONTENT => Err(Fail::Single),
+        s => Err(status_err(s)),
     }
-    parts
+}
+
+async fn join_all<E: 'static>(
+    set: &mut JoinSet<std::result::Result<(), E>>,
+    on_err: impl Fn(tokio::task::JoinError) -> E,
+) -> std::result::Result<(), E> {
+    while let Some(res) = set.join_next().await {
+        let err = match res {
+            Ok(Ok(())) => continue,
+            Ok(Err(e)) => e,
+            Err(e) => on_err(e),
+        };
+        set.abort_all();
+        while set.join_next().await.is_some() {}
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn merge_av(v: &Path, a: &Path, out: &Path) -> Result<()> {
+    let mut cmd = tokio::process::Command::new("ffmpeg");
+    let st = cmd
+        .args(["-y", "-v", "error", "-i"])
+        .arg(v)
+        .arg("-i")
+        .arg(a)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(out)
+        .status()
+        .await
+        .map_err(|e| Error::Download(format!("启动 ffmpeg 失败: {e}")))?;
+    st.success()
+        .then_some(())
+        .ok_or_else(|| Error::Download(format!("ffmpeg 合并音视频失败 (exit {st})")))
+}
+
+async fn run_io<T: Send + 'static>(
+    msg: &'static str,
+    f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> ARes<T> {
+    let map = |e: &dyn std::fmt::Display| Fail::Fatal(format!("{msg}: {e}"));
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| map(&e))?
+        .map_err(|e| map(&e))
+}
+
+#[cfg(unix)]
+fn write_all_at(file: &StdFile, data: &[u8], off: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, data, off)
+}
+#[cfg(windows)]
+fn write_all_at(file: &StdFile, mut data: &[u8], mut off: u64) -> std::io::Result<()> {
+    while !data.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_write(file, data, off)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "write zero",
+            ));
+        }
+        (data, off) = (&data[n..], off + n as u64);
+    }
+    Ok(())
+}
+
+fn remaining_ranges(start: u64, total: u64, conns: usize) -> Vec<(u64, u64)> {
+    if start >= total {
+        return Vec::new();
+    }
+    let rem = total - start;
+    let chunks = (conns * 2)
+        .saturating_sub(1)
+        .max(1)
+        .min(rem.div_ceil(MIN_SPLIT_SIZE).max(1) as usize);
+    let step = rem.div_ceil(chunks as u64);
+    let (mut out, mut pos) = (Vec::with_capacity(chunks), start);
+    while pos < total {
+        let end = (pos + step - 1).min(total - 1);
+        out.push((pos, end));
+        pos = end + 1;
+    }
+    out
+}
+
+fn net_err(e: reqwest::Error) -> Fail {
+    Fail::Retry(if e.is_timeout() {
+        "网络超时".into()
+    } else {
+        format!("网络错误: {}", e.without_url())
+    })
+}
+fn status_err(s: StatusCode) -> Fail {
+    let m = format!("HTTP {}", s.as_u16());
+    if s == StatusCode::TOO_MANY_REQUESTS || s.is_server_error() {
+        Fail::Retry(m)
+    } else {
+        Fail::Fatal(m)
+    }
+}
+fn hdr(r: &Response, name: reqwest::header::HeaderName) -> Option<&str> {
+    r.headers().get(name)?.to_str().ok()
+}
+fn non_identity(r: &Response) -> bool {
+    hdr(r, CONTENT_ENCODING)
+        .is_some_and(|v| !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("identity"))
+}
+fn ext_for(raw: &str, def: &str) -> String {
+    Url::parse(raw)
+        .ok()
+        .and_then(|u| {
+            Path::new(u.path())
+                .extension()?
+                .to_str()
+                .map(str::to_ascii_lowercase)
+        })
+        .filter(|e| EXTS.split_ascii_whitespace().any(|a| a == e))
+        .unwrap_or_else(|| def.to_owned())
+}
+fn parse_content_range(h: &str) -> Option<(Option<u64>, Option<u64>, Option<u64>)> {
+    let t = h.trim();
+    if t.len() < 6
+        || !t[..5].eq_ignore_ascii_case("bytes")
+        || !t.as_bytes()[5].is_ascii_whitespace()
+    {
+        return None;
+    }
+    let (r, tot) = t[6..].trim_start().split_once('/')?;
+    let (s, e) = if r == "*" {
+        (None, None)
+    } else {
+        let (a, b) = r.split_once('-')?;
+        (Some(a.parse().ok()?), Some(b.parse().ok()?))
+    };
+    Some((s, e, (tot != "*").then(|| tot.parse()).transpose().ok()?))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{Read, Write},
-        net::{SocketAddr, TcpListener},
-        sync::atomic::{AtomicBool, Ordering},
+    use super::*;
+    use crate::model::{MediaItem, PlatformId};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
     };
 
-    use super::*;
-    use crate::model::{PlatformId, PostKind};
-
-    struct TestServer {
-        addr: SocketAddr,
-        stop: Arc<AtomicBool>,
-    }
-
-    impl TestServer {
-        fn start(data: Vec<u8>, honor_range: bool) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
-            let addr = listener.local_addr().expect("test server address");
-            listener
-                .set_nonblocking(true)
-                .expect("nonblocking listener");
-            let stop = Arc::new(AtomicBool::new(false));
-            let data = Arc::new(data);
-            let stop_thread = Arc::clone(&stop);
-
-            std::thread::spawn(move || {
-                while !stop_thread.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let data = Arc::clone(&data);
-                            std::thread::spawn(move || {
-                                let _ = stream.set_nonblocking(false);
-                                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                                let mut buffer = [0u8; 4096];
-                                let count = stream.read(&mut buffer).unwrap_or(0);
-                                let request = String::from_utf8_lossy(&buffer[..count]);
-                                let mut lines = request.lines();
-                                let method = lines
-                                    .next()
-                                    .unwrap_or_default()
-                                    .split_whitespace()
-                                    .next()
-                                    .unwrap_or_default()
-                                    .to_owned();
-                                let mut range = None;
-                                for line in lines {
-                                    let Some((name, value)) = line.split_once(':') else {
-                                        continue;
-                                    };
-                                    if !name.eq_ignore_ascii_case("range") {
-                                        continue;
-                                    }
-                                    let Some(spec) = value.trim().strip_prefix("bytes=") else {
-                                        continue;
-                                    };
-                                    let Some((start, end)) = spec.split_once('-') else {
-                                        continue;
-                                    };
-                                    if let (Ok(start), Ok(end)) =
-                                        (start.parse::<usize>(), end.parse::<usize>())
-                                    {
-                                        range = Some((start, end));
-                                    }
-                                }
-
-                                let total = data.len();
-                                if method == "HEAD" {
-                                    let header = format!(
-                                        "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
-                                    );
-                                    let _ = stream.write_all(header.as_bytes());
-                                } else if honor_range && let Some((start, end)) = range {
-                                    let end = end.min(total.saturating_sub(1));
-                                    let body = &data[start..=end];
-                                    let header = format!(
-                                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{total}\r\nConnection: close\r\n\r\n",
-                                        body.len()
-                                    );
-                                    let _ = stream.write_all(header.as_bytes());
-                                    let _ = stream.write_all(body);
-                                } else {
-                                    let header = format!(
-                                        "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
-                                    );
-                                    let _ = stream.write_all(header.as_bytes());
-                                    let _ = stream.write_all(&data);
-                                }
-                            });
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(_) => break,
+    async fn check_dl(len: usize, honor_range: bool) {
+        let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (addr, pay) = (l.local_addr().unwrap(), Arc::new(data.clone()));
+        let srv = tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let d = Arc::clone(&pay);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
                     }
-                }
-            });
-
-            Self { addr, stop }
-        }
-    }
-
-    impl Drop for TestServer {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-    }
-
-    fn test_client() -> Client {
-        Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("test client")
-    }
-
-    #[tokio::test]
-    async fn downloads_small_file_single_stream() {
-        let data: Vec<u8> = (0..4096).map(|index| (index % 251) as u8).collect();
-        let server = TestServer::start(data.clone(), true);
-        let url = Url::parse(&format!("http://{}/small.bin", server.addr)).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("small.bin");
-
-        download_from_url(&test_client(), &url, &dest, 4, None, 0)
-            .await
-            .unwrap();
-
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let rng = req.lines().skip(1).find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        let (a, b) = k
+                            .eq_ignore_ascii_case("range")
+                            .then(|| v.trim().strip_prefix("bytes=")?.split_once('-'))
+                            .flatten()?;
+                        Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+                    });
+                    let (hdr, body) = if honor_range && let Some((a, b)) = rng {
+                        let b = b.min(d.len().saturating_sub(1));
+                        (
+                            format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                                b - a + 1,
+                                d.len()
+                            ),
+                            &d[a..=b],
+                        )
+                    } else {
+                        (
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                d.len()
+                            ),
+                            d.as_slice(),
+                        )
+                    };
+                    let _ = (s.write_all(hdr.as_bytes()).await, s.write_all(body).await);
+                });
+            }
+        });
+        let (dir, c) = (
+            tempfile::tempdir().unwrap(),
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        );
+        let dest = dir.path().join("out.bin");
+        download_url(
+            &c,
+            &Url::parse(&format!("http://{addr}/out.bin")).unwrap(),
+            &dest,
+            4,
+            None,
+            0,
+        )
+        .await
+        .unwrap();
+        srv.abort();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
     }
 
     #[tokio::test]
-    async fn downloads_large_file_with_multipart() {
-        let total = (MIN_SPLIT_SIZE + 1024 * 1024) as usize;
-        let data: Vec<u8> = (0..total).map(|index| (index % 251) as u8).collect();
-        let server = TestServer::start(data.clone(), true);
-        let url = Url::parse(&format!("http://{}/large.bin", server.addr)).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("large.bin");
-
-        download_from_url(&test_client(), &url, &dest, 4, None, 0)
-            .await
-            .unwrap();
-
-        assert_eq!(std::fs::read(&dest).unwrap(), data);
+    async fn downloads_and_merges() {
+        check_dl(4096, true).await;
+        check_dl((MIN_SPLIT_SIZE + 1024 * 1024) as usize, true).await;
+        check_dl(16384, false).await;
+        let d = tempfile::tempdir().unwrap();
+        let (v, a, o) = (
+            d.path().join("v.m4s"),
+            d.path().join("a.m4a"),
+            d.path().join("o.mp4"),
+        );
+        for (args, out) in [
+            (
+                "-y -v error -f lavfi -i testsrc=size=64x64:rate=10 -t 1 -c:v mpeg4 -an -f mp4",
+                &v,
+            ),
+            (
+                "-y -v error -f lavfi -i sine=frequency=440 -t 1 -c:a aac",
+                &a,
+            ),
+        ] {
+            assert!(
+                tokio::process::Command::new("ffmpeg")
+                    .args(args.split_whitespace())
+                    .arg(out)
+                    .status()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+        }
+        merge_av(&v, &a, &o).await.unwrap();
+        assert!(std::fs::metadata(&o).unwrap().len() > 1000);
     }
 
     #[test]
-    fn parses_content_range_forms() {
-        assert_eq!(
-            parse_content_range("bytes 0-0/12345"),
-            Some((Some(0), Some(0), Some(12345)))
+    fn helpers_and_plans() {
+        for (s, exp) in [
+            ("bytes 0-0/12345", Some((Some(0), Some(0), Some(12345)))),
+            ("bytes 100-199/*", Some((Some(100), Some(199), None))),
+            ("bytes */500", Some((None, None, Some(500)))),
+            ("garbage", None),
+        ] {
+            assert_eq!(parse_content_range(s), exp);
+        }
+        let (m, mb) = (MIN_SPLIT_SIZE, 1024 * 1024);
+        let p = remaining_ranges(m, 40 * mb, 4);
+        assert_eq!((p.len(), p[0], p[2].1), (3, (m, 20 * mb - 1), 40 * mb - 1));
+        assert_eq!(remaining_ranges(m, 15 * mb, 4), [(m, 15 * mb - 1)]);
+        assert!(remaining_ranges(m, m, 4).is_empty());
+        for (u, d, e) in [
+            ("https://wx1.sinaimg.cn/large/a.PNG", "jpg", "png"),
+            ("https://f.video.weibocdn.com/video.mp4", "jpg", "mp4"),
+            ("https://g.us.sinaimg.cn/gif.mp4", "gif", "mp4"),
+            ("https://f.video.weibocdn.com/noext", "mp4", "mp4"),
+        ] {
+            assert_eq!(ext_for(u, d), e);
+        }
+        let imgs = vec![
+            MediaItem::image("https://wx1.sinaimg.cn/large/a.jpg".into(), None, 10, 20),
+            MediaItem::image("https://wx1.sinaimg.cn/large/b.jpg".into(), None, 10, 20),
+        ];
+        let mut post = Post::build(
+            PlatformId::Weibo,
+            "RxXcJu4Fb".into(),
+            "".into(),
+            "".into(),
+            None,
+            imgs,
         );
+        post.title = "标题".into();
+        let (t, _, _) = plan_post(&post, Path::new("/tmp"));
         assert_eq!(
-            parse_content_range("bytes 100-199/*"),
-            Some((Some(100), Some(199), None))
+            (t.len(), t[0].1.as_str(), t[1].1.as_str()),
+            (2, "001_标题.jpg", "002_标题.jpg")
         );
-        assert_eq!(
-            parse_content_range("bytes */500"),
-            Some((None, None, Some(500)))
-        );
-        assert_eq!(parse_content_range("garbage"), None);
-    }
-
-    #[test]
-    fn splits_large_files() {
-        let total = 100 * 1024 * 1024;
-        let parts = part_ranges(total, 4);
-        assert_eq!(parts.len(), 4);
-        assert_eq!(parts[0], (0, 0, 25 * 1024 * 1024 - 1));
-        assert_eq!(parts[3].2, total - 1);
-
-        let parts = part_ranges(15 * 1024 * 1024, 4);
-        assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0].2 + 1, 15 * 1024 * 1024 / 2);
-
-        let parts = part_ranges(10 * 1024 * 1024, 4);
-        assert_eq!(parts.len(), 1);
-    }
-
-    #[test]
-    fn derives_extensions_from_urls() {
-        assert_eq!(
-            extension_for_url("https://wx1.sinaimg.cn/large/a.PNG", "jpg"),
-            "png"
-        );
-        assert_eq!(
-            extension_for_url("https://f.video.weibocdn.com/video.mp4", "jpg"),
-            "mp4"
-        );
-        assert_eq!(
-            extension_for_url("https://g.us.sinaimg.cn/gif.mp4", "gif"),
-            "mp4"
-        );
-        assert_eq!(
-            extension_for_url("https://f.video.weibocdn.com/noext", "mp4"),
-            "mp4"
-        );
-    }
-
-    #[test]
-    fn builds_numbered_tasks_for_multiple_media() {
-        let post = Post {
-            platform: PlatformId::Weibo,
-            id: "RxXcJu4Fb".into(),
-            kind: PostKind::Image,
-            title: "标题".into(),
-            content: String::new(),
-            raw_url: String::new(),
-            author: None,
-            media: vec![
-                crate::model::MediaItem::image(
-                    "https://wx1.sinaimg.cn/large/a.jpg".into(),
-                    None,
-                    10,
-                    20,
-                ),
-                crate::model::MediaItem::image(
-                    "https://wx1.sinaimg.cn/large/b.jpg".into(),
-                    None,
-                    10,
-                    20,
-                ),
-            ],
-        };
-        let tasks = build_tasks(&post);
-        assert_eq!(tasks.len(), 2);
-        assert_eq!(tasks[0].filename, "001_标题.jpg");
-        assert_eq!(tasks[1].filename, "002_标题.jpg");
-    }
-
-    #[test]
-    fn builds_dash_video_and_audio_tasks() {
-        let mut media = crate::model::MediaItem::video(
-            "https://upos-sz-estgoss.bilivideo.com/video.m4s".into(),
+        let mut mv = MediaItem::video(
+            "https://a.bilivideo.com/v.m4s".into(),
             None,
             3840,
             2160,
             Some(10.0),
             vec![],
         );
-        media.audio_url = Some("https://upos-sz-estgoss.bilivideo.com/audio.m4a".into());
-        media.audio_backup_urls = vec!["https://upos-sz-mirrorcos.bilivideo.com/audio.m4a".into()];
-        let post = Post {
-            platform: PlatformId::Bilibili,
-            id: "BV1R6NFzXE1H".into(),
-            kind: PostKind::Video,
-            title: "DASH 测试".into(),
-            content: String::new(),
-            raw_url: String::new(),
-            author: None,
-            media: vec![media],
-        };
-        let tasks = build_tasks(&post);
-        assert_eq!(tasks.len(), 2);
-        assert_eq!(tasks[0].role, TaskRole::Primary);
-        assert_eq!(tasks[0].filename, ".DASH-测试.video.m4s");
-        assert_eq!(tasks[0].final_filename.as_deref(), Some("DASH-测试.mp4"));
-        assert_eq!(tasks[1].role, TaskRole::DashAudio);
-        assert_eq!(tasks[1].filename, ".DASH-测试.audio.m4a");
-        assert_eq!(
-            tasks[1].url,
-            "https://upos-sz-estgoss.bilivideo.com/audio.m4a"
+        mv.audio_url = Some("https://a.bilivideo.com/a.m4a".into());
+        mv.audio_backup_urls = vec!["https://b.bilivideo.com/a.m4a".into()];
+        let mut dp = Post::build(
+            PlatformId::Bilibili,
+            "BV1R6NFzXE1H".into(),
+            "".into(),
+            "".into(),
+            None,
+            vec![mv],
         );
+        dp.title = "DASH 测试".into();
+        let (dt, df, dm) = plan_post(&dp, Path::new("/tmp"));
+        assert_eq!((dt.len(), dm.len()), (2, 1));
         assert_eq!(
-            tasks[1].backup_urls,
-            vec!["https://upos-sz-mirrorcos.bilivideo.com/audio.m4a".to_owned()]
+            (dt[0].1.as_str(), dt[1].1.as_str()),
+            (".DASH-测试.video.m4s", ".DASH-测试.audio.m4a")
         );
-    }
-
-    #[tokio::test]
-    async fn merges_audio_and_video_streams_with_ffmpeg() {
-        let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("video.m4s");
-        let audio = dir.path().join("audio.m4a");
-        let output = dir.path().join("output.mp4");
-
-        let status = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=64x64:rate=10",
-                "-t",
-                "1",
-                "-c:v",
-                "mpeg4",
-                "-an",
-                "-f",
-                "mp4",
-            ])
-            .arg(&video)
-            .status()
-            .await
-            .expect("ffmpeg should be installed");
-        assert!(status.success());
-
-        let status = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440",
-                "-t",
-                "1",
-                "-c:a",
-                "aac",
-            ])
-            .arg(&audio)
-            .status()
-            .await
-            .expect("ffmpeg should be installed");
-        assert!(status.success());
-
-        merge_av(&video, &audio, &output).await.unwrap();
-        assert!(output.exists());
-        assert!(std::fs::metadata(&output).unwrap().len() > 1000);
+        assert_eq!(df[0].path.to_str(), Some("/tmp/DASH-测试.mp4"));
+        assert_eq!(dt[1].2[1], "https://b.bilivideo.com/a.m4a");
     }
 }

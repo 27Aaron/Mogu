@@ -1,53 +1,36 @@
-use serde_json::Value;
+use crate::json::Json;
 
-/// Normalize Cookie input: supports a Cookie header string or a JSON object.
 pub fn normalize_cookie(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let without_prefix = if trimmed
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
-    {
-        trimmed[7..].trim()
-    } else {
-        trimmed
+    let t = raw.trim();
+    let body = match t.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("cookie:") => t[7..].trim(),
+        _ => t,
     };
-    if without_prefix.starts_with('{')
-        && without_prefix.ends_with('}')
-        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(without_prefix)
-    {
-        return map
-            .into_iter()
-            .map(|(key, value)| {
-                let value = match value {
-                    Value::String(text) => text,
-                    Value::Null => String::new(),
-                    other => other.to_string(),
-                };
-                format!("{}={}", key.trim(), value)
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    without_prefix.to_owned()
-}
-
-/// Extract a single cookie value by name from a Cookie header string.
-pub fn cookie_value(header: &str, name: &str) -> Option<String> {
-    for part in header.split(';') {
-        let part = part.trim();
-        if let Some((key, value)) = part.split_once('=')
-            && key.trim() == name
-        {
-            let value = value.trim();
-            if !value.is_empty() {
-                return Some(value.to_owned());
-            }
+    if let Some(obj) = Json::parse_object(body.as_bytes()) {
+        let mut pairs = Vec::new();
+        for (k, v) in obj.fields() {
+            let val = (!v.0.starts_with(b"null"))
+                .then(|| v.as_scalar_str())
+                .flatten();
+            pairs.push(format!("{}={}", k.trim(), val.as_deref().unwrap_or("")));
+        }
+        if !pairs.is_empty() || body == "{}" {
+            return pairs.join("; ");
         }
     }
-    None
+    body.to_owned()
+}
+
+pub fn cookie_value(header: &str, name: &str) -> Option<String> {
+    header.split(';').find_map(|p| {
+        let (k, v) = p.trim().split_once('=')?;
+        let v = v.trim();
+        (k.trim() == name && !v.is_empty()).then(|| v.to_owned())
+    })
+}
+
+pub(crate) fn normalized_opt(c: Option<&str>) -> Option<String> {
+    c.map(normalize_cookie).filter(|v| !v.is_empty())
 }
 
 #[cfg(test)]
@@ -55,16 +38,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_cookie_inputs() {
+    fn cookie_helpers() {
         assert_eq!(normalize_cookie(" a=1; b=2 "), "a=1; b=2");
         assert_eq!(normalize_cookie("Cookie: a=1"), "a=1");
         assert_eq!(normalize_cookie(r#"{"a":"1","b":2}"#), "a=1; b=2");
-    }
-
-    #[test]
-    fn extracts_named_cookie_value() {
-        let header = "guest_id=v1%3A123; ct0=abc123; auth_token=def456";
-        assert_eq!(cookie_value(header, "ct0").as_deref(), Some("abc123"));
-        assert_eq!(cookie_value(header, "missing"), None);
+        let h = "guest_id=v1%3A123; ct0=abc123; auth_token=def456";
+        assert_eq!(cookie_value(h, "ct0").as_deref(), Some("abc123"));
+        assert_eq!(cookie_value(h, "missing"), None);
     }
 }

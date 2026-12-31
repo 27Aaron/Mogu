@@ -1,8 +1,7 @@
-use std::fmt;
+use std::{collections::HashSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
-/// Supported platforms. Keep variants in alphabetical order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlatformId {
@@ -11,39 +10,23 @@ pub enum PlatformId {
     Twitter,
     Weibo,
 }
-
 impl PlatformId {
     pub const ALL: [Self; 4] = [Self::Bilibili, Self::Douyin, Self::Twitter, Self::Weibo];
-
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bilibili => "bilibili",
-            Self::Douyin => "douyin",
-            Self::Twitter => "twitter",
-            Self::Weibo => "weibo",
-        }
+        ["bilibili", "douyin", "twitter", "weibo"][self as usize]
     }
-
     pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Bilibili => "哔哩哔哩",
-            Self::Douyin => "抖音",
-            Self::Twitter => "推特",
-            Self::Weibo => "微博",
-        }
+        ["哔哩哔哩", "抖音", "推特", "微博"][self as usize]
     }
-
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "bilibili" => Some(Self::Bilibili),
-            "douyin" => Some(Self::Douyin),
-            "twitter" => Some(Self::Twitter),
-            "weibo" => Some(Self::Weibo),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|id| id.as_str().eq_ignore_ascii_case(raw.trim()))
     }
 }
-
 impl fmt::Display for PlatformId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -60,6 +43,11 @@ pub enum PostKind {
     Mixed,
     Music,
 }
+impl PostKind {
+    pub const fn as_str(self) -> &'static str {
+        ["text", "image", "video", "multimedia", "music"][self as usize]
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,21 +58,21 @@ pub enum MediaKind {
     LivePhoto,
     Audio,
 }
+impl MediaKind {
+    pub const fn as_str(self) -> &'static str {
+        ["image", "video", "gif", "live_photo", "audio"][self as usize]
+    }
+}
 
-/// A normalized media reference that can be downloaded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaItem {
     #[serde(rename = "type")]
     pub kind: MediaKind,
-    /// Primary URL. For live photos this is the still image.
     pub url: String,
-    /// Video URL for live photos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_url: Option<String>,
-    /// Optional separate audio stream (DASH) to merge with this video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_url: Option<String>,
-    /// Alternative audio stream URLs for DASH videos.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audio_backup_urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,15 +83,20 @@ pub struct MediaItem {
     pub height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
-    /// Alternative URLs for the same file, tried in order when the primary fails.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backup_urls: Vec<String>,
 }
 
 impl MediaItem {
-    pub fn image(url: String, thumb_url: Option<String>, width: u32, height: u32) -> Self {
+    fn base(
+        kind: MediaKind,
+        url: String,
+        thumb_url: Option<String>,
+        width: u32,
+        height: u32,
+    ) -> Self {
         Self {
-            kind: MediaKind::Image,
+            kind,
             url,
             video_url: None,
             audio_url: None,
@@ -115,87 +108,41 @@ impl MediaItem {
             backup_urls: Vec::new(),
         }
     }
-
+    pub fn image(u: String, th: Option<String>, w: u32, h: u32) -> Self {
+        Self::base(MediaKind::Image, u, th, w, h)
+    }
+    pub fn gif(u: String, th: Option<String>, w: u32, h: u32) -> Self {
+        Self::base(MediaKind::Gif, u, th, w, h)
+    }
     pub fn video(
-        url: String,
-        thumb_url: Option<String>,
-        width: u32,
-        height: u32,
-        duration: Option<f64>,
-        backup_urls: Vec<String>,
+        u: String,
+        th: Option<String>,
+        w: u32,
+        h: u32,
+        d: Option<f64>,
+        b: Vec<String>,
     ) -> Self {
         Self {
-            kind: MediaKind::Video,
-            url,
-            video_url: None,
-            audio_url: None,
-            audio_backup_urls: Vec::new(),
-            thumb_url,
-            width,
-            height,
-            duration,
-            backup_urls,
+            duration: d,
+            backup_urls: b,
+            ..Self::base(MediaKind::Video, u, th, w, h)
         }
     }
-
-    pub fn gif(url: String, thumb_url: Option<String>, width: u32, height: u32) -> Self {
+    pub fn live_photo(i: String, v: String, th: Option<String>, w: u32, h: u32) -> Self {
         Self {
-            kind: MediaKind::Gif,
-            url,
-            video_url: None,
-            audio_url: None,
-            audio_backup_urls: Vec::new(),
-            thumb_url,
-            width,
-            height,
-            duration: None,
-            backup_urls: Vec::new(),
+            video_url: Some(v),
+            ..Self::base(MediaKind::LivePhoto, i, th, w, h)
         }
     }
-
-    pub fn live_photo(
-        image_url: String,
-        video_url: String,
-        thumb_url: Option<String>,
-        width: u32,
-        height: u32,
-    ) -> Self {
+    pub fn audio(u: String, th: Option<String>, d: Option<f64>, b: Vec<String>) -> Self {
         Self {
-            kind: MediaKind::LivePhoto,
-            url: image_url,
-            video_url: Some(video_url),
-            audio_url: None,
-            audio_backup_urls: Vec::new(),
-            thumb_url,
-            width,
-            height,
-            duration: None,
-            backup_urls: Vec::new(),
-        }
-    }
-
-    pub fn audio(
-        url: String,
-        thumb_url: Option<String>,
-        duration: Option<f64>,
-        backup_urls: Vec<String>,
-    ) -> Self {
-        Self {
-            kind: MediaKind::Audio,
-            url,
-            video_url: None,
-            audio_url: None,
-            audio_backup_urls: Vec::new(),
-            thumb_url,
-            width: 0,
-            height: 0,
-            duration,
-            backup_urls,
+            duration: d,
+            backup_urls: b,
+            ..Self::base(MediaKind::Audio, u, th, 0, 0)
         }
     }
 }
 
-/// A resolved post ready for display, JSON output, or download.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Post {
     pub platform: PlatformId,
@@ -214,48 +161,82 @@ pub struct Post {
 }
 
 impl Post {
-    /// Filesystem-safe stem derived from the title or content.
+    pub(crate) fn build(
+        platform: PlatformId,
+        id: String,
+        content: String,
+        raw_url: String,
+        author: Option<String>,
+        media: Vec<MediaItem>,
+    ) -> Self {
+        let (kind, title) = (classify_media(&media), crate::url::first_line(&content));
+        Self {
+            platform,
+            id,
+            kind,
+            title,
+            content,
+            raw_url,
+            author,
+            media,
+        }
+    }
+
     pub fn name(&self) -> String {
-        let source = if !self.title.trim().is_empty() {
-            self.title.as_str()
+        let src = if !self.title.trim().is_empty() {
+            &self.title
         } else {
-            self.content.as_str()
+            &self.content
         };
-        slugify(source, 50).unwrap_or_else(|| format!("{}_{}", self.platform.as_str(), self.id))
+        slugify(src, 50).unwrap_or_else(|| format!("{}_{}", self.platform.as_str(), self.id))
     }
 }
 
-fn slugify(input: &str, max_chars: usize) -> Option<String> {
-    let mut out = String::new();
-    let mut count = 0usize;
-    let mut pending_separator = false;
+pub(crate) fn classify_media(m: &[MediaItem]) -> PostKind {
+    if m.is_empty() {
+        PostKind::Text
+    } else if m
+        .iter()
+        .all(|x| matches!(x.kind, MediaKind::Image | MediaKind::LivePhoto))
+    {
+        PostKind::Image
+    } else if m.iter().all(|x| x.kind == MediaKind::Video) {
+        PostKind::Video
+    } else {
+        PostKind::Mixed
+    }
+}
 
+pub(crate) fn dedupe_media(media: &mut Vec<MediaItem>) {
+    if media.len() > 1 {
+        let mut seen = HashSet::with_capacity(media.len());
+        media.retain(|m| seen.insert((m.url.clone(), m.video_url.clone())));
+    }
+}
+
+fn slugify(input: &str, max: usize) -> Option<String> {
+    let (mut out, mut n, mut sep) = (String::with_capacity(input.len().min(max * 3)), 0, false);
     for ch in input.chars() {
-        if count >= max_chars {
+        if n >= max {
             break;
         }
         if ch.is_alphanumeric() || ch == '_' {
-            if pending_separator && !out.is_empty() {
+            if sep && !out.is_empty() {
                 out.push('-');
-                count += 1;
-                if count >= max_chars {
+                n += 1;
+                if n >= max {
                     break;
                 }
             }
             out.push(ch);
-            count += 1;
-            pending_separator = false;
+            n += 1;
+            sep = false;
         } else if !out.is_empty() {
-            pending_separator = true;
+            sep = true;
         }
     }
-
-    let trimmed = out.trim_matches('-').trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
+    let t = out.trim_matches('-').trim();
+    (!t.is_empty()).then(|| t.to_owned())
 }
 
 #[cfg(test)]
@@ -263,24 +244,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slugify_keeps_unicode_and_collapses_separators() {
+    fn slugify_and_post_name() {
         assert_eq!(slugify("第一行 标题!!", 50).as_deref(), Some("第一行-标题"));
         assert_eq!(slugify("/..\\  ", 50), None);
         assert_eq!(slugify("abcdef", 3).as_deref(), Some("abc"));
-    }
-
-    #[test]
-    fn post_name_falls_back_to_platform_and_id() {
-        let post = Post {
-            platform: PlatformId::Weibo,
-            id: "ABC123".into(),
-            kind: PostKind::Text,
-            title: String::new(),
-            content: "!!!".into(),
-            raw_url: String::new(),
-            author: None,
-            media: Vec::new(),
-        };
-        assert_eq!(post.name(), "weibo_ABC123");
+        let p = Post::build(
+            PlatformId::Weibo,
+            "ABC123".into(),
+            "!!!".into(),
+            "".into(),
+            None,
+            vec![],
+        );
+        assert_eq!(p.name(), "weibo_ABC123");
     }
 }
