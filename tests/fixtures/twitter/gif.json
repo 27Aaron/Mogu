@@ -1,0 +1,43 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2139000000000000002",
+        "core": {
+          "user_results": {
+            "result": { "legacy": { "name": "NASA", "screen_name": "NASA" } }
+          }
+        },
+        "legacy": {
+          "full_text": "Animated NASA GIF https://t.co/gif1",
+          "extended_entities": {
+            "media": [
+              {
+                "type": "animated_gif",
+                "url": "https://t.co/gif1",
+                "media_url_https": "https://pbs.twimg.com/tweet_video_thumb/GifThumb.jpg",
+                "original_info": { "width": 480, "height": 270 },
+                "video_info": {
+                  "duration_millis": 0,
+                  "variants": [
+                    {
+                      "bitrate": 0,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/tweet_video/GifLow.mp4"
+                    },
+                    {
+                      "bitrate": 0,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/tweet_video/GifHigh.mp4"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

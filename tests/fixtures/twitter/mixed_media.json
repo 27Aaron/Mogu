@@ -1,0 +1,49 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2139000000000000003",
+        "core": {
+          "user_results": {
+            "result": { "legacy": { "name": "NASA", "screen_name": "NASA" } }
+          }
+        },
+        "legacy": {
+          "full_text": "Photos and video together https://t.co/p1 https://t.co/v1",
+          "extended_entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/p1",
+                "media_url_https": "https://pbs.twimg.com/media/MixedPhoto.jpg",
+                "original_info": { "width": 1200, "height": 900 }
+              },
+              {
+                "type": "video",
+                "url": "https://t.co/v1",
+                "media_url_https": "https://pbs.twimg.com/media/MixedVideoThumb.jpg",
+                "original_info": { "width": 640, "height": 360 },
+                "video_info": {
+                  "duration_millis": 12000,
+                  "variants": [
+                    {
+                      "bitrate": 500000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/mixed/low.mp4"
+                    },
+                    {
+                      "bitrate": 1500000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/mixed/high.mp4"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

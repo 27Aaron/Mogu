@@ -1,0 +1,23 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2139000000000000006",
+        "legacy": {
+          "full_text": "Unreviewed media host https://t.co/bad",
+          "extended_entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/bad",
+                "media_url_https": "https://evil.example.com/media/Bad.jpg",
+                "original_info": { "width": 100, "height": 100 }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

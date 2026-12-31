@@ -1,0 +1,31 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "TweetWithVisibilityResults",
+        "tweet": {
+          "__typename": "Tweet",
+          "rest_id": "2139000000000000005",
+          "core": {
+            "user_results": {
+              "result": { "legacy": { "name": "NASA", "screen_name": "NASA" } }
+            }
+          },
+          "legacy": {
+            "full_text": "Wrapped visibility result https://t.co/vis",
+            "extended_entities": {
+              "media": [
+                {
+                  "type": "photo",
+                  "url": "https://t.co/vis",
+                  "media_url_https": "https://pbs.twimg.com/media/Visible.jpg",
+                  "original_info": { "width": 640, "height": 480 }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

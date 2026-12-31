@@ -1,0 +1,59 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2139000000000000001",
+        "core": {
+          "user_results": {
+            "result": {
+              "legacy": { "name": "NASA", "screen_name": "NASA" }
+            }
+          }
+        },
+        "legacy": {
+          "full_text": "Long update truncated https://t.co/abc123",
+          "entities": {
+            "urls": [
+              {
+                "url": "https://t.co/abc123",
+                "expanded_url": "https://www.nasa.gov/news"
+              }
+            ]
+          },
+          "extended_entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/img1",
+                "media_url_https": "https://pbs.twimg.com/media/First.jpg",
+                "original_info": { "width": 1000, "height": 800 }
+              },
+              {
+                "type": "photo",
+                "url": "https://t.co/img2",
+                "media_url_https": "https://pbs.twimg.com/media/Second.jpg",
+                "original_info": { "width": 800, "height": 600 }
+              }
+            ]
+          }
+        },
+        "note_tweet": {
+          "note_tweet_results": {
+            "result": {
+              "text": "Long update title\n\nFull long tweet body https://t.co/abc123 https://t.co/img1 https://t.co/img2",
+              "entity_set": {
+                "urls": [
+                  {
+                    "url": "https://t.co/abc123",
+                    "expanded_url": "https://www.nasa.gov/news"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
