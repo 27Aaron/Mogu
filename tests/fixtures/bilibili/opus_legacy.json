@@ -1,0 +1,24 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "item": {
+      "id_str": "1283104301977174999",
+      "type": 1,
+      "modules": {
+        "module_author": { "name": "旧版作者" },
+        "module_dynamic": {
+          "desc": { "text": "转发文字内容" },
+          "major": {
+            "type": "MAJOR_TYPE_ARCHIVE",
+            "archive": {
+              "title": "旧版视频标题",
+              "desc": "旧版视频简介",
+              "cover": "http://i0.hdslb.com/bfs/archive/old-cover.jpg"
+            }
+          }
+        }
+      }
+    }
+  }
+}

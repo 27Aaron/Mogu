@@ -1,0 +1,64 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "item": {
+      "id_str": "1283104301977174032",
+      "type": 0,
+      "basic": { "title": "动态标题" },
+      "modules": [
+        {
+          "module_type": "MODULE_TYPE_TITLE",
+          "module_title": { "text": "图文标题" }
+        },
+        {
+          "module_type": "MODULE_TYPE_AUTHOR",
+          "module_author": { "name": "图文作者", "mid": 12345 }
+        },
+        {
+          "module_type": "MODULE_TYPE_CONTENT",
+          "module_content": {
+            "paragraphs": [
+              {
+                "para_type": 1,
+                "text": {
+                  "nodes": [
+                    { "type": "TEXT_NODE_TYPE_WORD", "word": { "words": "第一段" } },
+                    { "type": "TEXT_NODE_TYPE_WORD", "word": { "words": " 继续" } }
+                  ]
+                }
+              },
+              {
+                "para_type": 2,
+                "pic": {
+                  "pics": [
+                    {
+                      "url": "http://i0.hdslb.com/bfs/new_dyn/one.jpg",
+                      "width": 1000,
+                      "height": 1394,
+                      "live_url": ""
+                    },
+                    {
+                      "url": "https://i1.hdslb.com/bfs/new_dyn/two.jpg",
+                      "width": 800,
+                      "height": 600,
+                      "live_url": "https://upos-sz-mirrorhw.bilivideo.com/live.mp4"
+                    }
+                  ]
+                }
+              },
+              {
+                "para_type": 1,
+                "text": {
+                  "nodes": [
+                    { "type": "TEXT_NODE_TYPE_WORD", "word": { "words": "第二段" } }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

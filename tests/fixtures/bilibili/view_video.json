@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "View": {
+      "bvid": "BV1R6NFzXE1H",
+      "aid": 116203896969970,
+      "title": "测试视频标题",
+      "desc": "测试视频简介",
+      "pic": "http://i1.hdslb.com/bfs/archive/cover.jpg",
+      "owner": { "name": "测试UP主" },
+      "duration": 300,
+      "dimension": { "width": 1920, "height": 1080 },
+      "pages": [
+        { "page": 1, "cid": 111, "duration": 100, "dimension": { "width": 1920, "height": 1080 } },
+        { "page": 2, "cid": 222, "duration": 200, "dimension": { "width": 1280, "height": 720 } }
+      ]
+    }
+  }
+}

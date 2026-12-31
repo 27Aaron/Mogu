@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "quality": 64,
+    "format": "mp4720",
+    "durl": [
+      {
+        "order": 1,
+        "length": 200000,
+        "size": 46351368,
+        "url": "https://upos-sz-estgoss.bilivideo.com/video.mp4?auth=1",
+        "backup_url": [
+          "https://upos-sz-mirroralib.bilivideo.com/video.mp4?auth=1",
+          "https://evil.example.com/video.mp4"
+        ]
+      }
+    ]
+  }
+}

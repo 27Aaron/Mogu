@@ -1,3 +1,4 @@
+pub mod bilibili;
 pub mod douyin;
 pub mod twitter;
 pub mod weibo;
@@ -52,11 +53,12 @@ pub struct PlatformRegistry {
 
 impl PlatformRegistry {
     pub fn new() -> Self {
+        let bilibili: Arc<dyn Platform> = Arc::new(bilibili::BilibiliPlatform::new());
         let douyin: Arc<dyn Platform> = Arc::new(douyin::DouyinPlatform::new());
         let twitter: Arc<dyn Platform> = Arc::new(twitter::TwitterPlatform::new());
         let weibo: Arc<dyn Platform> = Arc::new(weibo::WeiboPlatform::new());
         Self {
-            platforms: vec![douyin, twitter, weibo],
+            platforms: vec![bilibili, douyin, twitter, weibo],
         }
     }
 
