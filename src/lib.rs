@@ -2,7 +2,6 @@
 
 pub mod auth;
 pub mod error;
-pub mod fallback;
 pub mod hub;
 pub mod i18n;
 pub mod media;
@@ -35,8 +34,7 @@ pub use auth::{
     QrLoginMode, QrPayload, QrPollStatus, assess_cookie_for_platform, cookie_value,
     platform_auth_spec, query_string_to_cookie_header, write_private_file,
 };
-pub use error::{Error, FallbackAttempt, Result};
-pub use fallback::{FallbackStage, is_definitive_error, run_fallback};
+pub use error::{Error, Result};
 pub use hub::{Mogu, MoguBuilder};
 pub use i18n::{Locale, current_locale, init_locale_from_env, set_locale, t, tf};
 pub use model::{

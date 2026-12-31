@@ -2,7 +2,7 @@ use std::{env, path::PathBuf, time::Duration};
 
 use mogu::{
     PlatformId,
-    media::{MediaDownloader, probe_media},
+    media::{MediaDownloader, looks_like_bmff},
     model::{MediaSource, MediaSourceKind, ResolvedPost},
     weixin_channels::{
         REVIEWED_WEIXIN_CHANNELS_MEDIA_HOSTS, WeixinChannelsResolver, download_identity,
@@ -79,7 +79,7 @@ async fn resolves_weixin_channels_sample() {
 }
 
 #[tokio::test]
-#[ignore = "downloads live Tencent media and requires YUANBAO_COOKIE plus ffprobe"]
+#[ignore = "downloads live Tencent media and requires YUANBAO_COOKIE"]
 async fn downloads_decrypts_and_probes_weixin_channels_sample() {
     let post = resolve_sample().await;
     let directory = TestDirectory::new();
@@ -96,12 +96,12 @@ async fn downloads_decrypts_and_probes_weixin_channels_sample() {
         .unwrap_or_else(|_| panic!("live Weixin Channels media download failed"));
 
     assert!(downloaded.bytes > 0, "downloaded media is empty");
-    let probe = probe_media(&downloaded.path)
+    let prefix = tokio::fs::read(&downloaded.path)
         .await
-        .unwrap_or_else(|_| panic!("live Weixin Channels media probe failed"));
+        .unwrap_or_else(|_| panic!("failed to read downloaded media"));
     assert!(
-        probe.width > 0 && probe.height > 0,
-        "invalid video dimensions"
+        looks_like_bmff(&prefix),
+        "downloaded media is not a decrypted MP4"
     );
 
     let path = downloaded.path.clone();

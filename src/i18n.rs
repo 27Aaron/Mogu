@@ -186,11 +186,6 @@ pub fn tf(key: &'static str, args: &[(&str, &str)]) -> String {
     format_template(t(key), args)
 }
 
-/// Translates `key` in a specific `locale` and interpolates `{name}` placeholders.
-pub fn tf_for(locale: Locale, key: &'static str, args: &[(&str, &str)]) -> String {
-    format_template(t_for(locale, key), args)
-}
-
 /// Performs single-pass `{name}` placeholder substitution so dynamic argument
 /// values containing `{...}` are never re-expanded.
 fn format_template(template: &str, args: &[(&str, &str)]) -> String {

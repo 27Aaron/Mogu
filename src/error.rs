@@ -1,34 +1,4 @@
-use std::{fmt, path::PathBuf};
-
-/// One failed resolution or download attempt in a fallback chain.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FallbackAttempt {
-    pub stage: String,
-    pub message: String,
-}
-
-impl FallbackAttempt {
-    pub fn new(stage: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            stage: stage.into(),
-            message: message.into(),
-        }
-    }
-}
-
-fn format_fallback_attempts(attempts: &[FallbackAttempt]) -> String {
-    let mut out = String::new();
-    for attempt in attempts {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str("  - ");
-        out.push_str(&attempt.stage);
-        out.push('：');
-        out.push_str(&attempt.message);
-    }
-    out
-}
+use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -71,9 +41,6 @@ pub enum Error {
     #[error("{}", crate::i18n::tf("err.external_tool_failed", &[("msg", .0)]))]
     ExternalToolFailed(String),
 
-    #[error("{}", crate::i18n::tf("err.fallback_exhausted", &[("attempts", &format_fallback_attempts(.0))]))]
-    FallbackExhausted(Vec<FallbackAttempt>),
-
     #[error("{}", crate::i18n::tf("err.invalid_media", &[("msg", .0)]))]
     InvalidMedia(String),
 
@@ -95,12 +62,6 @@ pub enum Error {
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
-}
-
-impl fmt::Display for FallbackAttempt {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}：{}", self.stage, self.message)
-    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

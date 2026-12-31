@@ -36,13 +36,6 @@ impl MoguBuilder {
         Ok(self)
     }
 
-    /// Registers Bilibili with a Cookie header.
-    pub fn bilibili_with_cookie(mut self, cookie: impl Into<String>) -> Result<Self> {
-        self.platforms
-            .push(Platform::Bilibili(BilibiliResolver::with_cookie(cookie)?));
-        Ok(self)
-    }
-
     pub fn douyin(mut self) -> Result<Self> {
         self.platforms
             .push(Platform::Douyin(DouyinResolver::new()?));
@@ -102,11 +95,6 @@ impl Mogu {
 
     pub fn extract_share_url(input: &str) -> Result<Url> {
         platforms::extract_share_url(input)
-    }
-
-    pub fn matching_platform_id(&self, input: &str) -> Result<crate::PlatformId> {
-        self.matching_platform(input)
-            .map(|(platform, _)| platform.platform_id())
     }
 
     pub fn canonical_url(&self, input: &str) -> Result<Url> {

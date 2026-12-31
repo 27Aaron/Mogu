@@ -675,33 +675,6 @@ impl ResolvedPost {
 
     /// Returns a best-effort plain-text view of [`Self::content`] with common
     /// Markdown image/link markers stripped.
-    pub fn plaintext_content(&self) -> Option<String> {
-        let raw = self.content.as_deref()?;
-        let mut out = String::with_capacity(raw.len());
-        for line in raw.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with("![") && trimmed.ends_with(')') {
-                continue;
-            }
-            let cleaned = trimmed
-                .trim_start_matches('#')
-                .trim_start_matches('>')
-                .trim();
-            if cleaned.is_empty() {
-                if !out.is_empty() && !out.ends_with("\n\n") {
-                    out.push('\n');
-                }
-                continue;
-            }
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(cleaned);
-        }
-        let result = out.trim().to_owned();
-        (!result.is_empty()).then_some(result)
-    }
-
     /// Iterates primary, fallback, then remaining media sources.
     pub fn media_sources(&self) -> impl Iterator<Item = &MediaSource> {
         self.media.iter().flat_map(MediaItem::iter_sources)

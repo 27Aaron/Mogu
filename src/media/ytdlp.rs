@@ -90,11 +90,6 @@ impl YtDlpConfig {
         self
     }
 
-    pub fn with_download_timeout(mut self, timeout: Duration) -> Self {
-        self.download_timeout = timeout;
-        self
-    }
-
     pub fn with_proxy(mut self, proxy: Option<Url>) -> Self {
         self.proxy = proxy;
         self
