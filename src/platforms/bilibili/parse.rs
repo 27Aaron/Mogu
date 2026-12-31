@@ -126,39 +126,96 @@ pub fn parse_view(payload: &[u8], requested_page: Option<u32>) -> Result<VideoMe
     })
 }
 
+struct DurlSelection {
+    urls: Vec<String>,
+    quality: i64,
+}
+
+struct DashSelection {
+    video_url: String,
+    video_backups: Vec<String>,
+    quality: u64,
+    audio_url: Option<String>,
+    audio_backups: Vec<String>,
+    width: u32,
+    height: u32,
+    duration: Option<f64>,
+}
+
 pub fn build_video_post(
     metadata: VideoMetadata,
-    play_payload: &[u8],
+    durl_payload: Option<&[u8]>,
+    dash_payload: Option<&[u8]>,
     raw_url: &str,
 ) -> Result<Post> {
-    let root: Value = serde_json::from_slice(play_payload).map_err(|_| Error::UpstreamChanged)?;
-    check_api_code(&root)?;
-    let durl = root
-        .get("data")
-        .and_then(|data| data.get("durl"))
-        .and_then(Value::as_array)
-        .and_then(|items| items.first())
-        .filter(|item| item.is_object())
-        .ok_or(Error::MediaUnavailable)?;
-
-    let base = base_url();
-    let mut urls = Vec::new();
-    if let Some(raw) = durl.get("url").and_then(Value::as_str) {
-        extend_media_candidates(&mut urls, raw, &base);
-    }
-    if let Some(backups) = durl.get("backup_url").and_then(Value::as_array) {
-        for raw in backups {
-            let Some(raw) = raw.as_str() else {
-                continue;
-            };
-            extend_media_candidates(&mut urls, raw, &base);
-        }
-    }
-    let Some(primary) = urls.first().cloned() else {
-        return Err(Error::MediaUnavailable);
+    let mut errors = Vec::new();
+    let durl = match durl_payload {
+        Some(payload) => match parse_durl_candidate(payload) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        None => None,
     };
-    let backups = urls.into_iter().skip(1).collect();
-    let duration = (metadata.duration > 0.0).then_some(metadata.duration);
+    let dash = match dash_payload {
+        Some(payload) => match parse_dash_candidate(payload) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        None => None,
+    };
+
+    let durl_height = durl
+        .as_ref()
+        .map(|value| quality_height(value.quality))
+        .unwrap_or(0);
+    let durl_quality = durl.as_ref().map(|value| value.quality).unwrap_or(0);
+    let dash_height = dash.as_ref().map(|value| value.height).unwrap_or(0);
+    let dash_quality = dash.as_ref().map(|value| value.quality).unwrap_or(0);
+    let dash_is_better = dash_height > durl_height
+        || (dash_height == durl_height && dash_quality as i64 > durl_quality);
+    let use_dash = dash.is_some() && (durl.is_none() || dash_is_better);
+
+    let media = if use_dash {
+        let dash = dash.ok_or(Error::UpstreamChanged)?;
+        let duration = dash
+            .duration
+            .filter(|value| *value > 0.0)
+            .or_else(|| (metadata.duration > 0.0).then_some(metadata.duration));
+        MediaItem {
+            kind: MediaKind::Video,
+            url: dash.video_url,
+            video_url: None,
+            audio_url: dash.audio_url,
+            audio_backup_urls: dash.audio_backups,
+            thumb_url: metadata.thumb_url.clone(),
+            width: dash.width,
+            height: dash.height,
+            duration,
+            backup_urls: dash.video_backups,
+        }
+    } else if let Some(durl) = durl {
+        let Some(primary) = durl.urls.first().cloned() else {
+            return Err(Error::MediaUnavailable);
+        };
+        let backups = durl.urls.into_iter().skip(1).collect();
+        let duration = (metadata.duration > 0.0).then_some(metadata.duration);
+        MediaItem::video(
+            primary,
+            metadata.thumb_url.clone(),
+            metadata.width,
+            metadata.height,
+            duration,
+            backups,
+        )
+    } else {
+        return Err(errors.into_iter().next().unwrap_or(Error::MediaUnavailable));
+    };
 
     Ok(Post {
         platform: PlatformId::Bilibili,
@@ -168,15 +225,186 @@ pub fn build_video_post(
         content: metadata.content,
         raw_url: raw_url.to_owned(),
         author: metadata.author,
-        media: vec![MediaItem::video(
-            primary,
-            metadata.thumb_url,
-            metadata.width,
-            metadata.height,
-            duration,
-            backups,
-        )],
+        media: vec![media],
     })
+}
+
+fn parse_durl_candidate(payload: &[u8]) -> Result<Option<DurlSelection>> {
+    let root: Value = serde_json::from_slice(payload).map_err(|_| Error::UpstreamChanged)?;
+    check_api_code(&root)?;
+    let data = root.get("data");
+    let Some(durl) = data
+        .and_then(|data| data.get("durl"))
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .filter(|item| item.is_object())
+    else {
+        return Ok(None);
+    };
+
+    let base = base_url();
+    let mut urls = Vec::new();
+    if let Some(raw) = durl.get("url").and_then(Value::as_str) {
+        extend_media_candidates(&mut urls, raw, &base);
+    }
+    if let Some(backups) = durl.get("backup_url").and_then(Value::as_array) {
+        for raw in backups {
+            if let Some(raw) = raw.as_str() {
+                extend_media_candidates(&mut urls, raw, &base);
+            }
+        }
+    }
+    if urls.is_empty() {
+        return Ok(None);
+    }
+    let quality = data
+        .and_then(|data| data.get("quality"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    Ok(Some(DurlSelection { urls, quality }))
+}
+
+fn parse_dash_candidate(payload: &[u8]) -> Result<Option<DashSelection>> {
+    let root: Value = serde_json::from_slice(payload).map_err(|_| Error::UpstreamChanged)?;
+    check_api_code(&root)?;
+    let Some(dash) = root
+        .get("data")
+        .and_then(|data| data.get("dash"))
+        .filter(|dash| dash.is_object())
+    else {
+        return Ok(None);
+    };
+    let base = base_url();
+
+    struct VideoChoice {
+        id: u64,
+        width: u32,
+        height: u32,
+        codec: u64,
+        bandwidth: u64,
+        urls: Vec<String>,
+    }
+    let mut videos = Vec::new();
+    if let Some(items) = dash.get("video").and_then(Value::as_array) {
+        for item in items {
+            let urls = dash_stream_urls(item, &base);
+            if urls.is_empty() {
+                continue;
+            }
+            videos.push(VideoChoice {
+                id: item.get("id").and_then(Value::as_u64).unwrap_or(0),
+                width: item
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64) as u32,
+                height: item
+                    .get("height")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64) as u32,
+                codec: item.get("codecid").and_then(Value::as_u64).unwrap_or(0),
+                bandwidth: item.get("bandwidth").and_then(Value::as_u64).unwrap_or(0),
+                urls,
+            });
+        }
+    }
+    let Some(video) = videos.into_iter().max_by_key(|video| {
+        (
+            video.id,
+            video.height,
+            video.width,
+            codec_preference(video.codec),
+            video.bandwidth,
+        )
+    }) else {
+        return Ok(None);
+    };
+
+    struct AudioChoice {
+        id: u64,
+        bandwidth: u64,
+        urls: Vec<String>,
+    }
+    let mut audios = Vec::new();
+    if let Some(items) = dash.get("audio").and_then(Value::as_array) {
+        for item in items {
+            let urls = dash_stream_urls(item, &base);
+            if urls.is_empty() {
+                continue;
+            }
+            audios.push(AudioChoice {
+                id: item.get("id").and_then(Value::as_u64).unwrap_or(0),
+                bandwidth: item.get("bandwidth").and_then(Value::as_u64).unwrap_or(0),
+                urls,
+            });
+        }
+    }
+    let best_audio = audios
+        .into_iter()
+        .max_by_key(|audio| (audio.bandwidth, audio.id));
+    let (audio_url, audio_backups) = if let Some(audio) = best_audio {
+        let mut urls = audio.urls;
+        let primary = urls.remove(0);
+        (Some(primary), urls)
+    } else {
+        (None, Vec::new())
+    };
+
+    let duration = dash.get("duration").and_then(number_as_f64);
+    let quality = video.id;
+    let mut video_urls = video.urls;
+    let video_url = video_urls.remove(0);
+    Ok(Some(DashSelection {
+        video_url,
+        video_backups: video_urls,
+        quality,
+        audio_url,
+        audio_backups,
+        width: video.width,
+        height: video.height,
+        duration,
+    }))
+}
+
+fn dash_stream_urls(item: &Value, base: &Url) -> Vec<String> {
+    let mut urls = Vec::new();
+    for key in ["baseUrl", "base_url"] {
+        if let Some(raw) = item.get(key).and_then(Value::as_str) {
+            extend_media_candidates(&mut urls, raw, base);
+        }
+    }
+    for key in ["backupUrl", "backup_url"] {
+        if let Some(list) = item.get(key).and_then(Value::as_array) {
+            for raw in list {
+                if let Some(raw) = raw.as_str() {
+                    extend_media_candidates(&mut urls, raw, base);
+                }
+            }
+        }
+    }
+    urls
+}
+
+fn codec_preference(codec: u64) -> u64 {
+    match codec {
+        7 => 3,
+        12 => 2,
+        13 => 1,
+        _ => 0,
+    }
+}
+
+fn quality_height(qn: i64) -> u32 {
+    match qn {
+        16 => 360,
+        32 => 480,
+        64 => 720,
+        80 | 112 | 116 => 1080,
+        120 | 125 | 126 => 2160,
+        127 => 4320,
+        _ => 0,
+    }
 }
 
 pub fn parse_opus(payload: &[u8], id: &str) -> Result<Post> {
@@ -437,6 +665,8 @@ fn image_media(
             kind: MediaKind::LivePhoto,
             url: url.to_string(),
             video_url: Some(live_url.to_string()),
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url: None,
             width,
             height,
@@ -448,6 +678,8 @@ fn image_media(
         kind: MediaKind::Image,
         url: url.to_string(),
         video_url: None,
+        audio_url: None,
+        audio_backup_urls: Vec::new(),
         thumb_url: None,
         width,
         height,

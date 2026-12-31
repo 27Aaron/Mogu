@@ -256,6 +256,8 @@ fn parse_media_item(item: &Value, base: &Url) -> Result<Option<MediaItem>> {
                     kind: MediaKind::Gif,
                     url: primary,
                     video_url: None,
+                    audio_url: None,
+                    audio_backup_urls: Vec::new(),
                     thumb_url: thumb,
                     width,
                     height,

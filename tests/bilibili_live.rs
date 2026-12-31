@@ -1,4 +1,13 @@
-use prism::{DownloadOptions, MediaKind, PlatformId, PostKind, Prism, platforms::ParseRequest};
+use prism::{
+    DownloadOptions, MediaKind, PlatformId, PostKind, Prism,
+    platforms::{
+        ParseRequest,
+        bilibili::{
+            api::{fetch_buvid, fetch_playurl, fetch_video_view},
+            parse::{build_video_post, parse_view},
+        },
+    },
+};
 
 const VIDEO_BV: &str = "https://www.bilibili.com/video/BV1R6NFzXE1H";
 const OPUS_URL: &str = "https://www.bilibili.com/opus/1283104301977174032";
@@ -100,4 +109,52 @@ async fn downloads_live_bilibili_media() {
     assert_eq!(video.media.len(), 1);
     assert!(video.media[0].path.exists());
     assert!(std::fs::metadata(&video.media[0].path).unwrap().len() > 100_000);
+}
+
+#[tokio::test]
+#[ignore = "requires network access to bilibili.com"]
+async fn downloads_live_bilibili_dash_with_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let prism = Prism::new();
+    let platform = prism
+        .platform(PlatformId::Bilibili)
+        .expect("bilibili platform should be registered");
+    let client = prism::http::api_client(None).unwrap();
+
+    let bvid = "BV1R6NFzXE1H";
+    let view = fetch_video_view(&client, bvid, None).await.unwrap();
+    let metadata = parse_view(&view, None).unwrap();
+    let buvid = fetch_buvid(&client).await.unwrap();
+    let dash = fetch_playurl(&client, bvid, metadata.cid, None, &buvid, 4048)
+        .await
+        .unwrap();
+    let post = build_video_post(
+        metadata,
+        None,
+        Some(&dash),
+        "https://www.bilibili.com/video/BV1R6NFzXE1H",
+    )
+    .unwrap();
+    assert_eq!(post.media.len(), 1);
+    assert!(post.media[0].audio_url.is_some());
+
+    let options = DownloadOptions {
+        output_dir: dir.path().to_path_buf(),
+        ..DownloadOptions::default()
+    };
+    let result = prism::download::download_post(&post, platform, &options, None)
+        .await
+        .expect("DASH download and merge should succeed");
+    let path = &result.media[0].path;
+    assert!(path.exists());
+    assert_eq!(
+        path.extension().and_then(|value| value.to_str()),
+        Some("mp4")
+    );
+    assert!(std::fs::metadata(path).unwrap().len() > 100_000);
+
+    for entry in std::fs::read_dir(&result.output_dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".m4s") && !name.ends_with(".m4a"), "{name}");
+    }
 }

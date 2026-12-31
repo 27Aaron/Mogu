@@ -1,0 +1,65 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "quality": 120,
+    "dash": {
+      "duration": 300,
+      "video": [
+        {
+          "id": 80,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/1080.m4s?auth=1",
+          "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/dash/1080.m4s?auth=1"],
+          "bandwidth": 2000000,
+          "codecid": 7,
+          "codecs": "avc1.64001F",
+          "width": 1920,
+          "height": 1080,
+          "frameRate": "30.000"
+        },
+        {
+          "id": 120,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/4k-hevc.m4s?auth=1",
+          "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/dash/4k-hevc.m4s?auth=1"],
+          "bandwidth": 20000000,
+          "codecid": 12,
+          "codecs": "hev1.1.6.L150.90",
+          "width": 3840,
+          "height": 2160,
+          "frameRate": "60.000"
+        },
+        {
+          "id": 120,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/4k-avc.m4s?auth=1",
+          "backupUrl": [],
+          "bandwidth": 18000000,
+          "codecid": 7,
+          "codecs": "avc1.640033",
+          "width": 3840,
+          "height": 2160,
+          "frameRate": "60.000"
+        }
+      ],
+      "audio": [
+        {
+          "id": 30216,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/audio-64.m4a?auth=1",
+          "backupUrl": [],
+          "bandwidth": 64000
+        },
+        {
+          "id": 30280,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/audio-192.m4a?auth=1",
+          "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/dash/audio-192.m4a?auth=1"],
+          "bandwidth": 192000
+        },
+        {
+          "id": 30232,
+          "baseUrl": "https://upos-sz-estgoss.bilivideo.com/dash/audio-128.m4a?auth=1",
+          "backupUrl": [],
+          "bandwidth": 128000
+        }
+      ]
+    }
+  }
+}

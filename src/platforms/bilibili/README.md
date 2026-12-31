@@ -20,7 +20,9 @@
    - 音乐：`song/info` + `audio/music-service-c/web/url`
    - 匿名 buvid 从 `x/frontend/finger/spi` 获取；可选附带用户 Cookie
 3. `parse.rs`：
-   - 视频：按 `?p=` 选择分 P 的 `cid` / 时长 / 分辨率，取 `durl[0]` 主地址 + `backup_url` 备用地址
+   - 视频：按 `?p=` 选择分 P 的 `cid` / 时长 / 分辨率；同时请求 `durl`（`fnval=1`）和 `DASH`（`fnval=4048`），`qn=127`，自动选择最高画质
+     - 无 Cookie 时通常 durl 720P 高于 DASH 480P → 下单个 MP4
+     - 有 Cookie 且 DASH 画质更高（如 1080P+/4K）时 → 下载最高视频流 + 最高音频流，用 ffmpeg 合并为 MP4
    - 图文：解析新版 `modules` 段落（文本 + 图片 + Live Photo），兼容旧版 `module_dynamic`
    - 音乐：取 `cdns[0]` 主地址，其余作为备用地址
    - 媒体域名白名单：`*.bilivideo.com`、`*.bilivideo.cn`、`*.hdslb.com`、`*.biliimg.com`、`*.akamaized.net`
@@ -29,6 +31,7 @@
 
 - 视频/音频 CDN 必须带 `Referer: https://www.bilibili.com/`，已在下载请求头中配置
 - 视频 CDN 支持 Range，大文件自动分片
+- DASH 模式需要本机安装 `ffmpeg`（`nix develop` 已包含），合并完成后自动清理临时流文件
 
 ## 测试链接
 

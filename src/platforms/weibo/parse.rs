@@ -83,6 +83,8 @@ struct PlayInfo {
     height: Option<u32>,
     #[serde(default)]
     duration: Option<f64>,
+    #[serde(default)]
+    bitrate: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -259,9 +261,9 @@ pub fn parse_tv(payload: &[u8], raw_url: &Url, oid: &str) -> Result<Post> {
     let data = response.data.ok_or(Error::UpstreamChanged)?;
     let play = data.play.ok_or(Error::NotFound)?;
 
-    let mut urls = Vec::new();
+    let mut urls: Vec<(u32, String)> = Vec::new();
     if let Some(raw_urls) = &play.urls {
-        for value in raw_urls.values() {
+        for (label, value) in raw_urls {
             let Some(raw) = value.as_str() else {
                 continue;
             };
@@ -269,15 +271,17 @@ pub fn parse_tv(payload: &[u8], raw_url: &Url, oid: &str) -> Result<Post> {
                 continue;
             };
             let text = url.to_string();
-            if !urls.contains(&text) {
-                urls.push(text);
+            if urls.iter().any(|(_, existing)| *existing == text) {
+                continue;
             }
+            urls.push((quality_score(label, raw), text));
         }
     }
-    let Some(primary) = urls.first().cloned() else {
+    urls.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    let Some(primary) = urls.first().map(|(_, url)| url.clone()) else {
         return Err(Error::MediaUnavailable);
     };
-    let backup_urls = urls.into_iter().skip(1).collect();
+    let backup_urls = urls.into_iter().skip(1).map(|(_, url)| url).collect();
 
     let thumb_url = play
         .cover_image
@@ -596,7 +600,7 @@ fn push_mix_photo(data: &MixData, base: &Url, out: &mut Vec<MediaItem>) {
     }
 }
 
-type VideoCandidate = (Url, Option<u32>, Option<u32>, Option<f64>);
+type VideoCandidate = (Url, Option<u32>, Option<u32>, Option<f64>, Option<u64>);
 
 fn page_video_media(page: &PageInfo, base: &Url) -> Result<Option<MediaItem>> {
     let Some(media_info) = page.media_info.as_ref() else {
@@ -615,10 +619,21 @@ fn page_video_media(page: &PageInfo, base: &Url) -> Result<Option<MediaItem>> {
         else {
             continue;
         };
+        let is_video_url =
+            play_info.bitrate.is_some() || url.path().to_ascii_lowercase().contains(".mp4");
+        if !is_video_url {
+            continue;
+        }
         if candidates.iter().any(|(existing, ..)| existing == &url) {
             continue;
         }
-        candidates.push((url, play_info.width, play_info.height, play_info.duration));
+        candidates.push((
+            url,
+            play_info.width,
+            play_info.height,
+            play_info.duration,
+            play_info.bitrate,
+        ));
     }
     for raw in [
         media_info.mp4_hd_url.as_deref(),
@@ -631,11 +646,15 @@ fn page_video_media(page: &PageInfo, base: &Url) -> Result<Option<MediaItem>> {
             continue;
         };
         if !candidates.iter().any(|(existing, ..)| existing == &url) {
-            candidates.push((url, None, None, media_info.duration));
+            candidates.push((url, None, None, media_info.duration, None));
         }
     }
+    candidates.sort_by_key(|(_, width, height, _, bitrate)| {
+        let area = width.unwrap_or(0).saturating_mul(height.unwrap_or(0));
+        std::cmp::Reverse((bitrate.unwrap_or(0), area))
+    });
 
-    let Some((primary_url, width, height, duration)) = candidates.first().cloned() else {
+    let Some((primary_url, width, height, duration, _)) = candidates.first().cloned() else {
         return Ok(None);
     };
     let mut backup_urls = Vec::new();
@@ -658,6 +677,51 @@ fn page_video_media(page: &PageInfo, base: &Url) -> Result<Option<MediaItem>> {
         duration.or(media_info.duration),
         backup_urls,
     )))
+}
+
+fn quality_score(label: &str, raw_url: &str) -> u32 {
+    if let Some(score) = first_number(label) {
+        return score;
+    }
+    let lower = raw_url.to_ascii_lowercase();
+    if let Some(index) = lower.find("label=") {
+        let value = &lower[index + 6..];
+        if let Some(score) = first_number(value) {
+            return score;
+        }
+        if value.contains("uhd") || value.contains("4k") {
+            return 2160;
+        }
+        if value.contains("1080") {
+            return 1080;
+        }
+        if value.contains("720") {
+            return 720;
+        }
+        if value.contains("hd") {
+            return 480;
+        }
+    }
+    if lower.contains("2160") || lower.contains("4k") {
+        2160
+    } else if lower.contains("1080") {
+        1080
+    } else if lower.contains("720") {
+        720
+    } else if lower.contains("480") {
+        480
+    } else {
+        0
+    }
+}
+
+fn first_number(value: &str) -> Option<u32> {
+    let start = value.find(|ch: char| ch.is_ascii_digit())?;
+    let digits: String = value[start..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
 }
 
 fn pic_url(pic: Option<&Pic>, base: &Url) -> Option<Url> {

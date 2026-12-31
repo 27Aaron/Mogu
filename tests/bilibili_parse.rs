@@ -39,7 +39,8 @@ fn builds_video_post_from_playurl() {
     let metadata = parse_view(view.as_bytes(), None).unwrap();
     let post = build_video_post(
         metadata,
-        play.as_bytes(),
+        Some(play.as_bytes()),
+        None,
         "https://www.bilibili.com/video/BV1R6NFzXE1H",
     )
     .unwrap();
@@ -80,6 +81,85 @@ fn builds_video_post_from_playurl() {
 }
 
 #[test]
+fn chooses_dash_when_higher_than_durl() {
+    let view = include_str!("fixtures/bilibili/view_video.json");
+    let durl = include_str!("fixtures/bilibili/playurl.json");
+    let dash = include_str!("fixtures/bilibili/dash.json");
+    let metadata = parse_view(view.as_bytes(), None).unwrap();
+    let post = build_video_post(
+        metadata,
+        Some(durl.as_bytes()),
+        Some(dash.as_bytes()),
+        "https://www.bilibili.com/video/BV1R6NFzXE1H",
+    )
+    .unwrap();
+
+    assert_eq!(post.kind, PostKind::Video);
+    assert_eq!(post.media.len(), 1);
+    let media = &post.media[0];
+    assert_eq!(
+        media.url,
+        "https://upos-sz-estgoss.bilivideo.com/dash/4k-avc.m4s?auth=1"
+    );
+    assert!(
+        media
+            .backup_urls
+            .iter()
+            .any(|url| url.contains("mirrorcos.bilivideo.com"))
+    );
+    assert_eq!(
+        media.audio_url.as_deref(),
+        Some("https://upos-sz-estgoss.bilivideo.com/dash/audio-192.m4a?auth=1")
+    );
+    assert!(
+        media
+            .audio_backup_urls
+            .iter()
+            .any(|url| url.contains("mirrorcos.bilivideo.com/dash/audio-192.m4a"))
+    );
+    assert_eq!(media.width, 3840);
+    assert_eq!(media.height, 2160);
+    assert_eq!(media.duration, Some(300.0));
+}
+
+#[test]
+fn keeps_durl_when_dash_is_lower_quality() {
+    let view = include_str!("fixtures/bilibili/view_video.json");
+    let durl = include_str!("fixtures/bilibili/playurl.json");
+    let metadata = parse_view(view.as_bytes(), None).unwrap();
+    let low_dash = br#"{"code":0,"data":{"dash":{"video":[{"id":32,"baseUrl":"https://upos-sz-estgoss.bilivideo.com/low.m4s","width":852,"height":480,"codecid":7,"bandwidth":300000}],"audio":[{"id":30216,"baseUrl":"https://upos-sz-estgoss.bilivideo.com/a.m4a","bandwidth":64000}]}}}"#;
+    let post = build_video_post(
+        metadata,
+        Some(durl.as_bytes()),
+        Some(low_dash),
+        "https://www.bilibili.com/video/BV1R6NFzXE1H",
+    )
+    .unwrap();
+    let media = &post.media[0];
+    assert_eq!(
+        media.url,
+        "https://upos-sz-estgoss.bilivideo.com/video.mp4?auth=1"
+    );
+    assert!(media.audio_url.is_none());
+}
+
+#[test]
+fn uses_dash_when_durl_is_absent() {
+    let view = include_str!("fixtures/bilibili/view_video.json");
+    let dash = include_str!("fixtures/bilibili/dash.json");
+    let metadata = parse_view(view.as_bytes(), None).unwrap();
+    let post = build_video_post(
+        metadata,
+        None,
+        Some(dash.as_bytes()),
+        "https://www.bilibili.com/video/BV1R6NFzXE1H",
+    )
+    .unwrap();
+    assert!(post.media[0].audio_url.is_some());
+    assert_eq!(post.media[0].height, 2160);
+}
+
+#[test]
 fn reports_video_errors() {
     let payload = include_str!("fixtures/bilibili/view_not_found.json");
     let error = parse_view(payload.as_bytes(), None).unwrap_err();
@@ -90,7 +170,8 @@ fn reports_video_errors() {
     let play = include_str!("fixtures/bilibili/playurl_empty.json");
     let error = build_video_post(
         metadata,
-        play.as_bytes(),
+        Some(play.as_bytes()),
+        None,
         "https://www.bilibili.com/video/BV1R6NFzXE1H",
     )
     .unwrap_err();

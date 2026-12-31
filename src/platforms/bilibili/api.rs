@@ -116,10 +116,12 @@ pub async fn fetch_playurl(
     cid: u64,
     cookie: Option<String>,
     buvid: &(String, String),
+    fnval: u32,
 ) -> Result<Vec<u8>> {
     let mut url =
         Url::parse(&format!("{API_HOST}/x/player/playurl")).map_err(|_| Error::UpstreamChanged)?;
     let cid_text = cid.to_string();
+    let fnval_text = fnval.to_string();
     {
         let mut query = url.query_pairs_mut();
         query
@@ -127,7 +129,7 @@ pub async fn fetch_playurl(
             .append_pair("cid", &cid_text)
             .append_pair("qn", "127")
             .append_pair("fnver", "0")
-            .append_pair("fnval", "1")
+            .append_pair("fnval", &fnval_text)
             .append_pair("fourk", "1")
             .append_pair("gaia_source", "")
             .append_pair("from_client", "BROWSER")

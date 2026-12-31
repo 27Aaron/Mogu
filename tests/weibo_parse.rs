@@ -123,6 +123,56 @@ fn parses_text_only_post() {
 }
 
 #[test]
+fn selects_highest_quality_playback_entry() {
+    let payload = r#"{
+        "ok": 1,
+        "text_raw": "清晰度测试",
+        "page_info": {
+            "object_type": "video",
+            "page_pic": "https://wx1.sinaimg.cn/large/cover.jpg",
+            "media_info": {
+                "playback_list": [
+                    {
+                        "play_info": {
+                            "url": "https://f.video.weibocdn.com/low.mp4",
+                            "width": 480,
+                            "height": 854,
+                            "bitrate": 500000
+                        }
+                    },
+                    {
+                        "play_info": {
+                            "url": "https://f.video.weibocdn.com/cover.jpg",
+                            "width": 180,
+                            "height": 320
+                        }
+                    },
+                    {
+                        "play_info": {
+                            "url": "https://f.video.weibocdn.com/high.mp4",
+                            "width": 1440,
+                            "height": 2560,
+                            "bitrate": 3842929,
+                            "duration": 84.5
+                        }
+                    }
+                ]
+            }
+        }
+    }"#;
+    let post = parse_status(payload.as_bytes(), &status_url(), "RxXcJu4Fb").unwrap();
+    assert_eq!(post.media.len(), 1);
+    let media = &post.media[0];
+    assert_eq!(media.url, "https://f.video.weibocdn.com/high.mp4");
+    assert_eq!(media.width, 1440);
+    assert_eq!(media.height, 2560);
+    assert_eq!(
+        media.backup_urls,
+        vec!["https://f.video.weibocdn.com/low.mp4".to_owned()]
+    );
+}
+
+#[test]
 fn reports_deleted_post() {
     let payload = include_str!("fixtures/weibo/status_deleted.json");
     let error = parse_status(payload.as_bytes(), &status_url(), "RxXcJu4Fb").unwrap_err();

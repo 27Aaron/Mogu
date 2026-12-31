@@ -26,9 +26,9 @@ impl PlatformId {
 
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::Bilibili => "Bilibili",
+            Self::Bilibili => "哔哩哔哩",
             Self::Douyin => "抖音",
-            Self::Twitter => "Twitter",
+            Self::Twitter => "推特",
             Self::Weibo => "微博",
         }
     }
@@ -81,6 +81,12 @@ pub struct MediaItem {
     /// Video URL for live photos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_url: Option<String>,
+    /// Optional separate audio stream (DASH) to merge with this video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_url: Option<String>,
+    /// Alternative audio stream URLs for DASH videos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_backup_urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb_url: Option<String>,
     #[serde(default)]
@@ -100,6 +106,8 @@ impl MediaItem {
             kind: MediaKind::Image,
             url,
             video_url: None,
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url,
             width,
             height,
@@ -120,6 +128,8 @@ impl MediaItem {
             kind: MediaKind::Video,
             url,
             video_url: None,
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url,
             width,
             height,
@@ -133,6 +143,8 @@ impl MediaItem {
             kind: MediaKind::Gif,
             url,
             video_url: None,
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url,
             width,
             height,
@@ -152,6 +164,8 @@ impl MediaItem {
             kind: MediaKind::LivePhoto,
             url: image_url,
             video_url: Some(video_url),
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url,
             width,
             height,
@@ -170,6 +184,8 @@ impl MediaItem {
             kind: MediaKind::Audio,
             url,
             video_url: None,
+            audio_url: None,
+            audio_backup_urls: Vec::new(),
             thumb_url,
             width: 0,
             height: 0,

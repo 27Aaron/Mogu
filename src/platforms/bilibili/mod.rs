@@ -30,7 +30,7 @@ impl Platform for BilibiliPlatform {
     }
 
     fn display_name(&self) -> &'static str {
-        "Bilibili"
+        "哔哩哔哩"
     }
 
     fn supported_types(&self) -> &'static [&'static str] {
@@ -50,15 +50,36 @@ impl Platform for BilibiliPlatform {
                 let view = api::fetch_video_view(&client, &bvid, request.cookie.clone()).await?;
                 let metadata = parse::parse_view(&view, page)?;
                 let buvid = api::fetch_buvid(&client).await?;
-                let play = api::fetch_playurl(
+                let durl = api::fetch_playurl(
                     &client,
                     &bvid,
                     metadata.cid,
                     request.cookie.clone(),
                     &buvid,
+                    1,
                 )
-                .await?;
-                parse::build_video_post(metadata, &play, url.as_str())
+                .await;
+                let dash = api::fetch_playurl(
+                    &client,
+                    &bvid,
+                    metadata.cid,
+                    request.cookie.clone(),
+                    &buvid,
+                    4048,
+                )
+                .await;
+                let (durl_payload, dash_payload) = match (durl, dash) {
+                    (Ok(durl), Ok(dash)) => (Some(durl), Some(dash)),
+                    (Ok(durl), Err(_)) => (Some(durl), None),
+                    (Err(_), Ok(dash)) => (None, Some(dash)),
+                    (Err(error), Err(_)) => return Err(error),
+                };
+                parse::build_video_post(
+                    metadata,
+                    durl_payload.as_deref(),
+                    dash_payload.as_deref(),
+                    url.as_str(),
+                )
             }
             BilibiliRef::Opus { id, .. } => {
                 let buvid = api::fetch_buvid(&client).await?;
