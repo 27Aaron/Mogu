@@ -39,29 +39,6 @@ doc-all:
 # Matches the core GitHub Actions check job.
 check: fmt-check clippy clippy-lib test test-lib doc doc-all
 
-test-bilibili:
-    cargo test --locked --test bilibili -- --ignored --nocapture
-
-test-douyin:
-    cargo test --locked --test douyin -- --ignored --nocapture
-
-# Ignored live test; set TWITTER_URL to a public X/Twitter post link.
-test-twitter:
-    cargo test --locked --test twitter -- --ignored --nocapture
-
-# Ignored live test; set WEIBO_URL to a public status or TV link.
-test-weibo:
-    cargo test --locked --test weibo -- --ignored --nocapture
-
-# Ignored live tests; Weixin Channels requires YUANBAO_COOKIE.
-test-weixin-channels:
-    cargo test --locked --test weixin_channels -- --ignored --nocapture
-
-# Legacy alias for the previous recipe name.
-test-wechat: test-weixin-channels
-
-test-live: test-bilibili test-douyin test-twitter test-weibo test-weixin-channels
-
 # Builds
 
 build:
@@ -77,15 +54,6 @@ clean:
 
 mogu *args:
     cargo run --locked --bin mogu -- {{ args }}
-
-resolve *args:
-    cargo run --locked --bin mogu -- resolve {{ args }}
-
-download *args:
-    cargo run --locked --bin mogu -- download {{ args }}
-
-platforms:
-    cargo run --locked --bin mogu -- platforms --check
 
 doctor:
     cargo run --locked --bin mogu -- doctor

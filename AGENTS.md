@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents. Keep this file short: structural rules (module layout, alphabetical platform order, sorted host allowlists, README table sync, `#[ignore]` live tests, CLI state DB isolation) are enforced by `tests/architecture.rs` and CI—do not duplicate them here.
+Guidance for coding agents. Keep this file short. `just check` runs the enforced checks (formatting, clippy, tests, docs); `tests/architecture.rs` also verifies locale catalog ordering and that source modules stay independent.
 
 ## Commands
 
@@ -9,13 +9,11 @@ Guidance for coding agents. Keep this file short: structural rules (module layou
 
 ## Rules checks cannot enforce
 
-- **Downloads are a security boundary.** Route direct HTTP(S) downloads through `MediaDownloader` (no ad-hoc `curl`, raw `reqwest`, or `https` → `http` downgrade), and only add reviewed hosts to `REVIEWED_MEDIA_HOSTS`.
-- **External tools are allowed when pragmatic.** Delegating complex extraction, adaptive-stream downloads, or remuxing to sanctioned CLI tools (e.g., `yt-dlp`, `ffmpeg`/`ffprobe`) is fine when native Rust would be fragile or high-maintenance. Invoke them directly via `Command` without a shell (separate user URLs/paths with `--`), pass cookies only via `0600` temp files cleaned up on exit/cancel, bound execution with timeouts, and return a typed `Error` when a binary is missing.
-- **Never expose secrets or signed URLs.** Cookies, cookie-derived headers, and signed media URLs must never reach logs, errors, panics, or `Debug`. Reuse `CookieCredential` and redacting `Debug` impls; do not add `#[derive(Debug)]` to types holding either.
-- **Handle upstream drift cleanly.** When a private API or signing scheme breaks, return a typed `Error` and update `parse.rs` / sanitized `tests/fixtures/`; do not couple unrelated platforms or add blind retry loops.
-- **Never translate upstream-matched strings.** Simplified Chinese literals compared against live upstream payloads (e.g., Weixin, Douyin, Yuanbao) must stay verbatim, marked with a comment so nobody "fixes" them.
+- **Downloads are a security boundary.** Route direct HTTP(S) downloads through `MediaDownloader` (no ad-hoc `curl`, raw `reqwest`, or `https` → `http` downgrade).
+- **External tools are allowed when pragmatic.** Invoke sanctioned CLI tools (e.g., `yt-dlp`) directly via `Command` without a shell, pass credentials only via `0600` temp files cleaned up on exit/cancel, bound execution with timeouts, and return a typed `Error` when a binary is missing.
+- **Never expose secrets or signed URLs.** Credentials and signed media URLs must never reach logs, errors, panics, or `Debug`.
 
 ## Language
 
-- Runtime CLI messages, error strings, `README.zh-CN.md`, and `CHANGELOG.md`: Simplified Chinese with Mainland terminology (`视频`, `网络`, `链接`, `码率`, `分辨率`, `登录`).
+- Runtime CLI messages, error strings, `README.zh-CN.md`, and `CHANGELOG.md`: Simplified Chinese with Mainland terminology.
 - Code comments, `README.md`, and `AGENTS.md`: English.

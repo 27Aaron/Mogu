@@ -17,88 +17,6 @@ pub(crate) fn format_title(title: Option<&str>, fallback: &str) -> String {
     value[..end].to_owned()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PlatformId {
-    #[serde(rename = "bilibili")]
-    Bilibili,
-    #[serde(rename = "douyin")]
-    Douyin,
-    #[serde(rename = "twitter")]
-    Twitter,
-    #[serde(rename = "weibo")]
-    Weibo,
-    #[serde(rename = "weixin_channels", alias = "wechat")]
-    WeixinChannels,
-}
-
-impl PlatformId {
-    pub const ALL: [Self; 5] = [
-        Self::Bilibili,
-        Self::Douyin,
-        Self::Twitter,
-        Self::Weibo,
-        Self::WeixinChannels,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bilibili => "bilibili",
-            Self::Douyin => "douyin",
-            Self::Twitter => "twitter",
-            Self::Weibo => "weibo",
-            Self::WeixinChannels => "weixin_channels",
-        }
-    }
-
-    /// Filename prefix such as `WeixinChannels` or `Douyin`.
-    pub const fn file_prefix(self) -> &'static str {
-        match self {
-            Self::Bilibili => "Bilibili",
-            Self::Douyin => "Douyin",
-            Self::Twitter => "Twitter",
-            Self::Weibo => "Weibo",
-            Self::WeixinChannels => "WeixinChannels",
-        }
-    }
-
-    pub fn display_name(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::Bilibili => "platform.name.bilibili",
-            Self::Douyin => "platform.name.douyin",
-            Self::Twitter => "platform.name.twitter",
-            Self::Weibo => "platform.name.weibo",
-            Self::WeixinChannels => "platform.name.weixin_channels",
-        })
-    }
-
-    pub fn default_title(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::Bilibili => "platform.default_title.bilibili",
-            Self::Douyin => "platform.default_title.douyin",
-            Self::Twitter => "platform.default_title.twitter",
-            Self::Weibo => "platform.default_title.weibo",
-            Self::WeixinChannels => "platform.default_title.weixin_channels",
-        })
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "bilibili" => Some(Self::Bilibili),
-            "douyin" => Some(Self::Douyin),
-            "twitter" | "x" => Some(Self::Twitter),
-            "weibo" => Some(Self::Weibo),
-            "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for PlatformId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoCodec {
@@ -480,10 +398,9 @@ impl fmt::Debug for MediaSource {
     }
 }
 
-/// Normalized platform post with validated media invariants.
+/// Normalized post with validated media invariants.
 #[derive(Clone)]
 pub struct ResolvedPost {
-    pub platform: PlatformId,
     pub post_id: String,
     pub canonical_url: Url,
     pub title: Option<String>,
@@ -498,7 +415,6 @@ impl fmt::Debug for ResolvedPost {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ResolvedPost")
-            .field("platform", &self.platform)
             .field("post_id", &self.post_id)
             .field("canonical_url", &"<redacted>")
             .field("title", &self.title)
@@ -513,7 +429,6 @@ impl fmt::Debug for ResolvedPost {
 
 impl ResolvedPost {
     pub fn new_video(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -522,7 +437,6 @@ impl ResolvedPost {
         fallback_videos: Vec<MediaSource>,
     ) -> Self {
         Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -537,7 +451,6 @@ impl ResolvedPost {
     }
 
     pub fn new_image_set(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -548,7 +461,6 @@ impl ResolvedPost {
             return Err(Error::MediaUnavailable);
         }
         Ok(Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -565,7 +477,6 @@ impl ResolvedPost {
     /// Builds a post whose media items stay in the given order as independent
     /// files. Use this for mixed video and image posts.
     pub fn new_mixed(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -576,7 +487,6 @@ impl ResolvedPost {
             return Err(Error::MediaUnavailable);
         }
         Ok(Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -588,7 +498,6 @@ impl ResolvedPost {
     }
 
     pub fn new_audio(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -596,7 +505,6 @@ impl ResolvedPost {
         audio: MediaSource,
     ) -> Self {
         Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -608,7 +516,6 @@ impl ResolvedPost {
     }
 
     pub fn new_text(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -624,7 +531,6 @@ impl ResolvedPost {
             return Err(Error::MediaUnavailable);
         }
         Ok(Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -636,7 +542,6 @@ impl ResolvedPost {
     }
 
     pub fn new_rich_text(
-        platform: PlatformId,
         post_id: impl Into<String>,
         canonical_url: Url,
         title: Option<String>,
@@ -654,7 +559,6 @@ impl ResolvedPost {
             return Err(Error::MediaUnavailable);
         }
         Ok(Self {
-            platform,
             post_id: post_id.into(),
             canonical_url,
             title,
@@ -699,20 +603,20 @@ impl ResolvedPost {
     }
 
     pub fn display_title(&self) -> String {
-        self.display_title_or(self.platform.default_title())
+        self.display_title_or(crate::i18n::t("post.default_title"))
     }
 
     pub fn display_title_or(&self, fallback: &str) -> String {
         format_title(self.title.as_deref(), fallback)
     }
 
-    /// Returns `{platform}_{canonical_path_slug}` without an extension.
+    /// Returns the canonical path slug without an extension.
     pub fn download_file_stem(&self) -> String {
-        download_file_stem(self.platform, &self.canonical_url, &self.post_id)
+        download_file_stem(&self.canonical_url, &self.post_id)
     }
 }
 
-pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
+pub fn download_file_stem(canonical_url: &Url, post_id: &str) -> String {
     let from_canonical = canonical_url
         .path_segments()
         .into_iter()
@@ -724,22 +628,11 @@ pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &s
     } else {
         slug
     };
-    let mut slug = if slug.is_empty() {
+    if slug.is_empty() {
         "media".to_owned()
     } else {
         slug
-    };
-    if platform == PlatformId::Bilibili
-        && let Some(page) = canonical_url
-            .query_pairs()
-            .find(|(key, _)| key.eq_ignore_ascii_case("p"))
-            .and_then(|(_, value)| value.parse::<usize>().ok())
-            .filter(|page| *page > 1)
-    {
-        slug.push_str("_p");
-        slug.push_str(&page.to_string());
     }
-    format!("{}_{slug}", platform.file_prefix())
 }
 
 pub(crate) fn sanitize_filename_component(raw: &str) -> String {
@@ -813,9 +706,8 @@ mod tests {
     }
 
     #[test]
-    fn download_file_stem_uses_platform_and_canonical_path_slug() {
+    fn download_file_stem_uses_canonical_path_slug() {
         let post = ResolvedPost::new_video(
-            PlatformId::WeixinChannels,
             "export/UzFfBgAAxN6nSDBBUACfjMzT4DCgIrzfaAMsA2Z5MZdjdIWLCi-NdGBi-Q",
             Url::parse("https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap(),
             Some("免费领强力道具！零氪也能当大佬！".into()),
@@ -823,31 +715,21 @@ mod tests {
             sample_source("v.mp4"),
             Vec::new(),
         );
-        assert_eq!(post.download_file_stem(), "WeixinChannels_AzJ7CGPYWD");
+        assert_eq!(post.download_file_stem(), "AzJ7CGPYWD");
 
         assert_eq!(
             download_file_stem(
-                PlatformId::Douyin,
                 &Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
                 "7661946724177829115",
             ),
-            "Douyin_7661946724177829115"
+            "7661946724177829115"
         );
         assert_eq!(
             download_file_stem(
-                PlatformId::Bilibili,
-                &Url::parse("https://www.bilibili.com/video/BV1GJ411x7h7").unwrap(),
-                "170001",
-            ),
-            "Bilibili_BV1GJ411x7h7"
-        );
-        assert_eq!(
-            download_file_stem(
-                PlatformId::Bilibili,
                 &Url::parse("https://www.bilibili.com/video/BV1GJ411x7h7?p=2").unwrap(),
                 "170001",
             ),
-            "Bilibili_BV1GJ411x7h7_p2"
+            "BV1GJ411x7h7"
         );
     }
 
@@ -865,7 +747,6 @@ mod tests {
         let primary = sample_source("a.mp4");
         let fallback = sample_source("b.mp4");
         let post = ResolvedPost::new_video(
-            PlatformId::Douyin,
             "7661946724177829115",
             Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
             Some("t".into()),
@@ -891,7 +772,6 @@ mod tests {
     #[test]
     fn with_content_trims_and_drops_blank_content() {
         let post = ResolvedPost::new_video(
-            PlatformId::Douyin,
             "7661946724177829115",
             Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
             None,
@@ -911,7 +791,6 @@ mod tests {
     #[test]
     fn mutable_source_lookup_follows_media_source_order() {
         let mut post = ResolvedPost::new_video(
-            PlatformId::Douyin,
             "7661946724177829115",
             Url::parse("https://www.douyin.com/video/7661946724177829115").unwrap(),
             None,
@@ -935,7 +814,6 @@ mod tests {
     #[test]
     fn image_sets_require_at_least_one_source() {
         let result = ResolvedPost::new_image_set(
-            PlatformId::Douyin,
             "7661946724177829115",
             Url::parse("https://www.douyin.com/note/7661946724177829115").unwrap(),
             None,
@@ -948,7 +826,6 @@ mod tests {
     #[test]
     fn mixed_posts_require_at_least_one_item() {
         let result = ResolvedPost::new_mixed(
-            PlatformId::Weibo,
             "423835942",
             Url::parse("https://weibo.com/detail/423835942").unwrap(),
             None,
@@ -961,7 +838,6 @@ mod tests {
     #[test]
     fn mixed_posts_preserve_media_item_order() {
         let post = ResolvedPost::new_mixed(
-            PlatformId::Weibo,
             "423835942",
             Url::parse("https://weibo.com/detail/423835942").unwrap(),
             Some("混合贴文".into()),
@@ -991,9 +867,8 @@ mod tests {
     }
 
     #[test]
-    fn display_title_uses_platform_default_and_unicode_safe_limit() {
+    fn display_title_uses_default_and_unicode_safe_limit() {
         let mut post = ResolvedPost::new_video(
-            PlatformId::Bilibili,
             "BV1GJ411x7h7",
             Url::parse("https://www.bilibili.com/video/BV1GJ411x7h7").unwrap(),
             Some("  ".into()),
@@ -1001,7 +876,7 @@ mod tests {
             sample_source("a.mp4"),
             Vec::new(),
         );
-        assert_eq!(post.display_title(), "Bilibili Video");
+        assert_eq!(post.display_title(), "Media");
 
         post.title = Some("界".repeat(200));
         assert_eq!(post.display_title().chars().count(), 180);
