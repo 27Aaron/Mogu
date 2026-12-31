@@ -1,0 +1,40 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2138009661886365950",
+        "core": {
+          "user_results": {
+            "result": {
+              "legacy": { "name": "NASA", "screen_name": "NASA" }
+            }
+          }
+        },
+        "legacy": {
+          "full_text": "Shine bright, baby stars. 🌟\n\nStar cluster &amp; friends https://t.co/p08F6SFR7Y",
+          "entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/p08F6SFR7Y",
+                "media_url_https": "https://pbs.twimg.com/media/HautwNzWEAEtHnG.jpg",
+                "original_info": { "width": 2016, "height": 1323 }
+              }
+            ]
+          },
+          "extended_entities": {
+            "media": [
+              {
+                "type": "photo",
+                "url": "https://t.co/p08F6SFR7Y",
+                "media_url_https": "https://pbs.twimg.com/media/HautwNzWEAEtHnG.jpg",
+                "original_info": { "width": 2016, "height": 1323 }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

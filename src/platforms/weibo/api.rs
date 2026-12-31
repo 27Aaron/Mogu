@@ -6,7 +6,10 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 use url::Url;
 
-use crate::error::{Error, Result};
+use crate::{
+    cookie::normalize_cookie,
+    error::{Error, Result},
+};
 
 use super::link::{self, WeiboRef};
 
@@ -338,50 +341,9 @@ fn map_network_error(error: reqwest::Error) -> Error {
     }
 }
 
-/// Normalize Cookie input: supports a Cookie header string or a JSON object.
-pub fn normalize_cookie(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let without_prefix = if trimmed
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cookie:"))
-    {
-        trimmed[7..].trim()
-    } else {
-        trimmed
-    };
-    if without_prefix.starts_with('{')
-        && without_prefix.ends_with('}')
-        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(without_prefix)
-    {
-        return map
-            .into_iter()
-            .map(|(key, value)| {
-                let value = match value {
-                    Value::String(text) => text,
-                    Value::Null => String::new(),
-                    other => other.to_string(),
-                };
-                format!("{}={}", key.trim(), value)
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    without_prefix.to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn normalizes_cookie_inputs() {
-        assert_eq!(normalize_cookie(" a=1; b=2 "), "a=1; b=2");
-        assert_eq!(normalize_cookie("Cookie: a=1"), "a=1");
-        assert_eq!(normalize_cookie(r#"{"a":"1","b":2}"#), "a=1; b=2");
-    }
 
     #[test]
     fn parses_jsonp() {

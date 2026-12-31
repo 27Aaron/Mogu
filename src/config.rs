@@ -189,7 +189,7 @@ fn restrict_permissions(path: &Path) {
 fn restrict_permissions(_path: &Path) {}
 
 pub fn normalize_cookie(raw: &str) -> String {
-    crate::platforms::weibo::api::normalize_cookie(raw)
+    crate::cookie::normalize_cookie(raw)
 }
 
 #[cfg(test)]

@@ -1,0 +1,28 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2137866262650687852",
+        "core": {
+          "user_results": {
+            "result": {
+              "legacy": { "name": "NASA", "screen_name": "NASA" }
+            }
+          }
+        },
+        "legacy": {
+          "full_text": "LIVE: Watch @astro_anil and @Astro_Kutryk go on a spacewalk. https://t.co/Wfr12OR2cF",
+          "entities": {
+            "urls": [
+              {
+                "url": "https://t.co/Wfr12OR2cF",
+                "expanded_url": "https://x.com/i/broadcasts/2WXdApvVgOEQlK"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

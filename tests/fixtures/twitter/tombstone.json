@@ -1,0 +1,9 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "TweetTombstone"
+      }
+    }
+  }
+}
