@@ -6,15 +6,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlatformId {
+    Douyin,
     Twitter,
     Weibo,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 2] = [Self::Twitter, Self::Weibo];
+    pub const ALL: [Self; 3] = [Self::Douyin, Self::Twitter, Self::Weibo];
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Douyin => "douyin",
             Self::Twitter => "twitter",
             Self::Weibo => "weibo",
         }
@@ -22,6 +24,7 @@ impl PlatformId {
 
     pub const fn display_name(self) -> &'static str {
         match self {
+            Self::Douyin => "抖音",
             Self::Twitter => "Twitter",
             Self::Weibo => "微博",
         }
@@ -29,6 +32,7 @@ impl PlatformId {
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "douyin" => Some(Self::Douyin),
             "twitter" => Some(Self::Twitter),
             "weibo" => Some(Self::Weibo),
             _ => None,
