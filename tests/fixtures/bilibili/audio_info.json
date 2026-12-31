@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "message": "0",
+  "data": {
+    "id": 2854883,
+    "title": "残酷月光",
+    "uname": "音乐作者",
+    "cover": "http://i0.hdslb.com/bfs/music/cover.jpg",
+    "duration": 200,
+    "intro": "歌曲简介"
+  }
+}

@@ -670,6 +670,7 @@ fn post_kind_label(kind: PostKind) -> &'static str {
         PostKind::Image => "image",
         PostKind::Video => "video",
         PostKind::Mixed => "multimedia",
+        PostKind::Music => "music",
     }
 }
 
@@ -679,6 +680,7 @@ fn media_kind_label(kind: MediaKind) -> &'static str {
         MediaKind::Video => "video",
         MediaKind::Gif => "gif",
         MediaKind::LivePhoto => "live_photo",
+        MediaKind::Audio => "audio",
     }
 }
 
