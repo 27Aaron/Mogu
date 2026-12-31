@@ -712,10 +712,10 @@ mod tests {
     #[tokio::test]
     async fn transient_poll_failures_do_not_end_the_wait() {
         let (result, polls) = wait_with(vec![
-            Err(Error::Network("登入輪詢回傳 HTTP 503".into())),
+            Err(Error::Network("登录轮询回传 HTTP 503".into())),
             Err(Error::UpstreamChanged),
             Ok(QrPollStatus::WaitingScan),
-            Err(Error::Network("登入輪詢逾時".into())),
+            Err(Error::Network("登录轮询逾时".into())),
             Ok(QrPollStatus::WaitingConfirm),
             Ok(session_cookie()),
         ])
@@ -726,7 +726,7 @@ mod tests {
 
     #[tokio::test]
     async fn failure_cap_counts_consecutive_failures_only() {
-        let blip = || Err(Error::Network("登入輪詢逾時".into()));
+        let blip = || Err(Error::Network("登录轮询逾时".into()));
         let (result, polls) = wait_with(vec![
             blip(),
             blip(),
@@ -750,12 +750,12 @@ mod tests {
         let mut polls = 0;
         let result = wait_for_login(Duration::from_millis(1), Duration::from_secs(30), || {
             polls += 1;
-            std::future::ready(Err(Error::Network("登入輪詢逾時".into())))
+            std::future::ready(Err(Error::Network("登录轮询逾时".into())))
         })
         .await;
         assert!(matches!(
             result,
-            Err(Error::Network(message)) if message == "登入輪詢逾時"
+            Err(Error::Network(message)) if message == "登录轮询逾时"
         ));
         assert_eq!(polls, MAX_CONSECUTIVE_POLL_FAILURES);
     }
@@ -763,10 +763,10 @@ mod tests {
     #[tokio::test]
     async fn definitive_poll_errors_return_without_retrying() {
         let (result, polls) =
-            wait_with(vec![Err(Error::Config("qrcode_key 格式無效".into()))]).await;
+            wait_with(vec![Err(Error::Config("qrcode_key 格式无效".into()))]).await;
         assert!(matches!(
             result,
-            Err(Error::Config(message)) if message == "qrcode_key 格式無效"
+            Err(Error::Config(message)) if message == "qrcode_key 格式无效"
         ));
         assert_eq!(polls, 1);
     }

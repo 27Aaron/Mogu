@@ -31,7 +31,7 @@ const SHARE_URL: &str = "https://weixin.qq.com/sph/AzJ7CGPYWD";
 
 #[test]
 fn extracts_and_canonicalizes_share_url_from_text() {
-    let url = extract_share_url("看看這個 https://weixin.qq.com/sph/AzJ7CGPYWD。").unwrap();
+    let url = extract_share_url("看看这个 https://weixin.qq.com/sph/AzJ7CGPYWD。").unwrap();
     assert_eq!(url.as_str(), SHARE_URL);
 }
 
@@ -67,8 +67,8 @@ fn extracts_links_regardless_of_scheme_case_or_glued_text() {
         "Https://Weixin.QQ.Com/sph/AzJ7CGPYWD",
         "http://weixin.qq.com/sph/AzJ7CGPYWD",
         "http://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD&scene=1",
-        "https://weixin.qq.com/sph/AzJ7CGPYWD快來看",
-        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快來看",
+        "https://weixin.qq.com/sph/AzJ7CGPYWD快来看",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快来看",
     ] {
         assert_eq!(
             extract_share_url(input).ok().as_ref().map(Url::as_str),
@@ -284,7 +284,7 @@ fn builds_post_from_feed_fixture_and_derives_media_from_preferred_h264_seed() {
     let parse_data = ParseData {
         wx_export_id: "fallback-export-id".to_owned(),
         cover_url: String::new(),
-        desc: "備用描述".to_owned(),
+        desc: "备用描述".to_owned(),
         playable_url:
             "https://channels.weixin.qq.com/finder-preview/pages/feed?token=dummy&eid=export-id"
                 .to_owned(),
@@ -296,7 +296,7 @@ fn builds_post_from_feed_fixture_and_derives_media_from_preferred_h264_seed() {
 
     let post = build_post(normalized, parse_data, feed, "export-id".to_owned()).unwrap();
     assert_eq!(post.post_id, "export-id");
-    assert_eq!(post.title.as_deref(), Some("測試影片"));
+    assert_eq!(post.title.as_deref(), Some("测试视频"));
     assert_eq!(
         post.primary_video().unwrap().provenance,
         MediaSourceKind::Derived

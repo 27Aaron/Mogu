@@ -16,7 +16,7 @@ const LIVE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 #[test]
 fn extracts_weixin_channels_share_text_without_network_access() {
-    let url = extract_share_url(&format!("看看這個 {SAMPLE_SHARE_URL}】"))
+    let url = extract_share_url(&format!("看看这个 {SAMPLE_SHARE_URL}】"))
         .expect("Weixin Channels URL extraction");
 
     assert_eq!(url.as_str(), SAMPLE_SHARE_URL);
@@ -29,7 +29,7 @@ fn extracts_weixin_channels_links_regardless_of_scheme_or_glued_text() {
     for input in [
         "HTTPS://weixin.qq.com/sph/AzJ7CGPYWD",
         "http://weixin.qq.com/sph/AzJ7CGPYWD",
-        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快來看",
+        "https://channels.weixin.qq.com/finder-preview/pages/sph?id=AzJ7CGPYWD，快来看",
     ] {
         let url = extract_share_url(input).unwrap_or_else(|error| panic!("{input}: {error:?}"));
         assert_eq!(url.as_str(), SAMPLE_SHARE_URL, "{input}");

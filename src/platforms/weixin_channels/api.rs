@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn nested_login_error_code_requires_login() {
-        let value = json!({"error": {"code": "20000", "message": "登入已過期"}});
+        let value = json!({"error": {"code": "20000", "message": "登录已过期"}});
         assert!(matches!(
             parse_data_from_response(&value),
             Err(Error::LoginRequired)
@@ -326,10 +326,10 @@ mod tests {
 
     #[test]
     fn other_upstream_errors_keep_their_message() {
-        let value = json!({"error": {"code": 500, "message": "系統繁忙"}});
+        let value = json!({"error": {"code": 500, "message": "系统繁忙"}});
         assert!(matches!(
             parse_data_from_response(&value),
-            Err(Error::PlatformUnavailable(message)) if message == "系統繁忙"
+            Err(Error::PlatformUnavailable(message)) if message == "系统繁忙"
         ));
     }
 
@@ -393,11 +393,11 @@ mod tests {
 
     #[test]
     fn error_payloads_without_a_numeric_code_are_upstream_errors() {
-        let value = json!({"error": {"message": "系統繁忙"}});
+        let value = json!({"error": {"message": "系统繁忙"}});
         assert!(
             matches!(
                 parse_data_from_response(&value),
-                Err(Error::PlatformUnavailable(message)) if message == "系統繁忙"
+                Err(Error::PlatformUnavailable(message)) if message == "系统繁忙"
             ),
             "an error object without a code is not a missing post"
         );

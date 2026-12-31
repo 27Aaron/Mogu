@@ -1,6 +1,6 @@
 {
   "ok": 1,
-  "text_raw": "缺少圖片欄位",
+  "text_raw": "缺少图片字段",
   "pic_ids": ["m1"],
   "pic_infos": {
     "m1": {

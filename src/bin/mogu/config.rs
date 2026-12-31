@@ -981,15 +981,15 @@ mod tests {
         assert_eq!(store.get_lang().unwrap(), None);
         store
             .set_proxy(
-                PlatformId::Youtube,
+                PlatformId::Twitter,
                 "http://127.0.0.1:7890",
                 ProxyTarget::All,
             )
             .unwrap();
-        store.set_lang(Locale::ZhTw).unwrap();
-        assert_eq!(store.get_lang().unwrap(), Some(Locale::ZhTw));
+        store.set_lang(Locale::ZhCn).unwrap();
+        assert_eq!(store.get_lang().unwrap(), Some(Locale::ZhCn));
 
-        let proxy = store.get_platform_proxy(PlatformId::Youtube).unwrap();
+        let proxy = store.get_platform_proxy(PlatformId::Twitter).unwrap();
         assert_eq!(proxy.parse_proxy.as_deref(), Some("http://127.0.0.1:7890/"));
 
         assert!(store.clear_lang().unwrap());

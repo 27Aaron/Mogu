@@ -17,5 +17,5 @@ Guidance for coding agents. Keep this file short: structural rules (module layou
 
 ## Language
 
-- Runtime CLI messages, error strings, `README.zh-TW.md`, and `CHANGELOG.md`: Traditional Chinese with Taiwan terminology (`影片`, `網路`, `連結`, `位元率`, `解析度`, `登入`).
+- Runtime CLI messages, error strings, `README.zh-CN.md`, and `CHANGELOG.md`: Simplified Chinese with Mainland terminology (`视频`, `网络`, `链接`, `码率`, `分辨率`, `登录`).
 - Code comments, `README.md`, and `AGENTS.md`: English.

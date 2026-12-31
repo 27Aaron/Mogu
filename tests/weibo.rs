@@ -10,7 +10,7 @@ const SAMPLE_SHARE_URL: &str = "https://weibo.com/detail/4588187286771006";
 
 #[test]
 fn extracts_weibo_share_text_without_network_access() {
-    let status = extract_share_url(&format!("看看這個 {SAMPLE_SHARE_URL}?from=page】"))
+    let status = extract_share_url(&format!("看看这个 {SAMPLE_SHARE_URL}?from=page】"))
         .expect("Weibo status URL extraction");
     assert_eq!(status.as_str(), SAMPLE_SHARE_URL);
 

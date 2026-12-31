@@ -356,7 +356,7 @@ mod tests {
             Error::UpstreamChanged,
             Error::MediaUnavailable,
             Error::LoginRequired,
-            Error::Network("抖音介面 HTTP 500".into()),
+            Error::Network("抖音接口 HTTP 500".into()),
             Error::Config(String::new()),
         ] {
             assert!(should_try_html_fallback(&error), "{error:?}");

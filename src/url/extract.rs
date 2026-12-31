@@ -72,7 +72,7 @@ mod tests {
             "https://mp.weixin.qq.com/s/AbCdEf123456"
         );
         assert_eq!(
-            trim_url_candidate("https://v.douyin.com/q75E3VmAe6A/【標題】"),
+            trim_url_candidate("https://v.douyin.com/q75E3VmAe6A/【标题】"),
             "https://v.douyin.com/q75E3VmAe6A/"
         );
         assert_eq!(
@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn finds_first_https_url_in_share_text() {
         assert_eq!(
-            first_https_url("看看 https://www.bilibili.com/video/BV1GJ411x7h7 這個"),
+            first_https_url("看看 https://www.bilibili.com/video/BV1GJ411x7h7 这个"),
             Some("https://www.bilibili.com/video/BV1GJ411x7h7")
         );
         assert_eq!(first_https_url("no link here"), None);

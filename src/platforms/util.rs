@@ -109,14 +109,6 @@ pub(crate) fn err_http_init(platform: PlatformId) -> String {
         &[("platform", platform.display_name())],
     )
 }
-
-pub(crate) fn err_tls_init(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.tls_init",
-        &[("platform", platform.display_name())],
-    )
-}
-
 pub(crate) fn err_resolve_timeout(platform: PlatformId) -> String {
     i18n::tf(
         "platform.err.resolve_timeout",
@@ -158,85 +150,6 @@ pub(crate) fn err_read_failed(platform: PlatformId) -> String {
         &[("platform", platform.display_name())],
     )
 }
-
-pub(crate) fn err_page_request_timeout(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.page_request_timeout",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_page_request_failed(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.page_request_failed",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_page_read_timeout(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.page_read_timeout",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_page_read_failed(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.page_read_failed",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_graphql_request_timeout(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.graphql_request_timeout",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_graphql_request_failed(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.graphql_request_failed",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_graphql_read_timeout(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.graphql_read_timeout",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_graphql_read_failed(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.graphql_read_failed",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_short_url_request_timeout(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.short_url_request_timeout",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_short_url_request_failed(platform: PlatformId) -> String {
-    i18n::tf(
-        "platform.err.short_url_request_failed",
-        &[("platform", platform.display_name())],
-    )
-}
-
-pub(crate) fn err_api_http(platform: PlatformId, status: u16) -> Error {
-    let status = status.to_string();
-    Error::Network(i18n::tf(
-        "platform.err.api_http",
-        &[("platform", platform.display_name()), ("status", &status)],
-    ))
-}
-
 pub(crate) fn err_page_http(platform: PlatformId, status: u16) -> Error {
     let status = status.to_string();
     Error::Network(i18n::tf(
@@ -267,21 +180,6 @@ pub(crate) fn err_cookie_empty(env_var: &str) -> Error {
         &[("env_var", env_var)],
     ))
 }
-
-pub(crate) fn err_redirect_disallowed(platform: PlatformId) -> Error {
-    Error::Network(i18n::tf(
-        "platform.err.redirect_disallowed",
-        &[("platform", platform.display_name())],
-    ))
-}
-
-pub(crate) fn err_redirect_too_many(platform: PlatformId) -> Error {
-    Error::Network(i18n::tf(
-        "platform.err.redirect_too_many",
-        &[("platform", platform.display_name())],
-    ))
-}
-
 pub(crate) fn err_short_url_redirect_disallowed(platform: PlatformId) -> Error {
     Error::Network(i18n::tf(
         "platform.err.short_url_redirect_disallowed",
@@ -342,69 +240,6 @@ pub async fn read_body_limited(
     }
     Ok(bytes)
 }
-
-/// Maximum DOM nesting depth allowed before recursive HTML-to-Markdown
-/// conversion (`htmd` recurses once per level on tokio's 2 MiB worker stack).
-pub(crate) const MAX_HTML_DEPTH: usize = 64;
-/// Maximum DOM node count allowed before HTML-to-Markdown conversion.
-pub(crate) const MAX_HTML_NODES: usize = 200_000;
-
-/// Rejects an HTML subtree that nests too deep or has too many nodes.
-/// Uses an explicit stack so it survives the exact inputs it rejects.
-pub(crate) fn ensure_html_bounded(
-    root: ego_tree::NodeRef<'_, scraper::Node>,
-    max_depth: usize,
-    max_nodes: usize,
-) -> Result<()> {
-    let mut pending = vec![(root, 0usize)];
-    let mut nodes = 0usize;
-    while let Some((node, depth)) = pending.pop() {
-        nodes += 1;
-        if depth > max_depth || nodes > max_nodes {
-            return Err(Error::UpstreamChanged);
-        }
-        for child in node.children() {
-            pending.push((child, depth + 1));
-        }
-    }
-    Ok(())
-}
-
-/// Converts an untrusted HTML fragment to Markdown after checking DOM bounds.
-pub(crate) fn convert_html_bounded(html: &str) -> Result<String> {
-    let document = scraper::Html::parse_fragment(html);
-    ensure_html_bounded(document.tree.root(), MAX_HTML_DEPTH, MAX_HTML_NODES)?;
-    Ok(htmd::convert(html).unwrap_or_else(|_| html.to_owned()))
-}
-
-/// Collapses excess blank lines while preserving Markdown block structure.
-pub(crate) fn normalize_markdown(raw: &str) -> String {
-    let mut normalized = String::with_capacity(raw.len());
-    let mut blank_lines = 0;
-    for line in raw.lines() {
-        let line = line.trim_end();
-        if line.is_empty() {
-            blank_lines += 1;
-            if blank_lines > 1 {
-                continue;
-            }
-        } else {
-            blank_lines = 0;
-        }
-        if !normalized.is_empty() {
-            normalized.push('\n');
-        }
-        normalized.push_str(line);
-    }
-    normalized.trim().to_owned()
-}
-
-/// Collapses runs of whitespace into single spaces, or returns `None` when nothing is left.
-pub(crate) fn normalize_whitespace(raw: &str) -> Option<String> {
-    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!normalized.is_empty()).then_some(normalized)
-}
-
 /// Verifies that `url`'s own host matches one of `allowed_suffixes` (exact or
 /// subdomain) so `resolve_url(&Url)` cannot scrape an embedded platform URL out
 /// of an unrelated host's query string.

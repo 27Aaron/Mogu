@@ -105,7 +105,7 @@ fn readme_platform_tables_match_registered_platforms_in_order() {
     let expected: Vec<&str> = PlatformId::ALL.iter().map(|id| id.as_str()).collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
 
-    for readme in ["README.md", "README.zh-TW.md"] {
+    for readme in ["README.md", "README.zh-CN.md"] {
         let content = std::fs::read_to_string(root.join(readme)).unwrap();
         let ids = extract_readme_platform_ids(&content);
         assert_eq!(
@@ -205,57 +205,13 @@ fn every_platform_resolve_url_rejects_smuggled_hosts() {
         .expect("current-thread runtime");
     let dummy_cookie = mogu::CookieCredential::new("hy_user=test; hy_token=test").unwrap();
     let samples: &[(PlatformId, &str)] = &[
-        (PlatformId::Bangumi, "https://bgm.tv/blog/12345"),
         (
             PlatformId::Bilibili,
             "https://www.bilibili.com/video/BV1GJ411x7h7",
         ),
-        (PlatformId::Coolapk, "https://www.coolapk.com/feed/70163953"),
-        (
-            PlatformId::Douban,
-            "https://www.douban.com/group/topic/123456/",
-        ),
         (
             PlatformId::Douyin,
             "https://www.douyin.com/video/7661946724177829115",
-        ),
-        (
-            PlatformId::Facebook,
-            "https://www.facebook.com/watch/?v=1234567890",
-        ),
-        (
-            PlatformId::Instagram,
-            "https://www.instagram.com/p/C1234567890/",
-        ),
-        (PlatformId::Jandan, "https://jandan.net/p/124561"),
-        (
-            PlatformId::Kuaishou,
-            "https://www.kuaishou.com/short-video/3xabcdef123456",
-        ),
-        (
-            PlatformId::Medium,
-            "https://medium.com/@author/post-abcdef123456",
-        ),
-        (
-            PlatformId::Pipix,
-            "https://h5.pipix.com/ppx/item/7023007472809941285",
-        ),
-        (
-            PlatformId::Snapchat,
-            "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYabcdef",
-        ),
-        (
-            PlatformId::Threads,
-            "https://www.threads.com/@user/post/C1234567890",
-        ),
-        (PlatformId::Tieba, "https://tieba.baidu.com/p/9939510114"),
-        (
-            PlatformId::Tiktok,
-            "https://www.tiktok.com/@user/video/7123456789012345678",
-        ),
-        (
-            PlatformId::Toutiao,
-            "https://www.toutiao.com/article/7714217577257386559/",
         ),
         (
             PlatformId::Twitter,
@@ -266,32 +222,8 @@ fn every_platform_resolve_url_rejects_smuggled_hosts() {
             "https://weibo.com/detail/4588187286771006",
         ),
         (
-            PlatformId::WeixinArticle,
-            "https://mp.weixin.qq.com/s/AbCdEf123456",
-        ),
-        (
             PlatformId::WeixinChannels,
             "https://weixin.qq.com/sph/AzJ7CGPYWD",
-        ),
-        (
-            PlatformId::Xhs,
-            "https://www.xiaohongshu.com/explore/65abcdef0000000001020304",
-        ),
-        (
-            PlatformId::Xiaoheihe,
-            "https://www.xiaoheihe.cn/app/bbs/link/123456789",
-        ),
-        (
-            PlatformId::Youtube,
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        ),
-        (
-            PlatformId::Zhihu,
-            "https://www.zhihu.com/question/123456/answer/789012",
-        ),
-        (
-            PlatformId::Zuiyou,
-            "https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942",
         ),
     ];
     assert_eq!(samples.len(), PlatformId::ALL.len());
@@ -348,23 +280,6 @@ fn extract_readme_platform_ids(markdown: &str) -> Vec<&str> {
 fn model_does_not_depend_on_higher_layers() {
     assert_no_source_contains("src/model.rs", "crate::media");
     assert_no_source_contains("src/model.rs", "crate::platforms");
-}
-
-#[test]
-fn platform_htmd_usage_is_guarded_by_dom_bounds() {
-    for path in rust_sources("src/platforms") {
-        if path.file_name().and_then(|n| n.to_str()) == Some("util.rs") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).unwrap();
-        if source.contains("htmd::") || source.contains("HtmlToMarkdown") {
-            assert!(
-                source.contains("ensure_html_bounded") || source.contains("convert_html_bounded"),
-                "{} uses htmd without ensure_html_bounded/convert_html_bounded",
-                path.display()
-            );
-        }
-    }
 }
 
 #[test]
@@ -427,7 +342,7 @@ fn locale_catalogs_are_sorted_complete_and_referenced() {
             assert_eq!(
                 &key_set,
                 expected,
-                "locale catalog {} key set diverges from zh-TW",
+                "locale catalog {} key set diverges from the baseline locale",
                 path.display()
             );
         } else {
@@ -455,7 +370,7 @@ fn locale_catalogs_are_sorted_complete_and_referenced() {
         .collect();
     assert!(
         unused.is_empty(),
-        "locales/zh-TW.json contains unused keys not referenced in src/: {unused:?}"
+        "locale catalogs contain unused keys not referenced in src/: {unused:?}"
     );
 
     // Every `t("...")` / `tf("...")` literal call in production `src/` must exist in the catalog.

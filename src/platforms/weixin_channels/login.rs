@@ -815,11 +815,11 @@ mod tests {
         use serde_json::json;
 
         let value = json!({
-            "error": {"code": "400", "message": "登入碼無效"}
+            "error": {"code": "400", "message": "登录码无效"}
         });
         assert!(matches!(
             login_response_error(&value),
-            Some(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+            Some(Error::PlatformUnavailable(message)) if message == "登录码无效"
         ));
         assert!(login_response_error(&json!({"code": 0, "data": {}})).is_none());
         assert!(login_response_error(&json!({"error": null})).is_none());
@@ -831,8 +831,8 @@ mod tests {
         use serde_json::json;
 
         assert!(matches!(
-            login_response_error(&json!({"code": 500, "message": "系統繁忙"})),
-            Some(Error::PlatformUnavailable(message)) if message == "系統繁忙"
+            login_response_error(&json!({"code": 500, "message": "系统繁忙"})),
+            Some(Error::PlatformUnavailable(message)) if message == "系统繁忙"
         ));
         assert!(matches!(
             login_response_error(&json!({"code": 500})),
@@ -840,8 +840,8 @@ mod tests {
                 if message == "Yuanbao login failed; please try again later"
         ));
         assert!(matches!(
-            login_response_error(&json!({"error": {"message": "登入碼無效"}})),
-            Some(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+            login_response_error(&json!({"error": {"message": "登录码无效"}})),
+            Some(Error::PlatformUnavailable(message)) if message == "登录码无效"
         ));
     }
 
@@ -935,11 +935,11 @@ mod tests {
         ));
         assert!(matches!(
             tracker.decide(
-                PollOutcome::Failed(Error::PlatformUnavailable("登入碼無效".into())),
+                PollOutcome::Failed(Error::PlatformUnavailable("登录码无效".into())),
                 interval
             ),
             PollDecision::Stop(Err(Error::PlatformUnavailable(message)))
-                if message == "登入碼無效"
+                if message == "登录码无效"
         ));
         let Err(abnormal) = poll_state_from(500, None) else {
             panic!("status 500 must be an error");
@@ -1162,13 +1162,13 @@ mod tests {
     #[tokio::test]
     async fn wait_does_not_retry_a_failed_code_exchange() {
         let (result, attempts) = run_scripted(
-            |_| PollOutcome::Failed(Error::PlatformUnavailable("登入碼無效".into())),
+            |_| PollOutcome::Failed(Error::PlatformUnavailable("登录码无效".into())),
             SPARE_TIME,
         )
         .await;
         assert!(matches!(
             result,
-            Err(Error::PlatformUnavailable(message)) if message == "登入碼無效"
+            Err(Error::PlatformUnavailable(message)) if message == "登录码无效"
         ));
         assert_eq!(attempts, 1);
     }

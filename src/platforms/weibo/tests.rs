@@ -158,7 +158,7 @@ fn parses_gif_and_live_photo_media_in_order() {
     let post = build_status_fixture(IMAGES, STATUS_URL, "4588187286771006").expect("images");
     assert_eq!(post.platform, PlatformId::Weibo);
     assert_eq!(post.kind, ContentKind::Mixed);
-    assert_eq!(post.title.as_deref(), Some("第一行標題"));
+    assert_eq!(post.title.as_deref(), Some("第一行标题"));
     assert_eq!(
         post.cover_url.as_ref().map(Url::as_str),
         Some("https://wx1.sinaimg.cn/large/one.jpg")
@@ -169,7 +169,7 @@ fn parses_gif_and_live_photo_media_in_order() {
     assert!(matches!(items[0], MediaItem::Image { .. }));
     assert!(matches!(items[1], MediaItem::Animation { .. }));
     assert!(matches!(items[2], MediaItem::LivePhoto { .. }));
-    assert!(post.content.as_deref().unwrap().contains("第一行標題"));
+    assert!(post.content.as_deref().unwrap().contains("第一行标题"));
 
     let urls = post
         .media_sources()
@@ -266,7 +266,7 @@ fn videos_only_mix_keeps_each_items_own_fallbacks() {
 fn parses_page_video_quality_fields() {
     let post = build_status_fixture(VIDEO, STATUS_URL, "4588187286771006").expect("video");
     assert_eq!(post.kind, ContentKind::Video);
-    assert_eq!(post.title.as_deref(), Some("影片貼文"));
+    assert_eq!(post.title.as_deref(), Some("视频贴文"));
     let video = post.require_primary_video().expect("video source");
     assert_eq!(
         video.url.as_str(),
@@ -361,7 +361,7 @@ fn parses_mixed_media_order_and_cover() {
 fn falls_back_to_retweeted_media_only_without_original_media() {
     let post = build_status_fixture(RETWEET, STATUS_URL, "4588187286771006").expect("retweet");
     assert_eq!(post.kind, ContentKind::ImageSet);
-    assert_eq!(post.title.as_deref(), Some("轉發內容"));
+    assert_eq!(post.title.as_deref(), Some("转发内容"));
     assert_eq!(
         post.media_sources()
             .next()
@@ -384,7 +384,7 @@ fn maps_deleted_empty_and_missing_status_structures() {
     let text_post =
         build_status_fixture(NO_MEDIA, STATUS_URL, "4588187286771006").expect("text-only status");
     assert_eq!(text_post.kind, ContentKind::Text);
-    assert_eq!(text_post.content.as_deref(), Some("只有文字"));
+    assert_eq!(text_post.content.as_deref(), Some("只有文本"));
     assert!(text_post.media.is_empty());
 
     let error = build_status_fixture(UNREVIEWED, STATUS_URL, "4588187286771006")
@@ -396,7 +396,7 @@ fn maps_deleted_empty_and_missing_status_structures() {
 fn parses_tv_video_and_maps_tv_errors() {
     let post = build_tv_fixture(TV_VIDEO, TV_URL, "1034:5307969483767845").expect("tv");
     assert_eq!(post.kind, ContentKind::Video);
-    assert_eq!(post.title.as_deref(), Some("#話題# 影片標題"));
+    assert_eq!(post.title.as_deref(), Some("#话题# 视频标题"));
     let video = post.require_primary_video().expect("tv video");
     assert_eq!(
         video.url.as_str(),

@@ -244,9 +244,9 @@ mod tests {
         let video = source("clip.mp4");
         let second = source("second.jpg");
         let post = ResolvedPost::new_mixed(
-            PlatformId::Zuiyou,
+            PlatformId::Weibo,
             "423835942",
-            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
+            Url::parse("https://weibo.com/detail/423835942").unwrap(),
             None,
             None,
             vec![
@@ -357,9 +357,9 @@ mod tests {
     fn image_sets_map_sources_to_items_one_to_one() {
         let images = [source("a"), source("b"), source("c")];
         let post = ResolvedPost::new_image_set(
-            PlatformId::Jandan,
-            "124561",
-            Url::parse("https://jandan.net/p/124561").unwrap(),
+            PlatformId::Bilibili,
+            "BV1GJ411x7h7",
+            Url::parse("https://www.bilibili.com/video/BV1GJ411x7h7").unwrap(),
             None,
             None,
             images.to_vec(),

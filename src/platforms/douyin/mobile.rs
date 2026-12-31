@@ -739,7 +739,7 @@ mod tests {
     }
 
     fn offline(_: usize) -> Result<Value> {
-        Err(Error::Network("抖音網路請求失敗".into()))
+        Err(Error::Network("抖音网络请求失败".into()))
     }
 
     /// A well-formed answer that simply carries no aweme.

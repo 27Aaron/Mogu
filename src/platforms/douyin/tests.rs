@@ -102,7 +102,7 @@ fn builds_post_from_fixture_item_list() {
     let post = build_post_from_router("7661946724177829115", &router).unwrap();
     assert_eq!(post.platform, PlatformId::Douyin);
     assert_eq!(post.post_id, "7661946724177829115");
-    assert_eq!(post.title.as_deref(), Some("測試標題"));
+    assert_eq!(post.title.as_deref(), Some("测试标题"));
     let primary = post.primary_video().expect("primary video");
     assert!(primary.url.as_str().contains("play/?video_id="));
     assert!(!primary.url.as_str().contains("playwm"));
@@ -152,7 +152,7 @@ fn image_posts_become_image_set() {
                     "filter_list": [],
                     "item_list": [{
                         "aweme_id": "1",
-                        "desc": "圖集",
+                        "desc": "图集",
                         "images": [
                             {"url_list": ["https://p3.douyinpic.com/a.jpg"], "width": 1080, "height": 1440},
                             {"url_list": ["https://p3.douyinpic.com/b.jpg"]}
@@ -391,7 +391,7 @@ fn builds_post_from_aweme_detail_payload() {
         "status_code": 0,
         "aweme_detail": {
             "aweme_id": "7661946724177829115",
-            "desc": "移動端標題",
+            "desc": "移动端标题",
             "video": {
                 "play_addr": {
                     "url_list": ["https://aweme.snssdk.com/aweme/v1/play/?video_id=v0200"],
@@ -403,7 +403,7 @@ fn builds_post_from_aweme_detail_payload() {
         }
     });
     let post = build_post_from_aweme_detail("7661946724177829115", &payload).unwrap();
-    assert_eq!(post.title.as_deref(), Some("移動端標題"));
+    assert_eq!(post.title.as_deref(), Some("移动端标题"));
     assert!(
         post.primary_video()
             .expect("video")
@@ -418,7 +418,7 @@ fn image_post_info_becomes_image_set() {
     let payload = serde_json::json!({
         "aweme_detail": {
             "aweme_id": "2",
-            "desc": "圖集",
+            "desc": "图集",
             "image_post_info": {
                 "images": [
                     {"display_image": {"url_list": ["https://p3.douyinpic.com/a.jpg"], "width": 1080, "height": 1440}},
@@ -634,7 +634,7 @@ fn image_posts_with_embedded_videos_become_live_photos() {
         "status_code": 0,
         "aweme_detail": {
             "aweme_id": "2",
-            "desc": "實況日常",
+            "desc": "实况日常",
             "images": [
                 {
                     "url_list": ["https://p3.douyinpic.com/still1.jpg"],

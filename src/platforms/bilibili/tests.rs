@@ -35,7 +35,7 @@ fn selects_and_names_requested_page() {
     let view = serde_json::json!({
         "bvid": "BV1GJ411x7h7",
         "aid": 170001,
-        "title": "測試稿件",
+        "title": "测试稿件",
         "cid": 111,
         "pages": [{"cid": 111}, {"cid": 222}]
     });
@@ -97,7 +97,7 @@ fn builds_from_committed_fixtures() {
 
     let post = build_post_from_payloads(&view, &play).unwrap();
     assert_eq!(post.platform, PlatformId::Bilibili);
-    assert_eq!(post.title.as_deref(), Some("測試稿件"));
+    assert_eq!(post.title.as_deref(), Some("测试稿件"));
     let primary = post.primary_video().expect("primary video");
     assert!(primary.url.as_str().contains("bilivideo.com"));
     assert_eq!(primary.size_hint, Some(12345));
@@ -387,8 +387,8 @@ fn parses_dynamic_opus_with_live_photo_and_pure_text() {
                         "major": {
                             "type": "MAJOR_TYPE_OPUS",
                             "opus": {
-                                "title": "動態標題",
-                                "summary": { "text": "動態正文內容" },
+                                "title": "动态标题",
+                                "summary": { "text": "动态正文内容" },
                                 "pics": [
                                     {
                                         "url": "https://i0.hdslb.com/bfs/new_dyn/pic1.jpg",
@@ -411,8 +411,8 @@ fn parses_dynamic_opus_with_live_photo_and_pure_text() {
     });
     let post = parse_dynamic_post("987654321012345678", &payload).unwrap();
     assert_eq!(post.kind, ContentKind::Mixed);
-    assert_eq!(post.title.as_deref(), Some("動態標題"));
-    assert_eq!(post.content.as_deref(), Some("動態正文內容"));
+    assert_eq!(post.title.as_deref(), Some("动态标题"));
+    assert_eq!(post.content.as_deref(), Some("动态正文内容"));
     assert_eq!(post.media.len(), 2);
     assert!(matches!(post.media[0], MediaItem::LivePhoto { .. }));
     assert!(matches!(post.media[1], MediaItem::Image { .. }));
@@ -423,7 +423,7 @@ fn parses_dynamic_opus_with_live_photo_and_pure_text() {
             "item": {
                 "modules": {
                     "module_dynamic": {
-                        "desc": { "text": "純文字轉發動態" }
+                        "desc": { "text": "纯文本转发动态" }
                     }
                 }
             }
@@ -431,7 +431,7 @@ fn parses_dynamic_opus_with_live_photo_and_pure_text() {
     });
     let text_post = parse_dynamic_post("987654321012345678", &text_only).unwrap();
     assert_eq!(text_post.kind, ContentKind::Text);
-    assert_eq!(text_post.content.as_deref(), Some("純文字轉發動態"));
+    assert_eq!(text_post.content.as_deref(), Some("纯文本转发动态"));
 }
 
 #[test]
@@ -443,8 +443,8 @@ fn parses_audio_payload_into_audio_post() {
         "code": 0,
         "data": {
             "id": 123456,
-            "title": "測試音訊",
-            "intro": "音訊簡介",
+            "title": "测试音频",
+            "intro": "音频简介",
             "cover": "https://i0.hdslb.com/bfs/music/cover.jpg",
             "duration": 185
         }
@@ -458,8 +458,8 @@ fn parses_audio_payload_into_audio_post() {
     let post = parse_audio_post(123456, &info, &play).unwrap();
     assert_eq!(post.kind, ContentKind::Audio);
     assert_eq!(post.post_id, "au123456");
-    assert_eq!(post.title.as_deref(), Some("測試音訊"));
-    assert_eq!(post.content.as_deref(), Some("音訊簡介"));
+    assert_eq!(post.title.as_deref(), Some("测试音频"));
+    assert_eq!(post.content.as_deref(), Some("音频简介"));
     assert_eq!(
         post.media_sources().next().unwrap().duration_secs,
         Some(185)

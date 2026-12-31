@@ -2,12 +2,9 @@
 //!
 //! Supported locales:
 //! - `en`: English (default)
-//! - `zh-TW`: Traditional Chinese (Taiwan terminology)
 //! - `zh-CN`: Simplified Chinese (Mainland China terminology)
-//! - `ru`: Russian
-//! - `ja`: Japanese
 //!
-//! All five locale catalogs live under `locales/` and are embedded at compile
+//! Both locale catalogs live under `locales/` and are embedded at compile
 //! time via `include_str!`.
 
 use std::{
@@ -21,73 +18,53 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-const ZH_TW_JSON: &str = include_str!("../locales/zh-TW.json");
 const ZH_CN_JSON: &str = include_str!("../locales/zh-CN.json");
 const EN_JSON: &str = include_str!("../locales/en.json");
-const RU_JSON: &str = include_str!("../locales/ru.json");
-const JA_JSON: &str = include_str!("../locales/ja.json");
 
 /// Supported runtime display locales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Locale {
-    /// Traditional Chinese (Taiwan).
-    #[serde(rename = "zh-TW")]
-    ZhTw = 0,
-    /// Simplified Chinese (Mainland China).
-    #[serde(rename = "zh-CN")]
-    ZhCn = 1,
+    /// Simplified Chinese (Mainland China). Legacy `zh-TW`/`zh-Hant` values
+    /// deserialize to this locale as well.
+    #[serde(rename = "zh-CN", alias = "zh-TW")]
+    ZhCn = 0,
     /// English. Default locale.
     #[default]
     #[serde(rename = "en")]
-    En = 2,
-    /// Russian.
-    #[serde(rename = "ru")]
-    Ru = 3,
-    /// Japanese.
-    #[serde(rename = "ja")]
-    Ja = 4,
+    En = 1,
 }
 
 impl Locale {
     /// Every supported locale in alphabetical order.
-    pub const ALL: [Self; 5] = [Self::En, Self::Ja, Self::Ru, Self::ZhCn, Self::ZhTw];
+    pub const ALL: [Self; 2] = [Self::En, Self::ZhCn];
 
     /// Canonical BCP 47 locale tag.
     pub const fn code(self) -> &'static str {
         match self {
-            Self::ZhTw => "zh-TW",
             Self::ZhCn => "zh-CN",
             Self::En => "en",
-            Self::Ru => "ru",
-            Self::Ja => "ja",
         }
     }
 
     /// HTML `lang` attribute value for rendered pages.
     pub const fn html_lang(self) -> &'static str {
         match self {
-            Self::ZhTw => "zh-Hant",
             Self::ZhCn => "zh-Hans",
             Self::En => "en",
-            Self::Ru => "ru",
-            Self::Ja => "ja",
         }
     }
 
     /// Native display name of this locale.
     pub const fn native_name(self) -> &'static str {
         match self {
-            Self::ZhTw => "繁體中文",
             Self::ZhCn => "简体中文",
             Self::En => "English",
-            Self::Ru => "Русский",
-            Self::Ja => "日本語",
         }
     }
 
     /// Parses a locale code, POSIX `LANG` string (e.g. `zh_CN.UTF-8`,
-    /// `en_US.UTF-8`, `ru_RU.UTF-8`, `ja_JP.UTF-8`), or common shorthand.
+    /// `en_US.UTF-8`), or common shorthand.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -103,19 +80,12 @@ impl Locale {
             .replace('_', "-");
 
         match base.as_str() {
-            "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant" | "zh-hant-tw" | "zh-hant-hk"
-            | "zh-hant-mo" | "tw" | "hant" => Some(Self::ZhTw),
-            "zh-cn" | "zh-sg" | "zh-hans" | "zh-hans-cn" | "zh-hans-sg" | "zh" | "cn" | "hans" => {
-                Some(Self::ZhCn)
-            }
+            "zh-cn" | "zh-sg" | "zh-tw" | "zh-hk" | "zh-mo" | "zh-hans" | "zh-hant"
+            | "zh-hans-cn" | "zh-hans-sg" | "zh-hant-tw" | "zh-hant-hk" | "zh-hant-mo" | "zh"
+            | "cn" | "tw" | "hk" | "mo" | "hans" | "hant" => Some(Self::ZhCn),
             "en" => Some(Self::En),
-            "ru" => Some(Self::Ru),
-            "ja" | "jp" => Some(Self::Ja),
             other if other.starts_with("en-") => Some(Self::En),
-            other if other.starts_with("ru-") => Some(Self::Ru),
-            other if other.starts_with("ja-") => Some(Self::Ja),
-            other if other.starts_with("zh-hant-") => Some(Self::ZhTw),
-            other if other.starts_with("zh-hans-") => Some(Self::ZhCn),
+            other if other.starts_with("zh-") => Some(Self::ZhCn),
             _ => None,
         }
     }
@@ -137,11 +107,8 @@ impl Locale {
 
     fn from_raw(raw: u8) -> Self {
         match raw {
-            0 => Self::ZhTw,
-            1 => Self::ZhCn,
-            2 => Self::En,
-            3 => Self::Ru,
-            4 => Self::Ja,
+            0 => Self::ZhCn,
+            1 => Self::En,
             _ => Self::En,
         }
     }
@@ -155,21 +122,12 @@ impl fmt::Display for Locale {
 
 static ACTIVE_LOCALE: AtomicU8 = AtomicU8::new(Locale::En as u8);
 
-static CATALOGS: [OnceLock<HashMap<String, String>>; 5] = [
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-    OnceLock::new(),
-];
+static CATALOGS: [OnceLock<HashMap<String, String>>; 2] = [OnceLock::new(), OnceLock::new()];
 
 fn catalog_for(locale: Locale) -> &'static HashMap<String, String> {
     let raw = match locale {
-        Locale::ZhTw => ZH_TW_JSON,
         Locale::ZhCn => ZH_CN_JSON,
         Locale::En => EN_JSON,
-        Locale::Ru => RU_JSON,
-        Locale::Ja => JA_JSON,
     };
     CATALOGS[locale.index()].get_or_init(|| parse_catalog(locale.code(), raw))
 }
@@ -293,10 +251,10 @@ mod tests {
 
     #[test]
     fn parses_standard_locale_tags_and_posix_values() {
-        assert_eq!(Locale::parse("zh-TW"), Some(Locale::ZhTw));
-        assert_eq!(Locale::parse("zh_TW.UTF-8"), Some(Locale::ZhTw));
-        assert_eq!(Locale::parse("zh-Hant"), Some(Locale::ZhTw));
-        assert_eq!(Locale::parse("zh-HK"), Some(Locale::ZhTw));
+        assert_eq!(Locale::parse("zh-TW"), Some(Locale::ZhCn));
+        assert_eq!(Locale::parse("zh_TW.UTF-8"), Some(Locale::ZhCn));
+        assert_eq!(Locale::parse("zh-Hant"), Some(Locale::ZhCn));
+        assert_eq!(Locale::parse("zh-HK"), Some(Locale::ZhCn));
         assert_eq!(Locale::parse("zh-CN"), Some(Locale::ZhCn));
         assert_eq!(Locale::parse("zh_CN.UTF-8"), Some(Locale::ZhCn));
         assert_eq!(Locale::parse("zh-Hans"), Some(Locale::ZhCn));
@@ -304,13 +262,10 @@ mod tests {
         assert_eq!(Locale::parse("en"), Some(Locale::En));
         assert_eq!(Locale::parse("en_US.UTF-8"), Some(Locale::En));
         assert_eq!(Locale::parse("en-GB"), Some(Locale::En));
-        assert_eq!(Locale::parse("ru"), Some(Locale::Ru));
-        assert_eq!(Locale::parse("ru_RU.UTF-8"), Some(Locale::Ru));
-        assert_eq!(Locale::parse("ja"), Some(Locale::Ja));
-        assert_eq!(Locale::parse("ja_JP.UTF-8"), Some(Locale::Ja));
-        assert_eq!(Locale::parse("jp"), Some(Locale::Ja));
         assert_eq!(Locale::parse(""), None);
         assert_eq!(Locale::parse("fr-FR"), None);
+        assert_eq!(Locale::parse("ja"), None);
+        assert_eq!(Locale::parse("ru"), None);
     }
 
     #[test]
@@ -320,9 +275,9 @@ mod tests {
     }
 
     #[test]
-    fn all_five_locale_catalogs_share_identical_keys_and_placeholders() {
-        let baseline = catalog_for(Locale::ZhTw);
-        assert!(!baseline.is_empty(), "zh-TW catalog must not be empty");
+    fn all_locale_catalogs_share_identical_keys_and_placeholders() {
+        let baseline = catalog_for(Locale::ZhCn);
+        assert!(!baseline.is_empty(), "zh-CN catalog must not be empty");
 
         let baseline_keys: BTreeSet<&str> = baseline.keys().map(String::as_str).collect();
         for locale in Locale::ALL {
@@ -362,24 +317,12 @@ mod tests {
     #[test]
     fn lookup_for_each_locale_returns_translated_strings() {
         assert_eq!(
-            t_for(Locale::ZhTw, "err.not_found"),
-            "內容不存在、已刪除或不可見"
-        );
-        assert_eq!(
             t_for(Locale::ZhCn, "err.not_found"),
             "内容不存在、已删除或不可见"
         );
         assert_ne!(
             t_for(Locale::En, "err.not_found"),
-            t_for(Locale::ZhTw, "err.not_found")
-        );
-        assert_ne!(
-            t_for(Locale::Ru, "err.not_found"),
-            t_for(Locale::En, "err.not_found")
-        );
-        assert_ne!(
-            t_for(Locale::Ja, "err.not_found"),
-            t_for(Locale::ZhTw, "err.not_found")
+            t_for(Locale::ZhCn, "err.not_found")
         );
     }
 }

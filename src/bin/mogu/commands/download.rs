@@ -890,9 +890,6 @@ fn build_ytdlp_config(
         cfg = cfg.with_cookie_header(external_cookie, domain);
     }
     let mut extra_args = Vec::new();
-    if platform == PlatformId::Youtube {
-        extra_args.extend(["-S", "+codec:h264,filesize~500M"]);
-    }
     if force {
         extra_args.push("--force-overwrites");
     }
@@ -930,13 +927,6 @@ fn external_cookie_domain(platform: PlatformId, url: &Url) -> Option<&'static st
     let matches_apex = |apex: &str| host == apex || host.ends_with(&format!(".{apex}"));
     match platform {
         PlatformId::Bilibili if matches_apex("bilibili.com") => Some("bilibili.com"),
-        PlatformId::Facebook if matches_apex("facebook.com") => Some("facebook.com"),
-        PlatformId::Instagram if matches_apex("instagram.com") => Some("instagram.com"),
-        PlatformId::Snapchat if matches_apex("snapchat.com") => Some("snapchat.com"),
-        PlatformId::Tiktok if matches_apex("tiktok.com") => Some("tiktok.com"),
-        PlatformId::Youtube if matches_apex("youtube.com") || host == "youtu.be" => {
-            Some("youtube.com")
-        }
         _ => None,
     }
 }
@@ -989,23 +979,23 @@ mod tests {
             thumb_url: None,
         };
         let post = ResolvedPost::new_image_set(
-            PlatformId::WeixinArticle,
+            PlatformId::Weibo,
             "post-id",
-            Url::parse("https://mp.weixin.qq.com/s/Example123").unwrap(),
-            Some("文章標題".into()),
+            Url::parse("https://weibo.com/detail/post-id").unwrap(),
+            Some("文章标题".into()),
             None,
             vec![source],
         )
         .unwrap()
-        .with_content(Some(format!("正文內容\n\n![圖片]({image_url})\n\n結尾")));
+        .with_content(Some(format!("正文内容\n\n![图片]({image_url})\n\n结尾")));
 
-        let local_images = [(&image_url, "WeixinArticle_post-id.jpg".to_owned())];
+        let local_images = [(&image_url, "Weibo_post-id.jpg".to_owned())];
         let path = write_article_markdown(&post, &directory, &local_images)
             .unwrap()
             .expect("expected a Markdown sidecar");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "# 文章標題\n\n正文內容\n\n![圖片](WeixinArticle_post-id.jpg)\n\n結尾\n"
+            "# 文章标题\n\n正文内容\n\n![图片](Weibo_post-id.jpg)\n\n结尾\n"
         );
         #[cfg(unix)]
         {
@@ -1071,14 +1061,7 @@ mod tests {
         );
         assert_eq!(
             external_cookie_domain(
-                PlatformId::Youtube,
-                &Url::parse("https://youtu.be/dQw4w9WgXcQ").unwrap(),
-            ),
-            Some("youtube.com")
-        );
-        assert_eq!(
-            external_cookie_domain(
-                PlatformId::Tiktok,
+                PlatformId::Bilibili,
                 &Url::parse("https://attacker.example/video/123").unwrap(),
             ),
             None

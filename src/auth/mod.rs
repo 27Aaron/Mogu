@@ -299,8 +299,8 @@ mod tests {
         // Fullwidth colon straddles byte index 7; must not panic on UTF-8 boundaries.
         let fullwidth = CookieCredential::parse_flexible("Cookie：SESSDATA=secret").unwrap();
         assert_eq!(fullwidth.as_str(), "Cookie：SESSDATA=secret");
-        let cjk = CookieCredential::parse_flexible("餅乾=1; SESSDATA=secret").unwrap();
-        assert_eq!(cjk.as_str(), "餅乾=1; SESSDATA=secret");
+        let cjk = CookieCredential::parse_flexible("饼干=1; SESSDATA=secret").unwrap();
+        assert_eq!(cjk.as_str(), "饼干=1; SESSDATA=secret");
     }
 
     #[test]

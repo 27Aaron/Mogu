@@ -20,7 +20,7 @@ pub struct Cli {
     #[arg(long, short = 'v', global = true)]
     pub verbose: bool,
 
-    /// Display language (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`).
+    /// Display language (`en`, `zh-CN`).
     #[arg(long, global = true, value_name = "LOCALE")]
     pub lang: Option<String>,
 
@@ -232,9 +232,9 @@ pub enum AuthCmd {
 
 #[derive(Subcommand)]
 pub enum SetCmd {
-    /// Show, set, or clear the saved display language (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`).
+    /// Show, set, or clear the saved display language (`en`, `zh-CN`).
     Lang {
-        /// Locale code (`en`, `ja`, `ru`, `zh-CN`, `zh-TW`). Shows current language when omitted.
+        /// Locale code (`en`, `zh-CN`). Shows current language when omitted.
         #[arg(value_name = "LOCALE")]
         locale: Option<String>,
         /// Clear the saved display language from config.
@@ -608,7 +608,7 @@ mod tests {
                 command: SetCmd::Proxy { clear: false, .. }
             })
         ));
-        let cli = Cli::try_parse_from(["mogu", "--lang", "en", "set", "lang", "ja"]).unwrap();
+        let cli = Cli::try_parse_from(["mogu", "--lang", "en", "set", "lang", "zh-CN"]).unwrap();
         assert_eq!(cli.lang.as_deref(), Some("en"));
         assert!(matches!(
             cli.command,
@@ -617,7 +617,7 @@ mod tests {
                     locale: Some(ref code),
                     clear: false,
                 }
-            }) if code == "ja"
+            }) if code == "zh-CN"
         ));
 
         let cli = Cli::try_parse_from(["mogu", "set", "lang", "--clear"]).unwrap();
@@ -722,13 +722,6 @@ mod tests {
         let dl_help = download.render_help().to_string();
         assert!(dl_help.contains("用法: mogu download [选项] <输入>"));
         assert!(!dl_help.contains("[OPTIONS]"));
-
-        let mut tw = super::localized_command_for(mogu::Locale::ZhTw);
-        assert!(
-            tw.render_help()
-                .to_string()
-                .contains("用法: mogu [選項] [輸入] [命令]")
-        );
     }
 
     #[test]
@@ -740,8 +733,8 @@ mod tests {
             Some("zh-CN".to_owned())
         );
         assert_eq!(
-            super::extract_cli_lang_arg(args(&["mogu", "--lang=ja", "doctor"])),
-            Some("ja".to_owned())
+            super::extract_cli_lang_arg(args(&["mogu", "--lang=en", "doctor"])),
+            Some("en".to_owned())
         );
         assert_eq!(
             super::extract_cli_lang_arg(args(&["mogu", "--", "--lang", "zh-CN"])),

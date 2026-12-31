@@ -19,235 +19,75 @@ pub(crate) fn format_title(title: Option<&str>, fallback: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlatformId {
-    #[serde(rename = "bangumi")]
-    Bangumi,
     #[serde(rename = "bilibili")]
     Bilibili,
-    #[serde(rename = "coolapk")]
-    Coolapk,
-    #[serde(rename = "douban")]
-    Douban,
     #[serde(rename = "douyin")]
     Douyin,
-    #[serde(rename = "facebook")]
-    Facebook,
-    #[serde(rename = "instagram")]
-    Instagram,
-    #[serde(rename = "jandan")]
-    Jandan,
-    #[serde(rename = "kuaishou")]
-    Kuaishou,
-    #[serde(rename = "medium")]
-    Medium,
-    #[serde(rename = "pipix")]
-    Pipix,
-    #[serde(rename = "snapchat")]
-    Snapchat,
-    #[serde(rename = "threads")]
-    Threads,
-    #[serde(rename = "tieba")]
-    Tieba,
-    #[serde(rename = "tiktok")]
-    Tiktok,
-    #[serde(rename = "toutiao")]
-    Toutiao,
     #[serde(rename = "twitter")]
     Twitter,
     #[serde(rename = "weibo")]
     Weibo,
-    #[serde(rename = "weixin_article", alias = "wechat_article")]
-    WeixinArticle,
     #[serde(rename = "weixin_channels", alias = "wechat")]
     WeixinChannels,
-    #[serde(rename = "xhs", alias = "xiaohongshu")]
-    Xhs,
-    #[serde(rename = "xiaoheihe")]
-    Xiaoheihe,
-    #[serde(rename = "youtube")]
-    Youtube,
-    #[serde(rename = "zhihu")]
-    Zhihu,
-    #[serde(rename = "zuiyou")]
-    Zuiyou,
 }
 
 impl PlatformId {
-    pub const ALL: [Self; 25] = [
-        Self::Bangumi,
+    pub const ALL: [Self; 5] = [
         Self::Bilibili,
-        Self::Coolapk,
-        Self::Douban,
         Self::Douyin,
-        Self::Facebook,
-        Self::Instagram,
-        Self::Jandan,
-        Self::Kuaishou,
-        Self::Medium,
-        Self::Pipix,
-        Self::Snapchat,
-        Self::Threads,
-        Self::Tieba,
-        Self::Tiktok,
-        Self::Toutiao,
         Self::Twitter,
         Self::Weibo,
-        Self::WeixinArticle,
         Self::WeixinChannels,
-        Self::Xhs,
-        Self::Xiaoheihe,
-        Self::Youtube,
-        Self::Zhihu,
-        Self::Zuiyou,
     ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Bangumi => "bangumi",
             Self::Bilibili => "bilibili",
-            Self::Coolapk => "coolapk",
-            Self::Douban => "douban",
             Self::Douyin => "douyin",
-            Self::Facebook => "facebook",
-            Self::Instagram => "instagram",
-            Self::Jandan => "jandan",
-            Self::Kuaishou => "kuaishou",
-            Self::Medium => "medium",
-            Self::Pipix => "pipix",
-            Self::Snapchat => "snapchat",
-            Self::Threads => "threads",
-            Self::Tieba => "tieba",
-            Self::Tiktok => "tiktok",
-            Self::Toutiao => "toutiao",
             Self::Twitter => "twitter",
             Self::Weibo => "weibo",
-            Self::WeixinArticle => "weixin_article",
             Self::WeixinChannels => "weixin_channels",
-            Self::Xhs => "xhs",
-            Self::Xiaoheihe => "xiaoheihe",
-            Self::Youtube => "youtube",
-            Self::Zhihu => "zhihu",
-            Self::Zuiyou => "zuiyou",
         }
     }
 
     /// Filename prefix such as `WeixinChannels` or `Douyin`.
     pub const fn file_prefix(self) -> &'static str {
         match self {
-            Self::Bangumi => "Bangumi",
             Self::Bilibili => "Bilibili",
-            Self::Coolapk => "Coolapk",
-            Self::Douban => "Douban",
             Self::Douyin => "Douyin",
-            Self::Facebook => "Facebook",
-            Self::Instagram => "Instagram",
-            Self::Jandan => "Jandan",
-            Self::Kuaishou => "Kuaishou",
-            Self::Medium => "Medium",
-            Self::Pipix => "Pipix",
-            Self::Snapchat => "Snapchat",
-            Self::Threads => "Threads",
-            Self::Tieba => "Tieba",
-            Self::Tiktok => "TikTok",
-            Self::Toutiao => "Toutiao",
             Self::Twitter => "Twitter",
             Self::Weibo => "Weibo",
-            Self::WeixinArticle => "WeixinArticle",
             Self::WeixinChannels => "WeixinChannels",
-            Self::Xhs => "Xhs",
-            Self::Xiaoheihe => "Xiaoheihe",
-            Self::Youtube => "YouTube",
-            Self::Zhihu => "Zhihu",
-            Self::Zuiyou => "Zuiyou",
         }
     }
 
     pub fn display_name(self) -> &'static str {
         crate::i18n::t(match self {
-            Self::Bangumi => "platform.name.bangumi",
             Self::Bilibili => "platform.name.bilibili",
-            Self::Coolapk => "platform.name.coolapk",
-            Self::Douban => "platform.name.douban",
             Self::Douyin => "platform.name.douyin",
-            Self::Facebook => "platform.name.facebook",
-            Self::Instagram => "platform.name.instagram",
-            Self::Jandan => "platform.name.jandan",
-            Self::Kuaishou => "platform.name.kuaishou",
-            Self::Medium => "platform.name.medium",
-            Self::Pipix => "platform.name.pipix",
-            Self::Snapchat => "platform.name.snapchat",
-            Self::Threads => "platform.name.threads",
-            Self::Tieba => "platform.name.tieba",
-            Self::Tiktok => "platform.name.tiktok",
-            Self::Toutiao => "platform.name.toutiao",
             Self::Twitter => "platform.name.twitter",
             Self::Weibo => "platform.name.weibo",
-            Self::WeixinArticle => "platform.name.weixin_article",
             Self::WeixinChannels => "platform.name.weixin_channels",
-            Self::Xhs => "platform.name.xhs",
-            Self::Xiaoheihe => "platform.name.xiaoheihe",
-            Self::Youtube => "platform.name.youtube",
-            Self::Zhihu => "platform.name.zhihu",
-            Self::Zuiyou => "platform.name.zuiyou",
         })
     }
 
     pub fn default_title(self) -> &'static str {
         crate::i18n::t(match self {
-            Self::Bangumi => "platform.default_title.bangumi",
             Self::Bilibili => "platform.default_title.bilibili",
-            Self::Coolapk => "platform.default_title.coolapk",
-            Self::Douban => "platform.default_title.douban",
             Self::Douyin => "platform.default_title.douyin",
-            Self::Facebook => "platform.default_title.facebook",
-            Self::Instagram => "platform.default_title.instagram",
-            Self::Jandan => "platform.default_title.jandan",
-            Self::Kuaishou => "platform.default_title.kuaishou",
-            Self::Medium => "platform.default_title.medium",
-            Self::Pipix => "platform.default_title.pipix",
-            Self::Snapchat => "platform.default_title.snapchat",
-            Self::Threads => "platform.default_title.threads",
-            Self::Tieba => "platform.default_title.tieba",
-            Self::Tiktok => "platform.default_title.tiktok",
-            Self::Toutiao => "platform.default_title.toutiao",
             Self::Twitter => "platform.default_title.twitter",
             Self::Weibo => "platform.default_title.weibo",
-            Self::WeixinArticle => "platform.default_title.weixin_article",
             Self::WeixinChannels => "platform.default_title.weixin_channels",
-            Self::Xhs => "platform.default_title.xhs",
-            Self::Xiaoheihe => "platform.default_title.xiaoheihe",
-            Self::Youtube => "platform.default_title.youtube",
-            Self::Zhihu => "platform.default_title.zhihu",
-            Self::Zuiyou => "platform.default_title.zuiyou",
         })
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "bangumi" | "bgm" => Some(Self::Bangumi),
             "bilibili" => Some(Self::Bilibili),
-            "coolapk" => Some(Self::Coolapk),
-            "douban" => Some(Self::Douban),
             "douyin" => Some(Self::Douyin),
-            "facebook" | "fb" => Some(Self::Facebook),
-            "instagram" | "ins" | "ig" => Some(Self::Instagram),
-            "jandan" => Some(Self::Jandan),
-            "kuaishou" | "ks" => Some(Self::Kuaishou),
-            "medium" => Some(Self::Medium),
-            "pipix" => Some(Self::Pipix),
-            "snapchat" => Some(Self::Snapchat),
-            "threads" => Some(Self::Threads),
-            "tieba" => Some(Self::Tieba),
-            "tiktok" => Some(Self::Tiktok),
-            "toutiao" => Some(Self::Toutiao),
             "twitter" | "x" => Some(Self::Twitter),
             "weibo" => Some(Self::Weibo),
-            "weixin_article" | "wechat_article" => Some(Self::WeixinArticle),
             "weixin_channels" | "wechat" => Some(Self::WeixinChannels),
-            "xhs" | "xiaohongshu" | "rednote" => Some(Self::Xhs),
-            "xiaoheihe" | "heybox" | "xhh" => Some(Self::Xiaoheihe),
-            "youtube" | "ytb" | "yt" => Some(Self::Youtube),
-            "zhihu" => Some(Self::Zhihu),
-            "zuiyou" => Some(Self::Zuiyou),
             _ => None,
         }
     }
@@ -900,18 +740,6 @@ impl ResolvedPost {
 }
 
 pub fn download_file_stem(platform: PlatformId, canonical_url: &Url, post_id: &str) -> String {
-    // Query-form URLs (such as `/s`, `/post?pid=...`, `/watch?v=...`) end in a
-    // non-identifier path segment; use the derived post id for a stable,
-    // collision-free stem.
-    if matches!(
-        platform,
-        PlatformId::Facebook | PlatformId::WeixinArticle | PlatformId::Youtube | PlatformId::Zuiyou
-    ) {
-        let slug = sanitize_filename_component(post_id);
-        if !slug.is_empty() {
-            return format!("{}_{slug}", platform.file_prefix());
-        }
-    }
     let from_canonical = canonical_url
         .path_segments()
         .into_iter()
@@ -1017,7 +845,7 @@ mod tests {
             PlatformId::WeixinChannels,
             "export/UzFfBgAAxN6nSDBBUACfjMzT4DCgIrzfaAMsA2Z5MZdjdIWLCi-NdGBi-Q",
             Url::parse("https://weixin.qq.com/sph/AzJ7CGPYWD").unwrap(),
-            Some("免費領強力道具！零氪也能當大佬！".into()),
+            Some("免费领强力道具！零氪也能当大佬！".into()),
             None,
             sample_source("v.mp4"),
             Vec::new(),
@@ -1047,50 +875,6 @@ mod tests {
                 "170001",
             ),
             "Bilibili_BV1GJ411x7h7_p2"
-        );
-        assert_eq!(
-            download_file_stem(
-                PlatformId::WeixinArticle,
-                &Url::parse("https://mp.weixin.qq.com/s/AbCdEf123456").unwrap(),
-                "AbCdEf123456",
-            ),
-            "WeixinArticle_AbCdEf123456"
-        );
-        // The query-form path segment is `/s`, so the stem must come from the
-        // derived post id instead.
-        assert_eq!(
-            download_file_stem(
-                PlatformId::WeixinArticle,
-                &Url::parse("https://mp.weixin.qq.com/s?__biz=abc&mid=42&idx=1&sn=deadbeef")
-                    .unwrap(),
-                "deadbeef",
-            ),
-            "WeixinArticle_deadbeef"
-        );
-        assert_eq!(
-            download_file_stem(
-                PlatformId::Zuiyou,
-                &Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942")
-                    .unwrap(),
-                "423835942",
-            ),
-            "Zuiyou_423835942"
-        );
-        assert_eq!(
-            download_file_stem(
-                PlatformId::Youtube,
-                &Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap(),
-                "dQw4w9WgXcQ",
-            ),
-            "YouTube_dQw4w9WgXcQ"
-        );
-        assert_eq!(
-            download_file_stem(
-                PlatformId::Facebook,
-                &Url::parse("https://www.facebook.com/watch?v=9876543210").unwrap(),
-                "9876543210",
-            ),
-            "Facebook_9876543210"
         );
     }
 
@@ -1147,8 +931,8 @@ mod tests {
         let post = post.with_content(Some("  \n ".into()));
         assert!(post.content.is_none());
 
-        let post = post.with_content(Some("  # 標題\n\n正文  ".into()));
-        assert_eq!(post.content.as_deref(), Some("# 標題\n\n正文"));
+        let post = post.with_content(Some("  # 标题\n\n正文  ".into()));
+        assert_eq!(post.content.as_deref(), Some("# 标题\n\n正文"));
     }
 
     #[test]
@@ -1191,9 +975,9 @@ mod tests {
     #[test]
     fn mixed_posts_require_at_least_one_item() {
         let result = ResolvedPost::new_mixed(
-            PlatformId::Zuiyou,
+            PlatformId::Weibo,
             "423835942",
-            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
+            Url::parse("https://weibo.com/detail/423835942").unwrap(),
             None,
             None,
             Vec::new(),
@@ -1204,10 +988,10 @@ mod tests {
     #[test]
     fn mixed_posts_preserve_media_item_order() {
         let post = ResolvedPost::new_mixed(
-            PlatformId::Zuiyou,
+            PlatformId::Weibo,
             "423835942",
-            Url::parse("https://share.xiaochuankeji.cn/hybrid/share/post?pid=423835942").unwrap(),
-            Some("混合貼文".into()),
+            Url::parse("https://weibo.com/detail/423835942").unwrap(),
+            Some("混合贴文".into()),
             Some(sample_source("cover.jpg").url),
             vec![
                 MediaItem::Image {

@@ -688,7 +688,7 @@ mod tests {
     fn quality_ladder_continues_only_for_missing_streams_and_network_errors() {
         assert!(should_try_next_quality(&Error::MediaUnavailable));
         assert!(should_try_next_quality(&Error::Network(
-            "上游回傳 HTTP 500".into()
+            "上游回传 HTTP 500".into()
         )));
     }
 }

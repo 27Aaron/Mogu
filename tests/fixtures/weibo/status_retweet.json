@@ -1,9 +1,9 @@
 {
   "ok": 1,
-  "text_raw": "轉發內容",
+  "text_raw": "转发内容",
   "retweeted_status": {
     "ok": 1,
-    "text_raw": "原文內容",
+    "text_raw": "原文内容",
     "pic_ids": ["r1"],
     "pic_infos": {
       "r1": {

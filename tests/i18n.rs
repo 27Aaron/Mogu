@@ -1,7 +1,7 @@
 //! Integration tests for runtime locale switching across library and CLI.
 //!
 //! Kept in its own integration test binary so process-global locale changes
-//! never race with parallel unit tests that assert the default `zh-TW` output.
+//! never race with parallel unit tests that assert the default `en` output.
 
 use std::path::PathBuf;
 
@@ -31,16 +31,10 @@ fn switching_locales_updates_errors_platforms_and_guides() {
     assert_eq!(PlatformId::Bilibili.display_name(), "Bilibili");
     assert_eq!(PlatformId::Bilibili.default_title(), "Bilibili Video");
     assert!(
-        platform_spec(PlatformId::Youtube)
+        platform_spec(PlatformId::Weibo)
             .capability_note()
-            .contains("yt-dlp")
+            .contains("anonymous")
     );
-
-    set_locale(Locale::ZhTw);
-    assert_eq!(current_locale(), Locale::ZhTw);
-    assert_eq!(Error::NotFound.to_string(), "內容不存在、已刪除或不可見");
-    assert_eq!(PlatformId::Bilibili.display_name(), "嗶哩嗶哩");
-    assert_eq!(PlatformId::Bilibili.default_title(), "嗶哩嗶哩影片");
 
     set_locale(Locale::ZhCn);
     assert_eq!(current_locale(), Locale::ZhCn);
@@ -57,27 +51,6 @@ fn switching_locales_updates_errors_platforms_and_guides() {
             .unwrap()
             .cookie_guide()
             .contains("登录")
-    );
-
-    set_locale(Locale::Ru);
-    assert_eq!(
-        Error::NotFound.to_string(),
-        "Контент не найден, удалён или недоступен"
-    );
-    assert_eq!(PlatformId::WeixinArticle.display_name(), "Статьи WeChat");
-    assert_eq!(PlatformId::Youtube.default_title(), "Видео YouTube");
-
-    set_locale(Locale::Ja);
-    assert_eq!(
-        Error::NotFound.to_string(),
-        "コンテンツが存在しないか、削除・非公開になっています"
-    );
-    assert_eq!(PlatformId::Youtube.default_title(), "YouTube 動画");
-    assert!(
-        platform_auth_spec(PlatformId::Zhihu)
-            .unwrap()
-            .cookie_guide()
-            .contains("d_c0")
     );
 
     // Restore default at the end.
