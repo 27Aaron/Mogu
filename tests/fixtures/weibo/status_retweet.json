@@ -1,0 +1,16 @@
+{
+  "ok": 1,
+  "text_raw": "转发内容",
+  "user": { "screen_name": "转发者" },
+  "retweeted_status": {
+    "ok": 1,
+    "text_raw": "原文内容",
+    "pic_ids": ["r1"],
+    "pic_infos": {
+      "r1": {
+        "type": "pic",
+        "largest": { "url": "https://wx2.sinaimg.cn/large/retweet.jpg", "width": 600, "height": 800 }
+      }
+    }
+  }
+}
