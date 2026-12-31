@@ -1,0 +1,12 @@
+{
+  "code": 0,
+  "message": "OK",
+  "data": {
+    "sid": 2854883,
+    "cdns": [
+      "https://upos-sz-mirrorhw.bilivideo.com/audio.m4a?auth=1",
+      "https://upos-hz-mirrorakam.akamaized.net/audio.m4a?auth=2",
+      "https://evil.example.com/audio.m4a"
+    ]
+  }
+}

@@ -253,6 +253,7 @@ fn build_tasks(post: &Post) -> Vec<FileTask> {
             let default_ext = match item.kind {
                 MediaKind::Image => "jpg",
                 MediaKind::Video | MediaKind::Gif => "mp4",
+                MediaKind::Audio => "m4a",
                 MediaKind::LivePhoto => unreachable!(),
             };
             let ext = extension_for_url(&item.url, default_ext);
@@ -897,7 +898,21 @@ fn extension_for_url(raw: &str, default: &str) -> String {
     if let Some(ext) = ext
         && matches!(
             ext.as_str(),
-            "jpg" | "jpeg" | "png" | "webp" | "gif" | "mp4" | "mov" | "webm" | "m4v"
+            "jpg"
+                | "jpeg"
+                | "png"
+                | "webp"
+                | "gif"
+                | "mp4"
+                | "mov"
+                | "webm"
+                | "m4v"
+                | "m4a"
+                | "mp3"
+                | "aac"
+                | "ogg"
+                | "wav"
+                | "flac"
         )
     {
         return ext;
