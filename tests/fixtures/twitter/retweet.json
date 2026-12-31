@@ -1,0 +1,37 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2139000000000000004",
+        "core": {
+          "user_results": {
+            "result": { "legacy": { "name": "NASA", "screen_name": "NASA" } }
+          }
+        },
+        "legacy": {
+          "full_text": "RT @NASA: Original post content",
+          "retweeted_status_result": {
+            "result": {
+              "__typename": "Tweet",
+              "rest_id": "2138009661886365950",
+              "legacy": {
+                "full_text": "Original post content https://t.co/orig",
+                "extended_entities": {
+                  "media": [
+                    {
+                      "type": "photo",
+                      "url": "https://t.co/orig",
+                      "media_url_https": "https://pbs.twimg.com/media/Retweeted.jpg",
+                      "original_info": { "width": 900, "height": 600 }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "data": {
+    "tweetResult": {
+      "result": {
+        "__typename": "Tweet",
+        "rest_id": "2138297002676863173",
+        "core": {
+          "user_results": {
+            "result": {
+              "legacy": { "name": "NASA", "screen_name": "NASA" }
+            }
+          }
+        },
+        "legacy": {
+          "full_text": "This year was big for exploration.\n\nSee what we have planned https://t.co/pqMcDT3ZSi",
+          "entities": {
+            "media": [
+              {
+                "type": "video",
+                "url": "https://t.co/pqMcDT3ZSi",
+                "media_url_https": "https://pbs.twimg.com/media/HazBymEWcAAnxqi.png",
+                "original_info": { "width": 720, "height": 405 },
+                "video_info": {
+                  "duration_millis": 91724,
+                  "variants": [
+                    {
+                      "content_type": "application/x-mpegURL",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/pl/DpayLgX1vUvL8vgc.m3u8?tag=16"
+                    },
+                    {
+                      "bitrate": 832000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/640x360/wGBQxb9YDJNgCWVO.mp4?tag=16"
+                    },
+                    {
+                      "bitrate": 10368000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/1920x1080/Bl71tgNabyJHaVy5.mp4?tag=16"
+                    },
+                    {
+                      "bitrate": 2176000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/1280x720/rXbJkL4fQf7pEh0E.mp4?tag=16"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "extended_entities": {
+            "media": [
+              {
+                "type": "video",
+                "url": "https://t.co/pqMcDT3ZSi",
+                "media_url_https": "https://pbs.twimg.com/media/HazBymEWcAAnxqi.png",
+                "original_info": { "width": 720, "height": 405 },
+                "video_info": {
+                  "duration_millis": 91724,
+                  "variants": [
+                    {
+                      "content_type": "application/x-mpegURL",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/pl/DpayLgX1vUvL8vgc.m3u8?tag=16"
+                    },
+                    {
+                      "bitrate": 832000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/640x360/wGBQxb9YDJNgCWVO.mp4?tag=16"
+                    },
+                    {
+                      "bitrate": 10368000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/1920x1080/Bl71tgNabyJHaVy5.mp4?tag=16"
+                    },
+                    {
+                      "bitrate": 2176000,
+                      "content_type": "video/mp4",
+                      "url": "https://video.twimg.com/amplify_video/2138296919491219456/vid/avc1/1280x720/rXbJkL4fQf7pEh0E.mp4?tag=16"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

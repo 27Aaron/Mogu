@@ -1,3 +1,4 @@
+pub mod twitter;
 pub mod weibo;
 
 use std::sync::Arc;
@@ -50,9 +51,10 @@ pub struct PlatformRegistry {
 
 impl PlatformRegistry {
     pub fn new() -> Self {
+        let twitter: Arc<dyn Platform> = Arc::new(twitter::TwitterPlatform::new());
         let weibo: Arc<dyn Platform> = Arc::new(weibo::WeiboPlatform::new());
         Self {
-            platforms: vec![weibo],
+            platforms: vec![twitter, weibo],
         }
     }
 

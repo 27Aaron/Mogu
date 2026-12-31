@@ -12,6 +12,9 @@ pub enum Error {
     #[error("需要登录或 Cookie 已失效")]
     LoginRequired,
 
+    #[error("内容不可用: {0}")]
+    ContentUnavailable(String),
+
     #[error("没有可用的媒体地址")]
     MediaUnavailable,
 
