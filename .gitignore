@@ -4,8 +4,8 @@
 rustc-ice-*.txt
 
 # Local state database and secrets
-mogu.db
-mogu.db-*
+prism.db
+prism.db-*
 .env
 .env.local
 .env.*.local

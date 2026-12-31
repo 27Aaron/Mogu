@@ -1,5 +1,5 @@
 {
-  description = "Rust development environment for Mogu";
+  description = "Rust development environment for Prism";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
