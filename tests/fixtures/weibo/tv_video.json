@@ -4,8 +4,8 @@
   "data": {
     "Component_Play_Playinfo": {
       "urls": {
-        "高清 1080P": "//f.video.weibocdn.com/tv-1080.mp4?auth=1",
-        "标清 480P": "//f.video.weibocdn.com/tv-480.mp4"
+        "标清 480P": "//f.video.weibocdn.com/tv-480.mp4",
+        "高清 1080P": "//f.video.weibocdn.com/tv-1080.mp4?auth=1"
       },
       "cover_image": "//wx2.sinaimg.cn/large/tv-cover.jpg",
       "text": "<a href=\"//s.weibo.com\">#话题#</a> 影片标题",

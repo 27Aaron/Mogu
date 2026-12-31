@@ -75,6 +75,7 @@ pub struct DownloadResult {
 enum TaskRole {
     Primary,
     LiveVideo,
+    DashAudio,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +84,7 @@ struct FileTask {
     media_index: usize,
     role: TaskRole,
     filename: String,
+    final_filename: Option<String>,
     url: String,
     backup_urls: Vec<String>,
 }
@@ -199,12 +201,33 @@ pub async fn download_post(
         else {
             continue;
         };
+        let output_path = if let Some(final_filename) = &primary.final_filename {
+            let Some(audio) = tasks
+                .iter()
+                .find(|task| task.media_index == media_index && task.role == TaskRole::DashAudio)
+            else {
+                let _ = fs::remove_dir_all(&output_dir).await;
+                return Err(Error::Download("DASH 音频流任务缺失".into()));
+            };
+            let video_tmp = output_dir.join(&primary.filename);
+            let audio_tmp = output_dir.join(&audio.filename);
+            let final_path = output_dir.join(final_filename);
+            if let Err(error) = merge_av(&video_tmp, &audio_tmp, &final_path).await {
+                let _ = fs::remove_dir_all(&output_dir).await;
+                return Err(error);
+            }
+            let _ = fs::remove_file(&video_tmp).await;
+            let _ = fs::remove_file(&audio_tmp).await;
+            final_path
+        } else {
+            output_dir.join(&primary.filename)
+        };
         let video_path = tasks
             .iter()
             .find(|task| task.media_index == media_index && task.role == TaskRole::LiveVideo)
             .map(|task| output_dir.join(&task.filename));
         media.push(DownloadedFile {
-            path: output_dir.join(&primary.filename),
+            path: output_path,
             kind: item.kind,
             width: item.width,
             height: item.height,
@@ -214,6 +237,31 @@ pub async fn download_post(
     }
 
     Ok(DownloadResult { output_dir, media })
+}
+
+async fn merge_av(video: &Path, audio: &Path, output: &Path) -> Result<()> {
+    let status = tokio::process::Command::new("ffmpeg")
+        .arg("-y")
+        .arg("-v")
+        .arg("error")
+        .arg("-i")
+        .arg(video)
+        .arg("-i")
+        .arg(audio)
+        .arg("-c")
+        .arg("copy")
+        .arg("-movflags")
+        .arg("+faststart")
+        .arg(output)
+        .status()
+        .await
+        .map_err(|error| Error::Download(format!("启动 ffmpeg 失败: {error}")))?;
+    if !status.success() {
+        return Err(Error::Download(format!(
+            "ffmpeg 合并音视频失败 (exit {status})"
+        )));
+    }
+    Ok(())
 }
 
 fn build_tasks(post: &Post) -> Vec<FileTask> {
@@ -235,6 +283,7 @@ fn build_tasks(post: &Post) -> Vec<FileTask> {
                 media_index,
                 role: TaskRole::Primary,
                 filename: format!("{stem}.{image_ext}"),
+                final_filename: None,
                 url: item.url.clone(),
                 backup_urls: item.backup_urls.clone(),
             });
@@ -245,10 +294,32 @@ fn build_tasks(post: &Post) -> Vec<FileTask> {
                     media_index,
                     role: TaskRole::LiveVideo,
                     filename: format!("{stem}_video.{video_ext}"),
+                    final_filename: None,
                     url: video_url.clone(),
                     backup_urls: Vec::new(),
                 });
             }
+        } else if item.kind == MediaKind::Video
+            && let Some(audio_url) = &item.audio_url
+        {
+            tasks.push(FileTask {
+                index: tasks.len(),
+                media_index,
+                role: TaskRole::Primary,
+                filename: format!(".{stem}.video.m4s"),
+                final_filename: Some(format!("{stem}.mp4")),
+                url: item.url.clone(),
+                backup_urls: item.backup_urls.clone(),
+            });
+            tasks.push(FileTask {
+                index: tasks.len(),
+                media_index,
+                role: TaskRole::DashAudio,
+                filename: format!(".{stem}.audio.m4a"),
+                final_filename: None,
+                url: audio_url.clone(),
+                backup_urls: item.audio_backup_urls.clone(),
+            });
         } else {
             let default_ext = match item.kind {
                 MediaKind::Image => "jpg",
@@ -262,6 +333,7 @@ fn build_tasks(post: &Post) -> Vec<FileTask> {
                 media_index,
                 role: TaskRole::Primary,
                 filename: format!("{stem}.{ext}"),
+                final_filename: None,
                 url: item.url.clone(),
                 backup_urls: item.backup_urls.clone(),
             });
@@ -1182,5 +1254,99 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[0].filename, "001_标题.jpg");
         assert_eq!(tasks[1].filename, "002_标题.jpg");
+    }
+
+    #[test]
+    fn builds_dash_video_and_audio_tasks() {
+        let mut media = crate::model::MediaItem::video(
+            "https://upos-sz-estgoss.bilivideo.com/video.m4s".into(),
+            None,
+            3840,
+            2160,
+            Some(10.0),
+            vec![],
+        );
+        media.audio_url = Some("https://upos-sz-estgoss.bilivideo.com/audio.m4a".into());
+        media.audio_backup_urls = vec!["https://upos-sz-mirrorcos.bilivideo.com/audio.m4a".into()];
+        let post = Post {
+            platform: PlatformId::Bilibili,
+            id: "BV1R6NFzXE1H".into(),
+            kind: PostKind::Video,
+            title: "DASH 测试".into(),
+            content: String::new(),
+            raw_url: String::new(),
+            author: None,
+            media: vec![media],
+        };
+        let tasks = build_tasks(&post);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].role, TaskRole::Primary);
+        assert_eq!(tasks[0].filename, ".DASH-测试.video.m4s");
+        assert_eq!(tasks[0].final_filename.as_deref(), Some("DASH-测试.mp4"));
+        assert_eq!(tasks[1].role, TaskRole::DashAudio);
+        assert_eq!(tasks[1].filename, ".DASH-测试.audio.m4a");
+        assert_eq!(
+            tasks[1].url,
+            "https://upos-sz-estgoss.bilivideo.com/audio.m4a"
+        );
+        assert_eq!(
+            tasks[1].backup_urls,
+            vec!["https://upos-sz-mirrorcos.bilivideo.com/audio.m4a".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn merges_audio_and_video_streams_with_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("video.m4s");
+        let audio = dir.path().join("audio.m4a");
+        let output = dir.path().join("output.mp4");
+
+        let status = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=64x64:rate=10",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-an",
+                "-f",
+                "mp4",
+            ])
+            .arg(&video)
+            .status()
+            .await
+            .expect("ffmpeg should be installed");
+        assert!(status.success());
+
+        let status = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440",
+                "-t",
+                "1",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&audio)
+            .status()
+            .await
+            .expect("ffmpeg should be installed");
+        assert!(status.success());
+
+        merge_av(&video, &audio, &output).await.unwrap();
+        assert!(output.exists());
+        assert!(std::fs::metadata(&output).unwrap().len() > 1000);
     }
 }

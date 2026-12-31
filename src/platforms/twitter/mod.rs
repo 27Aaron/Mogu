@@ -29,7 +29,7 @@ impl Platform for TwitterPlatform {
     }
 
     fn display_name(&self) -> &'static str {
-        "Twitter"
+        "推特"
     }
 
     fn supported_types(&self) -> &'static [&'static str] {
