@@ -3,11 +3,13 @@ use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use prism::config::{ConfigStore, PlatformConfig, ProxyTarget, load_default_for, normalize_cookie};
 use prism::download::{self, Progress as DownloadProgress};
+use prism::platforms::wechat_channels;
 use prism::{DownloadOptions, Error, PlatformId, Prism, Result, platforms::ParseRequest};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
@@ -30,9 +32,21 @@ enum Commands {
     /// 列出支持的平台
     #[command(alias = "ls")]
     Platforms(OutputArgs),
+    /// 扫码登录并保存平台 Cookie
+    Login(LoginArgs),
     /// 设置平台代理与 Cookie
     #[command(subcommand)]
     Set(SetCommand),
+}
+
+#[derive(Args)]
+struct LoginArgs {
+    /// 平台 ID（当前支持 wechat_channels）
+    #[arg(default_value = "wechat_channels")]
+    platform: String,
+    /// 登录代理，默认读取平台解析代理
+    #[arg(long)]
+    proxy: Option<String>,
 }
 
 #[derive(Args)]
@@ -163,7 +177,7 @@ fn main() -> ExitCode {
     }
     let first = raw[0].as_str();
     if !first.starts_with('-')
-        && !"parse p download d dl platforms ls set help"
+        && !"parse p download d dl platforms ls set login help"
             .split(' ')
             .any(|c| c == first)
     {
@@ -197,6 +211,7 @@ fn main() -> ExitCode {
             })
         }
         Commands::Set(c) => run_set(c),
+        Commands::Login(a) => run_async(run_login(a)),
         Commands::Parse(a) => run_async(async {
             let (p, url, req, _) = resolve_input(&a.input, a.proxy, a.cookie)?;
             let post = p.resolve(url, &req).await?;
@@ -236,6 +251,52 @@ type Resolved = (
     ParseRequest,
     PlatformConfig,
 );
+
+fn parse_platform_arg(raw: &str) -> Result<PlatformId> {
+    PlatformId::parse(raw).ok_or_else(|| {
+        let a = PlatformId::ALL.map(PlatformId::as_str).join("、");
+        cfg_err(format!(
+            "未知平台: {raw}\n可用平台: {a}\n查看全部平台: prism platforms"
+        ))
+    })
+}
+
+async fn run_login(args: LoginArgs) -> Result<()> {
+    let id = parse_platform_arg(&args.platform)?;
+    if id != PlatformId::WechatChannels {
+        return Err(cfg_err(format!(
+            "平台 {} 暂不支持扫码登录\n当前支持: wechat_channels",
+            id.as_str()
+        )));
+    }
+    let cfg = load_default_for(Some(id))?;
+    let proxy = args.proxy.or(cfg.parse_proxy);
+    eprintln!("正在获取微信扫码登录二维码...");
+    let session = wechat_channels::login::start_web_qr_login_with_proxy(proxy.as_deref()).await?;
+    print_yuanbao_qr(&session);
+    eprintln!("请使用微信扫描上方二维码，并在手机上确认登录（约 3 分钟内有效）");
+    let cookie = match wechat_channels::login::wait_web_qr_login(
+        &session,
+        Duration::from_secs(1),
+        Duration::from_secs(180),
+    )
+    .await
+    {
+        Ok(cookie) => normalize_cookie(&cookie),
+        Err(Error::LoginRequired) => {
+            eprintln!("扫码登录未完成（二维码已过期、被取消或账号未绑定元宝），请重新运行。");
+            return Err(Error::LoginRequired);
+        }
+        Err(error) => return Err(error),
+    };
+    let store = ConfigStore::open_default()?;
+    store.set_cookie(id, &cookie)?;
+    println!(
+        "已保存 {} Cookie。之后解析或下载该平台内容时会自动使用。",
+        id.as_str()
+    );
+    Ok(())
+}
 fn resolve_input(input: &[String], proxy: Option<String>, ck: Option<String>) -> Result<Resolved> {
     let (p, url) = Prism::new().resolve_url(&input.join(" "))?;
     let cfg = load_default_for(Some(p.id()))?;
@@ -292,14 +353,7 @@ async fn run_download(args: DownloadArgs) -> Result<()> {
 fn run_set(command: SetCommand) -> Result<()> {
     let store = ConfigStore::open_default()?;
     let cj = |p: PlatformId, c: &PlatformConfig| json!({"id": p.as_str(), "name": p.display_name(), "parse_proxy": c.parse_proxy, "download_proxy": c.download_proxy, "cookie": c.cookie.is_some()});
-    let parse_p = |raw: &str| {
-        PlatformId::parse(raw).ok_or_else(|| {
-            let a = PlatformId::ALL.map(PlatformId::as_str).join("、");
-            cfg_err(format!(
-                "未知平台: {raw}\n可用平台: {a}\n查看全部平台: prism platforms"
-            ))
-        })
-    };
+    let parse_p = parse_platform_arg;
     match command {
         SetCommand::List(out) => {
             let rows = store.rows(&PlatformId::ALL)?;
@@ -533,5 +587,188 @@ impl DownloadProgress for CliProgress {
         {
             bar.finish_and_clear();
         }
+    }
+}
+
+fn print_yuanbao_qr(session: &wechat_channels::login::QrLoginSession) {
+    match render_terminal_qr_jpeg(session.qrcode_image()) {
+        Some(art) => {
+            println!();
+            if std::io::stdout().is_terminal() {
+                println!("\x1b[30;47m{art}\x1b[0m");
+            } else {
+                println!("{art}");
+            }
+            println!();
+        }
+        None => {
+            eprintln!(
+                "终端二维码渲染失败，可尝试打开图片链接扫码: {}",
+                session.qrcode_url()
+            );
+        }
+    }
+}
+
+fn render_terminal_qr_jpeg(image: &[u8]) -> Option<String> {
+    use jpeg_decoder::{Decoder, PixelFormat};
+    use std::io::Cursor;
+
+    const MAX_QR_IMAGE_DIMENSION: usize = 4096;
+
+    let mut decoder = Decoder::new(Cursor::new(image));
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    let width = usize::from(info.width);
+    let height = usize::from(info.height);
+    if width == 0
+        || height == 0
+        || width > MAX_QR_IMAGE_DIMENSION
+        || height > MAX_QR_IMAGE_DIMENSION
+    {
+        return None;
+    }
+    let mut pixels = decoder.decode().ok()?;
+    let luma = match info.pixel_format {
+        PixelFormat::L8 => pixels,
+        PixelFormat::RGB24 => {
+            let pixel_count = width.checked_mul(height)?;
+            if pixels.len() != pixel_count.checked_mul(3)? {
+                return None;
+            }
+            for index in 0..pixel_count {
+                let offset = index * 3;
+                let value = u32::from(pixels[offset]) * 299
+                    + u32::from(pixels[offset + 1]) * 587
+                    + u32::from(pixels[offset + 2]) * 114;
+                pixels[index] = u8::try_from(value / 1000).ok()?;
+            }
+            pixels.truncate(pixel_count);
+            pixels
+        }
+        _ => return None,
+    };
+    render_terminal_qr_luma(&luma, width, height)
+}
+
+fn render_terminal_qr_luma(pixels: &[u8], width: usize, height: usize) -> Option<String> {
+    const DARK_THRESHOLD: u8 = 128;
+
+    if width == 0 || width != height || pixels.len() != width.checked_mul(height)? {
+        return None;
+    }
+
+    let mut min_x = width;
+    let mut min_y = height;
+    for (index, value) in pixels.iter().enumerate() {
+        if *value < DARK_THRESHOLD {
+            min_x = min_x.min(index % width);
+            min_y = min_y.min(index / width);
+        }
+    }
+    if min_x == width || min_y == height {
+        return None;
+    }
+
+    let row = &pixels[min_y * width..(min_y + 1) * width];
+    let mut runs = Vec::new();
+    let mut current_dark = row[0] < DARK_THRESHOLD;
+    let mut current_len = 1usize;
+    for value in &row[1..] {
+        let dark = *value < DARK_THRESHOLD;
+        if dark == current_dark {
+            current_len += 1;
+        } else {
+            runs.push(current_len);
+            current_dark = dark;
+            current_len = 1;
+        }
+    }
+    runs.push(current_len);
+
+    let module_size = runs
+        .into_iter()
+        .filter(|length| *length >= 2)
+        .reduce(gcd)
+        .filter(|size| *size >= 2 && width.is_multiple_of(*size))?;
+    let modules = width / module_size;
+    let quiet_modules = (min_x / module_size).min(min_y / module_size);
+    let code_modules = modules.checked_sub(quiet_modules.checked_mul(2)?)?;
+    if !(21..=177).contains(&code_modules) || (code_modules - 21) % 4 != 0 {
+        return None;
+    }
+
+    let matrix_len = modules.checked_mul(modules)?;
+    let mut matrix = vec![false; matrix_len];
+    let cell_area = module_size.checked_mul(module_size)?;
+    for cell_y in 0..modules {
+        for cell_x in 0..modules {
+            let mut dark_pixels = 0usize;
+            for y in cell_y * module_size..(cell_y + 1) * module_size {
+                for x in cell_x * module_size..(cell_x + 1) * module_size {
+                    dark_pixels += usize::from(pixels[y * width + x] < DARK_THRESHOLD);
+                }
+            }
+            matrix[cell_y * modules + cell_x] = dark_pixels * 2 >= cell_area;
+        }
+    }
+
+    let mut art = String::with_capacity(matrix_len.saturating_mul(3).saturating_add(modules / 2));
+    for y in (0..modules).step_by(2) {
+        for x in 0..modules {
+            let top = matrix[y * modules + x];
+            let bottom = y + 1 < modules && matrix[(y + 1) * modules + x];
+            art.push(match (top, bottom) {
+                (false, false) => ' ',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (true, true) => '█',
+            });
+        }
+        if y + 2 < modules {
+            art.push('\n');
+        }
+    }
+    Some(art)
+}
+
+fn gcd(mut left: usize, mut right: usize) -> usize {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    left
+}
+
+#[cfg(test)]
+mod qr_tests {
+    use super::*;
+
+    #[test]
+    fn renders_sampled_qr_grid() {
+        let module_size = 2;
+        let modules = 47;
+        let width = module_size * modules;
+        let mut pixels = vec![255; width * width];
+        for module_y in 3..44 {
+            for module_x in 3..44 {
+                for y in module_y * module_size..(module_y + 1) * module_size {
+                    for x in module_x * module_size..(module_x + 1) * module_size {
+                        pixels[y * width + x] = 0;
+                    }
+                }
+            }
+        }
+
+        let art = render_terminal_qr_luma(&pixels, width, width).unwrap();
+        assert_eq!(art.lines().count(), 24);
+        assert!(art.contains('█'));
+    }
+
+    #[test]
+    fn rejects_non_qr_grid_dimensions() {
+        let pixels = vec![0; 40 * 40];
+        assert!(render_terminal_qr_luma(&pixels, 40, 40).is_none());
     }
 }

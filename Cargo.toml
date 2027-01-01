@@ -19,6 +19,7 @@ path = "src/main.rs"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.18"
+jpeg-decoder = { version = "0.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "socks"] }
 rpassword = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
