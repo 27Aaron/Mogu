@@ -12,8 +12,9 @@ Prism 是一个 Rust（2024 edition，MSRV `1.100`）编写的社交媒体链接
 - `src/download/mod.rs`：Range 探测、并发分片/单流/小文件下载、原子临时文件重命名、`ffmpeg` 音视频合并
 - `src/config.rs`：SQLite `prism.db` 存储与 `mtime+size` 进程内缓存（`PRISM_DB`、`0o600`）
 - `src/model.rs` / `src/error.rs` / `src/cookie.rs`：统一数据模型、错误类型与 Cookie 规范化
+- `src/auth.rs`：共用扫码登录类型（`QrPayload` / `QrPollStatus`）、轮询等待与登录 CookieJar
 - `src/platforms/mod.rs`：`Platform` trait、`impl_platform!` 宏、`PlatformRegistry` 与 `hint()` 域名快速分发
-- `src/platforms/<name>/mod.rs`：各平台单文件实现，对外暴露 `pub mod link` / `api` / `parse`；同目录附 `README.md`
+- `src/platforms/<name>/mod.rs`：各平台单文件实现，对外暴露 `pub mod link` / `api` / `parse`（及可选 `login`）；同目录附 `README.md`
 - `tests/`：脱机 fixture 解析测试（`*_parse.rs` + `tests/fixtures/`）与 `#[ignore]` 实网测试（`*_live.rs`）
 
 ## 开发环境与验证命令
@@ -36,7 +37,7 @@ cargo test
 - **禁止 `unsafe`**：保持全仓纯安全 Rust。
 - **解析热路径不回退**：平台解析与链接识别必须继续使用 `src/json.rs`（`Json` / `pick!`）和 `src/url.rs` 的零分配/零正则扫描路径；**不要**重新引入 `regex` 或在平台解析中退回 `serde_json::Value` 全量 DOM 解析。
 - **单遍优先**：优先用 `pick!` 合并同一 JSON 对象的多次键查找，避免重复扫描大对象或对每个媒体 URL 回退到 `Url::parse`。
-- **保持缓存与启动语义**：不要破坏 `http::api_client` 的客户端复用缓存、`ConfigStore` 基于文件元数据的外部变更失效逻辑，以及 `main.rs` 仅在 `parse`/`download` 时才启动 Tokio 运行时的延迟初始化。
+- **保持缓存与启动语义**：不要破坏 `http::api_client` 的客户端复用缓存、`ConfigStore` 基于文件元数据的外部变更失效逻辑，以及 `main.rs` 仅在 `parse`/`download`/`login` 时才启动 Tokio 运行时的延迟初始化。
 - **审慎引入依赖**：尽量复用标准库与现有依赖；新增 crate 前先确认无法用少量代码替代，且不要把仅测试使用的特性/依赖放进 `[dependencies]`。
 
 ## 安全与兼容性红线
@@ -54,7 +55,7 @@ cargo test
 
 ## 新增与维护平台规范
 
-1. 每个平台保持单文件 `src/platforms/<name>/mod.rs`，对外导出 `pub mod link`、`pub mod api`、`pub mod parse`，使用 `impl_platform!` 宏实现 `Platform` trait，并维护同目录 `README.md`。
+1. 每个平台保持单文件 `src/platforms/<name>/mod.rs`，对外导出 `pub mod link`、`pub mod api`、`pub mod parse`（支持扫码登录时另导出 `pub mod login`，共用逻辑放 `src/auth.rs`），使用 `impl_platform!` 宏实现 `Platform` trait，并维护同目录 `README.md`。
 2. 新增平台时同步更新以下关联点（易漏）：
    - `src/model.rs`：`PlatformId` 枚举、`ALL`、`as_str()`、`display_name()`。
    - `src/platforms/mod.rs`：`PlatformRegistry::platforms` 固定数组、`hint()` 域名快速分发、`detect()` 与 `match_candidate()`。

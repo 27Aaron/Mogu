@@ -1,18 +1,18 @@
 use std::collections::hash_map::RandomState;
 use std::fmt;
-use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{
-    ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HeaderMap, ORIGIN, REFERER, SET_COOKIE,
-    USER_AGENT,
-};
-use reqwest::{Client, Proxy, RequestBuilder, StatusCode, redirect::Policy};
+use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT};
+use reqwest::{Client, Proxy, redirect::Policy};
 use url::Url;
 
+use crate::auth::{
+    CookieJar, QrPayload, QrPollStatus, WaitOptions, ensure_success, store_cookies, wait_for_login,
+    with_jar,
+};
 use crate::cookie::{cookie_value, normalized_opt};
 use crate::error::{Error, Result};
 use crate::http::{api_client, map_network_error, read_limited, send_limited, with_headers};
@@ -44,9 +44,10 @@ pub mod parse {
 }
 pub mod login {
     pub use super::{
-        QrLoginSession, QrPollStatus, poll_web_qr_login, start_web_qr_login,
-        start_web_qr_login_with_proxy, wait_web_qr_login,
+        QrLoginSession, poll_web_qr_login, start_web_qr_login, start_web_qr_login_with_proxy,
+        wait_web_qr_login,
     };
+    pub use crate::auth::QrPollStatus;
 }
 
 #[derive(Debug, Default)]
@@ -384,6 +385,11 @@ impl QrLoginSession {
     pub fn qrcode_url(&self) -> &Url {
         &self.qrcode_url
     }
+
+    /// Renderable QR payload for the CLI.
+    pub fn payload(&self) -> QrPayload {
+        QrPayload::Jpeg(self.qrcode_image.clone())
+    }
 }
 
 impl fmt::Debug for QrLoginSession {
@@ -392,33 +398,6 @@ impl fmt::Debug for QrLoginSession {
             .debug_struct("QrLoginSession")
             .field("qrcode", &"<redacted>")
             .finish_non_exhaustive()
-    }
-}
-
-/// Weixin QR authorization state.
-#[derive(Clone, PartialEq, Eq)]
-pub enum QrPollStatus {
-    /// Waiting for a scan.
-    WaitingScan,
-    /// Waiting for confirmation after a scan.
-    WaitingConfirm,
-    /// Confirmation was rejected; the QR remains reusable.
-    Cancelled,
-    /// The QR code expired.
-    Expired,
-    /// Yuanbao returned a usable cookie.
-    Success(String),
-}
-
-impl fmt::Debug for QrPollStatus {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::WaitingScan => formatter.write_str("QrPollStatus::WaitingScan"),
-            Self::WaitingConfirm => formatter.write_str("QrPollStatus::WaitingConfirm"),
-            Self::Cancelled => formatter.write_str("QrPollStatus::Cancelled"),
-            Self::Expired => formatter.write_str("QrPollStatus::Expired"),
-            Self::Success(_) => formatter.write_str("QrPollStatus::Success(<redacted>)"),
-        }
     }
 }
 
@@ -584,307 +563,25 @@ fn poll_state_from(status: u16, code: Option<String>) -> Result<PollState> {
     }
 }
 
-/// One poll attempt, classified by whether the QR session survives it.
-enum PollOutcome {
-    /// Weixin reported a QR state, or the exchange produced a cookie.
-    Status(QrPollStatus),
-    /// The state could not be read; the QR code is still valid.
-    Unreadable(Error),
-    /// Terminal failure (unusable QR session, rate limit, or failed code
-    /// exchange); polling again cannot recover.
-    Failed(Error),
-}
-
-fn classify_poll_error(error: Error) -> PollOutcome {
-    match error {
-        Error::Network(_) | Error::UpstreamChanged => PollOutcome::Unreadable(error),
-        other => PollOutcome::Failed(other),
-    }
-}
-
-async fn poll_outcome(session: &QrLoginSession) -> PollOutcome {
-    match poll_state(session).await {
-        Err(error) => classify_poll_error(error),
-        Ok(PollState::Qr(status)) => PollOutcome::Status(status),
-        Ok(PollState::Confirmed(code)) => match exchange_code_for_cookie(session, &code).await {
-            Ok(cookie) => PollOutcome::Status(QrPollStatus::Success(cookie)),
-            Err(error) => PollOutcome::Failed(error),
-        },
-    }
-}
-
 /// Waits for QR success, expiry, or timeout.
 ///
-/// A poll that cannot read a state (timeout, 5xx, garbled body) does not end
-/// the wait on its own, because the QR code may still be valid: the loop keeps
-/// polling within the same deadline and gives up only after a few such polls
-/// in a row. Success, expiry, and a failed code exchange end it immediately.
+/// Transient poll failures are retried with a small consecutive-failure cap;
+/// readable QR states reset the counter.
 pub async fn wait_web_qr_login(
     session: &QrLoginSession,
     poll_interval: Duration,
     overall_timeout: Duration,
 ) -> Result<String> {
-    wait_for_login(|| poll_outcome(session), poll_interval, overall_timeout).await
-}
-
-/// Polls until [`PollTracker`] stops or the deadline passes.
-async fn wait_for_login<F, Fut>(
-    mut poll: F,
-    poll_interval: Duration,
-    overall_timeout: Duration,
-) -> Result<String>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = PollOutcome>,
-{
-    let deadline = tokio::time::Instant::now()
-        .checked_add(overall_timeout)
-        .ok_or_else(|| Error::Config("登录超时时间溢出".into()))?;
-    let mut tracker = PollTracker::default();
-
-    loop {
-        if tokio::time::Instant::now() >= deadline {
-            return Err(tracker.deadline_error());
-        }
-
-        // A poll still in flight at the deadline is abandoned.
-        let outcome = match tokio::time::timeout_at(deadline, poll()).await {
-            Ok(outcome) => outcome,
-            Err(_) => return Err(tracker.deadline_error()),
-        };
-        let delay = match tracker.decide(outcome, poll_interval) {
-            PollDecision::Continue { delay } => delay,
-            PollDecision::Stop(result) => return result,
-        };
-
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        tokio::time::sleep(delay.min(remaining)).await;
-    }
-}
-
-/// Wait-loop bookkeeping, kept free of I/O so the retry policy is testable.
-#[derive(Default)]
-struct PollTracker {
-    consecutive_failures: u32,
-    /// The most recent unreadable poll, reported if the deadline passes next.
-    last_error: Option<Error>,
-}
-
-/// What the wait loop does after one poll attempt.
-enum PollDecision {
-    /// Sleep for `delay` before polling again.
-    Continue { delay: Duration },
-    /// Stop polling and return this result.
-    Stop(Result<String>),
-}
-
-impl PollTracker {
-    /// Decides how the wait loop reacts to one poll attempt.
-    fn decide(&mut self, outcome: PollOutcome, poll_interval: Duration) -> PollDecision {
-        match outcome {
-            PollOutcome::Status(QrPollStatus::Success(cookie)) => PollDecision::Stop(Ok(cookie)),
-            PollOutcome::Status(QrPollStatus::Expired) => {
-                PollDecision::Stop(Err(Error::LoginRequired))
-            }
-            PollOutcome::Failed(error) => PollDecision::Stop(Err(error)),
-            PollOutcome::Status(QrPollStatus::WaitingScan) => self.saw_state(poll_interval),
-            PollOutcome::Status(QrPollStatus::WaitingConfirm) => {
-                self.saw_state(CONFIRM_POLL_INTERVAL)
-            }
-            PollOutcome::Status(QrPollStatus::Cancelled) => self.saw_state(poll_interval),
-            PollOutcome::Unreadable(error) => {
-                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-                if self.consecutive_failures >= MAX_CONSECUTIVE_POLL_FAILURES {
-                    return PollDecision::Stop(Err(error));
-                }
-                self.last_error = Some(error);
-                PollDecision::Continue {
-                    delay: poll_interval,
-                }
-            }
-        }
-    }
-
-    /// Records a readable QR state, which proves the session is still alive.
-    fn saw_state(&mut self, delay: Duration) -> PollDecision {
-        self.consecutive_failures = 0;
-        self.last_error = None;
-        PollDecision::Continue { delay }
-    }
-
-    /// The error to return once the deadline passes: the most recent
-    /// unreadable poll when there was one, otherwise the login timeout.
-    fn deadline_error(&mut self) -> Error {
-        self.last_error.take().unwrap_or(Error::LoginRequired)
-    }
-}
-
-#[derive(Debug, Default)]
-struct CookieJar {
-    cookies: Vec<JarCookie>,
-}
-
-#[derive(Debug)]
-struct JarCookie {
-    name: String,
-    value: String,
-    domain: String,
-    host_only: bool,
-    path: String,
-    secure: bool,
-}
-
-impl CookieJar {
-    fn store(&mut self, url: &Url, headers: &HeaderMap) {
-        let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
-            return;
-        };
-        let default_path = default_cookie_path(url.path());
-        let https = url.scheme() == "https";
-        for value in headers.get_all(SET_COOKIE) {
-            let Ok(line) = value.to_str() else { continue };
-            let mut parts = line.split(';');
-            let Some((name, raw_value)) = parts.next().and_then(|part| part.trim().split_once('='))
-            else {
-                continue;
-            };
-            let name = name.trim();
-            if name.is_empty()
-                || name
-                    .bytes()
-                    .any(|b| b <= 0x20 || matches!(b, b',' | b';' | b'='))
-            {
-                continue;
-            }
-            let (mut domain, mut host_only, mut path, mut secure) =
-                (host.clone(), true, default_path.clone(), false);
-            let mut accept = true;
-            let mut remove = false;
-            for attr in parts {
-                let attr = attr.trim();
-                let Some((key, val)) = attr.split_once('=') else {
-                    if attr.eq_ignore_ascii_case("secure") {
-                        secure = true;
-                    }
-                    continue;
-                };
-                let key = key.trim();
-                let val = val.trim();
-                if key.eq_ignore_ascii_case("domain") {
-                    let candidate = val.trim_start_matches('.').to_ascii_lowercase();
-                    if candidate.is_empty()
-                        || (host != candidate
-                            && !(host.len() > candidate.len()
-                                && host.ends_with(&candidate)
-                                && host.as_bytes()[host.len() - candidate.len() - 1] == b'.'))
-                    {
-                        accept = false;
-                        break;
-                    }
-                    domain = candidate;
-                    host_only = false;
-                } else if key.eq_ignore_ascii_case("path") {
-                    if val.starts_with('/') {
-                        path = val.to_owned();
-                    }
-                } else if key.eq_ignore_ascii_case("max-age") {
-                    if val.parse::<i64>().is_ok_and(|seconds| seconds <= 0) {
-                        remove = true;
-                    }
-                } else if key.eq_ignore_ascii_case("expires") {
-                    if val.contains("1970") {
-                        remove = true;
-                    }
-                } else if key.eq_ignore_ascii_case("secure") {
-                    secure = true;
-                }
-            }
-            if !accept || (secure && !https) {
-                continue;
-            }
-            self.cookies.retain(|cookie| {
-                !(cookie.name == name && cookie.domain == domain && cookie.path == path)
-            });
-            if remove || raw_value.trim().is_empty() {
-                continue;
-            }
-            self.cookies.push(JarCookie {
-                name: name.to_owned(),
-                value: raw_value.trim().to_owned(),
-                domain,
-                host_only,
-                path,
-                secure,
-            });
-        }
-    }
-
-    fn header_for(&self, url: &Url) -> Option<String> {
-        let host = url.host_str()?.to_ascii_lowercase();
-        let https = url.scheme() == "https";
-        let path = url.path();
-        let mut matched: Vec<&JarCookie> = self
-            .cookies
-            .iter()
-            .filter(|cookie| {
-                if cookie.secure && !https {
-                    return false;
-                }
-                let domain_ok = if cookie.host_only {
-                    host == cookie.domain
-                } else {
-                    host == cookie.domain
-                        || (host.len() > cookie.domain.len()
-                            && host.ends_with(&cookie.domain)
-                            && host.as_bytes()[host.len() - cookie.domain.len() - 1] == b'.')
-                };
-                if !domain_ok {
-                    return false;
-                }
-                path == cookie.path
-                    || (path.starts_with(&cookie.path)
-                        && (cookie.path.ends_with('/')
-                            || path.as_bytes().get(cookie.path.len()) == Some(&b'/')))
-            })
-            .collect();
-        matched.sort_by_key(|cookie| std::cmp::Reverse(cookie.path.len()));
-        let mut names: Vec<&str> = Vec::new();
-        let mut out = String::new();
-        for cookie in matched {
-            if names.contains(&cookie.name.as_str()) {
-                continue;
-            }
-            names.push(&cookie.name);
-            if !out.is_empty() {
-                out.push_str("; ");
-            }
-            out.push_str(&cookie.name);
-            out.push('=');
-            out.push_str(&cookie.value);
-        }
-        (!out.is_empty()).then_some(out)
-    }
-}
-
-fn default_cookie_path(path: &str) -> String {
-    match path.rfind('/') {
-        Some(index) if index > 0 => path[..index].to_owned(),
-        _ => "/".to_owned(),
-    }
-}
-
-fn with_jar(request: RequestBuilder, jar: &Mutex<CookieJar>, url: &Url) -> RequestBuilder {
-    let header = jar.lock().ok().and_then(|jar| jar.header_for(url));
-    match header {
-        Some(value) => request.header(COOKIE, value),
-        None => request,
-    }
-}
-
-fn store_cookies(jar: &Mutex<CookieJar>, url: &Url, headers: &HeaderMap) {
-    if let Ok(mut guard) = jar.lock() {
-        guard.store(url, headers);
-    }
+    wait_for_login(
+        || poll_web_qr_login(session),
+        WaitOptions {
+            poll_interval,
+            confirm_interval: Some(CONFIRM_POLL_INTERVAL),
+            overall_timeout,
+            max_consecutive_failures: MAX_CONSECUTIVE_POLL_FAILURES,
+        },
+    )
+    .await
 }
 
 fn login_client(proxy: Option<&str>) -> Result<Client> {
@@ -1060,19 +757,6 @@ async fn exchange_code_for_cookie(
     cookie_from_jar(&session.cookies, &login_url).ok_or(Error::LoginRequired)
 }
 
-fn ensure_success(status: StatusCode, action: &str) -> Result<()> {
-    if status.is_success() {
-        return Ok(());
-    }
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(Error::RateLimited);
-    }
-    Err(Error::Network(format!(
-        "{action}失败：上游返回 HTTP {}",
-        status.as_u16()
-    )))
-}
-
 fn random_nonce() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
@@ -1187,50 +871,9 @@ https://example.com/sph/AsY73ArUoY";
     }
 
     #[test]
-    fn cookie_jar_scopes_paths_and_hosts() {
-        use reqwest::header::HeaderValue;
-
-        let login_url = Url::parse(YUANBAO_LOGIN_URL).unwrap();
-        let mut headers = HeaderMap::new();
-        headers.append(
-            SET_COOKIE,
-            HeaderValue::from_static("hy_user=user-id; Secure"),
-        );
-        headers.append(
-            SET_COOKIE,
-            HeaderValue::from_static("token=session-id; Secure; HttpOnly"),
-        );
-        let mut jar = CookieJar::default();
-        jar.store(&login_url, &headers);
-        let header = jar.header_for(&login_url).unwrap();
-        assert!(header.contains("hy_user=user-id"));
-        assert!(header.contains("token=session-id"));
-        assert!(
-            jar.header_for(&Url::parse("https://yuanbao.tencent.com/scan").unwrap())
-                .is_none()
-        );
-        assert!(
-            jar.header_for(
-                &Url::parse("https://evil.yuanbao.tencent.com/api/joint/login").unwrap()
-            )
-            .is_none()
-        );
-
-        let mut domain_headers = HeaderMap::new();
-        domain_headers.append(
-            SET_COOKIE,
-            HeaderValue::from_static("a=1; Domain=.tencent.com; Path=/"),
-        );
-        jar.store(&login_url, &domain_headers);
-        assert!(
-            jar.header_for(&Url::parse("https://other.tencent.com/x").unwrap())
-                .unwrap()
-                .contains("a=1")
-        );
-    }
-
-    #[test]
     fn requires_user_and_session_cookies_for_login() {
+        use reqwest::header::{HeaderMap, SET_COOKIE};
+
         let login_url = Url::parse(YUANBAO_LOGIN_URL).unwrap();
         let jar = Mutex::new(CookieJar::default());
         assert!(cookie_from_jar(&jar, &login_url).is_none());
@@ -1304,214 +947,5 @@ https://example.com/sph/AsY73ArUoY";
         ));
         assert!(matches!(state(500), Err(Error::LoginRequired)));
         assert!(matches!(state(503), Err(Error::UpstreamChanged)));
-    }
-
-    fn unreadable() -> PollOutcome {
-        PollOutcome::Unreadable(Error::UpstreamChanged)
-    }
-
-    fn is_retry(decision: PollDecision) -> bool {
-        matches!(decision, PollDecision::Continue { .. })
-    }
-
-    #[test]
-    fn tracker_stops_immediately_at_terminal_outcomes() {
-        let interval = Duration::from_secs(1);
-        let mut tracker = PollTracker::default();
-
-        assert!(matches!(
-            tracker.decide(
-                PollOutcome::Status(QrPollStatus::Success("hy_user=u; token=t".into())),
-                interval
-            ),
-            PollDecision::Stop(Ok(_))
-        ));
-        assert!(matches!(
-            tracker.decide(PollOutcome::Status(QrPollStatus::Expired), interval),
-            PollDecision::Stop(Err(Error::LoginRequired))
-        ));
-        assert!(matches!(
-            tracker.decide(PollOutcome::Failed(Error::LoginRequired), interval),
-            PollDecision::Stop(Err(Error::LoginRequired))
-        ));
-        assert!(matches!(
-            classify_poll_error(Error::RateLimited),
-            PollOutcome::Failed(Error::RateLimited)
-        ));
-        assert!(matches!(
-            classify_poll_error(Error::Network("timeout".into())),
-            PollOutcome::Unreadable(Error::Network(_))
-        ));
-    }
-
-    #[test]
-    fn tracker_retries_unreadable_polls_only_up_to_the_consecutive_cap() {
-        let interval = Duration::from_millis(5);
-        let mut tracker = PollTracker::default();
-        for failure in 1..MAX_CONSECUTIVE_POLL_FAILURES {
-            assert!(
-                is_retry(tracker.decide(unreadable(), interval)),
-                "failure {failure} should be retried"
-            );
-        }
-        assert!(matches!(
-            tracker.decide(PollOutcome::Unreadable(Error::Network("last".into())), interval),
-            PollDecision::Stop(Err(Error::Network(message))) if message == "last"
-        ));
-
-        let mut tracker = PollTracker::default();
-        for _ in 0..MAX_CONSECUTIVE_POLL_FAILURES {
-            assert!(matches!(
-                tracker.decide(unreadable(), interval),
-                PollDecision::Continue { delay } if delay == interval
-            ));
-            assert!(is_retry(tracker.decide(
-                PollOutcome::Status(QrPollStatus::WaitingScan),
-                interval
-            )));
-        }
-    }
-
-    #[test]
-    fn tracker_polls_quickly_while_waiting_for_a_confirmation() {
-        let interval = Duration::from_secs(1);
-        let mut tracker = PollTracker::default();
-        assert!(matches!(
-            tracker.decide(PollOutcome::Status(QrPollStatus::WaitingScan), interval),
-            PollDecision::Continue { delay } if delay == interval
-        ));
-        assert!(matches!(
-            tracker.decide(PollOutcome::Status(QrPollStatus::WaitingConfirm), interval),
-            PollDecision::Continue { delay } if delay == CONFIRM_POLL_INTERVAL
-        ));
-        assert!(matches!(
-            tracker.decide(PollOutcome::Status(QrPollStatus::Cancelled), interval),
-            PollDecision::Continue { delay } if delay == interval
-        ));
-    }
-
-    #[test]
-    fn tracker_reports_the_last_unreadable_poll_at_the_deadline() {
-        let interval = Duration::from_secs(1);
-        let mut tracker = PollTracker::default();
-        assert!(matches!(tracker.deadline_error(), Error::LoginRequired));
-
-        let mut tracker = PollTracker::default();
-        tracker.decide(unreadable(), interval);
-        assert!(matches!(tracker.deadline_error(), Error::UpstreamChanged));
-        assert!(matches!(tracker.deadline_error(), Error::LoginRequired));
-
-        let mut tracker = PollTracker::default();
-        tracker.decide(unreadable(), interval);
-        tracker.decide(PollOutcome::Status(QrPollStatus::WaitingScan), interval);
-        assert!(matches!(tracker.deadline_error(), Error::LoginRequired));
-    }
-
-    const INTERVAL: Duration = Duration::from_millis(1);
-    const SPARE_TIME: Duration = Duration::from_secs(30);
-
-    async fn run_scripted(
-        script: impl Fn(usize) -> PollOutcome,
-        overall_timeout: Duration,
-    ) -> (Result<String>, usize) {
-        let attempts = std::sync::atomic::AtomicUsize::new(0);
-        let attempts = &attempts;
-        let script = &script;
-        let result = wait_for_login(
-            || async move { script(attempts.fetch_add(1, Ordering::Relaxed)) },
-            INTERVAL,
-            overall_timeout,
-        )
-        .await;
-        (result, attempts.load(Ordering::Relaxed))
-    }
-
-    #[tokio::test]
-    async fn wait_rides_out_an_unreadable_poll() {
-        let (result, attempts) = run_scripted(
-            |attempt| match attempt {
-                0 => unreadable(),
-                1 => PollOutcome::Status(QrPollStatus::WaitingScan),
-                _ => PollOutcome::Status(QrPollStatus::Success("hy_user=u; token=t".into())),
-            },
-            SPARE_TIME,
-        )
-        .await;
-        assert_eq!(result.unwrap(), "hy_user=u; token=t");
-        assert_eq!(attempts, 3);
-    }
-
-    #[tokio::test]
-    async fn wait_gives_up_after_consecutive_unreadable_polls() {
-        let (result, attempts) = run_scripted(|_| unreadable(), SPARE_TIME).await;
-        assert!(matches!(result, Err(Error::UpstreamChanged)));
-        assert_eq!(
-            attempts,
-            usize::try_from(MAX_CONSECUTIVE_POLL_FAILURES).unwrap()
-        );
-    }
-
-    #[tokio::test]
-    async fn wait_returns_the_last_error_when_the_deadline_passes() {
-        let attempts = std::sync::atomic::AtomicUsize::new(0);
-        let attempts = &attempts;
-        let result = wait_for_login(
-            || async move {
-                if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
-                    unreadable()
-                } else {
-                    std::future::pending::<PollOutcome>().await
-                }
-            },
-            INTERVAL,
-            Duration::from_millis(40),
-        )
-        .await;
-        assert!(matches!(result, Err(Error::UpstreamChanged)));
-        assert_eq!(attempts.load(Ordering::Relaxed), 2);
-    }
-
-    #[tokio::test]
-    async fn wait_times_out_when_nobody_scans() {
-        let (result, _) = run_scripted(
-            |_| PollOutcome::Status(QrPollStatus::WaitingScan),
-            Duration::from_millis(40),
-        )
-        .await;
-        assert!(matches!(result, Err(Error::LoginRequired)));
-    }
-
-    #[tokio::test]
-    async fn wait_does_not_retry_a_failed_code_exchange() {
-        let (result, attempts) =
-            run_scripted(|_| PollOutcome::Failed(Error::LoginRequired), SPARE_TIME).await;
-        assert!(matches!(result, Err(Error::LoginRequired)));
-        assert_eq!(attempts, 1);
-    }
-    #[test]
-    fn cookie_jar_drops_deleted_and_empty_cookies() {
-        use reqwest::header::HeaderValue;
-
-        let login_url = Url::parse(YUANBAO_LOGIN_URL).unwrap();
-        let mut headers = HeaderMap::new();
-        for line in [
-            "hy_user=; Path=/; Max-Age=0",
-            "hy_user=user-id; Secure",
-            "hy_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
-            "hy_token=secret-token; Secure; HttpOnly",
-            "hy_source=web; Path=/",
-        ] {
-            headers.append(SET_COOKIE, HeaderValue::from_static(line));
-        }
-        let mut jar = CookieJar::default();
-        jar.store(&login_url, &headers);
-        let header = jar.header_for(&login_url).unwrap();
-        assert!(header.contains("hy_user=user-id"));
-        assert!(header.contains("hy_token=secret-token"));
-        assert!(header.contains("hy_source=web"));
-        assert_eq!(header.matches("hy_user=").count(), 1);
-        assert_eq!(header.matches("hy_token=").count(), 1);
-        assert!(!header.contains("hy_user=;"));
-        assert!(!header.contains("hy_token=;"));
     }
 }
