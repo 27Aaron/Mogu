@@ -916,6 +916,7 @@ dependencies = [
  "clap",
  "indicatif",
  "jpeg-decoder",
+ "qrcode",
  "reqwest",
  "rpassword",
  "rusqlite",
@@ -937,6 +938,12 @@ checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quinn"

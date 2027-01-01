@@ -1,14 +1,22 @@
 use std::borrow::Cow;
+use std::fmt;
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::Client;
+use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, LOCATION, REFERER};
 use tokio::sync::OnceCell;
 use url::Url;
 
-use crate::cookie::normalized_opt;
+use crate::auth::{
+    CookieJar, QrPayload, QrPollStatus, WaitOptions, ensure_success, wait_for_login,
+};
+use crate::cookie::{cookie_value, normalized_opt};
 use crate::error::{Error, Result};
-use crate::http::{HTML_ACCEPT, api_client, follow_redirects, send_limited, with_headers};
+use crate::http::{
+    HTML_ACCEPT, api_client, follow_redirects, map_network_error, read_limited, send_limited,
+    with_headers,
+};
 use crate::json::{Json, pick};
 use crate::model::{MediaItem, PlatformId, Post, PostKind, dedupe_media};
 use crate::platforms::{ParseRequest, impl_platform};
@@ -49,6 +57,13 @@ pub mod parse {
         VideoMetadata, build_video_post, is_reviewed_media_host, parse_audio, parse_opus,
         parse_view,
     };
+}
+pub mod login {
+    pub use super::{
+        QrLoginSession, poll_web_qr_login, start_web_qr_login, start_web_qr_login_with_proxy,
+        wait_web_qr_login,
+    };
+    pub use crate::auth::QrPollStatus;
 }
 
 #[derive(Debug, Default)]
@@ -805,6 +820,344 @@ fn extend_mirrors(urls: &mut Vec<String>, raw: &str, base: &Url) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// QR login (Bilibili Passport)
+// ---------------------------------------------------------------------------
+
+const QR_GENERATE_URL: &str =
+    "https://passport.bilibili.com/x/passport-login/web/qrcode/generate?source=main-fe-header";
+const QR_POLL_URL: &str = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll";
+const LOGIN_REFERER: &str = "https://www.bilibili.com/";
+const MAX_LOGIN_JSON_BYTES: usize = 64 * 1024;
+const MAX_COOKIE_EXCHANGE_REDIRECTS: usize = 8;
+const LOGIN_MAX_POLL_FAILURES: u32 = 5;
+
+/// Session cookies retained from Passport responses.
+const KEEP_COOKIE_NAMES: &[&str] = &[
+    "SESSDATA",
+    "bili_jct",
+    "DedeUserID",
+    "DedeUserID__ckMd5",
+    "sid",
+    "bili_ticket",
+    "bili_ticket_expires",
+];
+
+/// Active Bilibili QR session.
+///
+/// The login URL embeds the QR key and polling with that key returns the
+/// session cookies, so neither may reach [`Debug`](std::fmt::Debug).
+pub struct QrLoginSession {
+    client: Client,
+    url: String,
+    qrcode_key: String,
+}
+
+impl QrLoginSession {
+    /// Renderable QR payload for the CLI.
+    pub fn payload(&self) -> QrPayload {
+        QrPayload::Url(self.url.clone())
+    }
+}
+
+impl fmt::Debug for QrLoginSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("QrLoginSession")
+            .field("url", &"<redacted>")
+            .field("qrcode_key", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Starts a web QR login session.
+pub async fn start_web_qr_login() -> Result<QrLoginSession> {
+    start_web_qr_login_with_proxy(None).await
+}
+
+/// Starts a web QR login session, optionally routing through `proxy`.
+pub async fn start_web_qr_login_with_proxy(proxy: Option<&str>) -> Result<QrLoginSession> {
+    let client = api_client(proxy.map(str::to_owned))?;
+    let response = client
+        .get(QR_GENERATE_URL)
+        .header(ACCEPT, "application/json")
+        .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
+        .header(REFERER, LOGIN_REFERER)
+        .send()
+        .await
+        .map_err(map_network_error)?;
+    ensure_success(response.status(), "获取哔哩哔哩登录二维码")?;
+    let bytes = read_limited(response, MAX_LOGIN_JSON_BYTES).await?;
+    let root = Json::parse_object(&bytes).ok_or(Error::UpstreamChanged)?;
+    let [code, data] = pick!(root, "code data");
+    if code.as_i64() != Some(0) {
+        return Err(Error::UpstreamChanged);
+    }
+    let [url_json, key_json] = pick!(data, "url qrcode_key");
+    let url = url_json
+        .as_str()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && value.len() <= 4096)
+        .ok_or(Error::UpstreamChanged)?;
+    let parsed_url = Url::parse(&url).map_err(|_| Error::UpstreamChanged)?;
+    if !is_allowed_bilibili_url(&parsed_url) {
+        return Err(Error::UpstreamChanged);
+    }
+    let qrcode_key = key_json
+        .non_empty()
+        .or_else(|| qrcode_key_from_url(&url))
+        .ok_or(Error::UpstreamChanged)?;
+    if !valid_qrcode_key(&qrcode_key) {
+        return Err(Error::UpstreamChanged);
+    }
+
+    Ok(QrLoginSession {
+        client,
+        url,
+        qrcode_key,
+    })
+}
+
+/// Polls a QR session once.
+pub async fn poll_web_qr_login(session: &QrLoginSession) -> Result<QrPollStatus> {
+    let qrcode_key = session.qrcode_key.trim();
+    if !valid_qrcode_key(qrcode_key) {
+        return Err(Error::Config("哔哩哔哩二维码 key 无效".into()));
+    }
+    let mut endpoint =
+        Url::parse(QR_POLL_URL).map_err(|_| Error::Config("哔哩哔哩登录轮询地址无效".into()))?;
+    endpoint
+        .query_pairs_mut()
+        .append_pair("qrcode_key", qrcode_key)
+        .append_pair("source", "main-fe-header");
+
+    let response = session
+        .client
+        .get(endpoint.clone())
+        .header(ACCEPT, "application/json")
+        .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
+        .header(REFERER, LOGIN_REFERER)
+        .send()
+        .await
+        .map_err(map_network_error)?;
+    let mut jar = CookieJar::default();
+    jar.store(&endpoint, response.headers());
+    ensure_success(response.status(), "查询哔哩哔哩登录状态")?;
+    let bytes = read_limited(response, MAX_LOGIN_JSON_BYTES).await?;
+    let root = Json::parse_object(&bytes).ok_or(Error::UpstreamChanged)?;
+    let data = root.get("data");
+    let code = data.get("code").as_i64().unwrap_or(-1);
+
+    match code {
+        86101 => Ok(QrPollStatus::WaitingScan),
+        86090 => Ok(QrPollStatus::WaitingConfirm),
+        86038 => Ok(QrPollStatus::Expired),
+        0 => {
+            let success_url = data
+                .str("url")
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && value.len() <= 4096)
+                .ok_or(Error::UpstreamChanged)?;
+            let parsed = Url::parse(&success_url).map_err(|_| Error::UpstreamChanged)?;
+            if !is_allowed_bilibili_url(&parsed) {
+                return Err(Error::UpstreamChanged);
+            }
+
+            let mut pairs = jar.cookie_pairs(KEEP_COOKIE_NAMES);
+            merge_query_session_pairs(&success_url, &mut pairs);
+            if !has_sessdata(&pairs) {
+                exchange_success_url_for_cookies(&session.client, &success_url, &mut pairs).await?;
+            }
+            let cookie = credential_from_pairs(&pairs)?;
+            Ok(QrPollStatus::Success(cookie))
+        }
+        _ => Err(Error::UpstreamChanged),
+    }
+}
+
+/// Waits for QR success, expiry, or timeout.
+pub async fn wait_web_qr_login(
+    session: &QrLoginSession,
+    poll_interval: Duration,
+    overall_timeout: Duration,
+) -> Result<String> {
+    wait_for_login(
+        || poll_web_qr_login(session),
+        WaitOptions {
+            poll_interval,
+            confirm_interval: None,
+            overall_timeout,
+            max_consecutive_failures: LOGIN_MAX_POLL_FAILURES,
+        },
+    )
+    .await
+}
+
+/// Follows the success URL and collects session cookies.
+async fn exchange_success_url_for_cookies(
+    client: &Client,
+    success_url: &str,
+    pairs: &mut Vec<(String, String)>,
+) -> Result<()> {
+    let mut current = Url::parse(success_url).map_err(|_| Error::UpstreamChanged)?;
+    for _ in 0..MAX_COOKIE_EXCHANGE_REDIRECTS {
+        if !is_allowed_bilibili_url(&current) {
+            return Err(Error::UpstreamChanged);
+        }
+        let response = client
+            .get(current.clone())
+            .header(ACCEPT, "*/*")
+            .header(ACCEPT_LANGUAGE, "zh-CN,zh;q=0.9")
+            .header(REFERER, LOGIN_REFERER)
+            .send()
+            .await
+            .map_err(map_network_error)?;
+        let mut jar = CookieJar::default();
+        jar.store_trusted(&current, response.headers());
+        merge_pairs(pairs, jar.cookie_pairs(KEEP_COOKIE_NAMES));
+        if has_sessdata(pairs) {
+            return Ok(());
+        }
+        if !response.status().is_redirection() {
+            ensure_success(response.status(), "兑换哔哩哔哩登录 Cookie")?;
+            return Ok(());
+        }
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(Error::UpstreamChanged)?;
+        current = current.join(location).map_err(|_| Error::UpstreamChanged)?;
+    }
+    Err(Error::UpstreamChanged)
+}
+
+fn merge_query_session_pairs(success_url: &str, pairs: &mut Vec<(String, String)>) {
+    let Ok(url) = Url::parse(success_url) else {
+        return;
+    };
+    let Some(query) = url.query() else {
+        return;
+    };
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if KEEP_COOKIE_NAMES
+            .iter()
+            .any(|keep| keep.eq_ignore_ascii_case(&name))
+        {
+            upsert_pair(pairs, name.into_owned(), value.replace(',', "%2C"));
+        }
+    }
+    if !has_sessdata(pairs) {
+        let as_header = query_string_to_cookie_header(query);
+        if cookie_value(&as_header, "SESSDATA").is_some() {
+            for part in as_header.split(';') {
+                let part = part.trim();
+                if let Some((name, value)) = part.split_once('=')
+                    && KEEP_COOKIE_NAMES
+                        .iter()
+                        .any(|keep| keep.eq_ignore_ascii_case(name))
+                {
+                    upsert_pair(pairs, name.to_owned(), value.to_owned());
+                }
+            }
+        }
+    }
+}
+
+fn query_string_to_cookie_header(query: &str) -> String {
+    let query = query.strip_prefix('?').unwrap_or(query);
+    let mut header = String::with_capacity(query.len());
+    for part in query.split('&').filter(|part| !part.is_empty()) {
+        if !header.is_empty() {
+            header.push_str("; ");
+        }
+        for ch in part.chars() {
+            if ch == ',' {
+                header.push_str("%2C");
+            } else {
+                header.push(ch);
+            }
+        }
+    }
+    header
+}
+
+fn merge_pairs(into: &mut Vec<(String, String)>, from: Vec<(String, String)>) {
+    for (name, value) in from {
+        upsert_pair(into, name, value);
+    }
+}
+
+fn upsert_pair(pairs: &mut Vec<(String, String)>, name: String, value: String) {
+    if let Some((_, existing)) = pairs
+        .iter_mut()
+        .find(|(existing, _)| existing.eq_ignore_ascii_case(&name))
+    {
+        *existing = value;
+    } else {
+        pairs.push((name, value));
+    }
+}
+
+fn has_sessdata(pairs: &[(String, String)]) -> bool {
+    pairs
+        .iter()
+        .any(|(name, value)| name.eq_ignore_ascii_case("SESSDATA") && !value.is_empty())
+}
+
+fn credential_from_pairs(pairs: &[(String, String)]) -> Result<String> {
+    if !has_sessdata(pairs) {
+        return Err(Error::LoginRequired);
+    }
+    if pairs.iter().any(|(name, value)| {
+        name.is_empty()
+            || name.len() > 128
+            || value.len() > 8_192
+            || name
+                .bytes()
+                .chain(value.bytes())
+                .any(|byte| byte.is_ascii_control() || byte == b';')
+    }) {
+        return Err(Error::UpstreamChanged);
+    }
+    Ok(pairs
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; "))
+}
+
+fn qrcode_key_from_url(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok()?;
+    parsed
+        .query_pairs()
+        .find(|(key, _)| key == "qrcode_key")
+        .map(|(_, value)| value.into_owned())
+}
+
+fn valid_qrcode_key(key: &str) -> bool {
+    (1..=256).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// Restricts Passport-controlled redirects to Bilibili HTTPS origins.
+fn is_allowed_bilibili_url(url: &Url) -> bool {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port_or_known_default() != Some(443)
+    {
+        return false;
+    }
+    url.host_str().is_some_and(|host| {
+        !host.ends_with('.')
+            && (host.eq_ignore_ascii_case("passport.biligame.com")
+                || u::host_matches(host, "bilibili.com", "bilibili.com"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,5 +1202,142 @@ https://bili2233.cn/abc123=>https://bili2233.cn/abc123
             ok,
             bad,
         );
+    }
+    #[test]
+    fn cookie_from_legacy_success_url_query() {
+        let mut pairs = Vec::new();
+        let url = "https://passport.bilibili.com/x/passport-login/web/crossDomain?DedeUserID=1&SESSDATA=tok%2Cen&bili_jct=jct&gourl=https%3A%2F%2Fwww.bilibili.com";
+        merge_query_session_pairs(url, &mut pairs);
+        assert!(has_sessdata(&pairs));
+        let cookie = credential_from_pairs(&pairs).unwrap();
+        assert!(cookie.contains("SESSDATA=tok%2Cen"));
+        assert!(cookie.contains("bili_jct=jct"));
+        assert!(!cookie.contains("gourl="));
+    }
+
+    #[test]
+    fn ticket_only_query_is_not_treated_as_session() {
+        let mut pairs = Vec::new();
+        let url = "https://passport.bilibili.com/x/passport-login/web/crossDomain?ticket=abc&gourl=https%3A%2F%2Fwww.bilibili.com&first_domain=.bilibili.com";
+        merge_query_session_pairs(url, &mut pairs);
+        assert!(!has_sessdata(&pairs));
+        assert!(credential_from_pairs(&pairs).is_err());
+    }
+
+    #[test]
+    fn response_set_cookie_yields_kept_session_pairs() {
+        use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
+
+        let url =
+            Url::parse("https://passport.bilibili.com/x/passport-login/web/qrcode/poll").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("SESSDATA=secret; Path=/; Domain=.bilibili.com; HttpOnly"),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("bili_jct=csrf; Path=/; Domain=.bilibili.com"),
+        );
+        headers.append(SET_COOKIE, HeaderValue::from_static("noise=1; Path=/"));
+        let mut jar = CookieJar::default();
+        jar.store(&url, &headers);
+        let pairs = jar.cookie_pairs(KEEP_COOKIE_NAMES);
+        assert!(has_sessdata(&pairs));
+        let cookie = credential_from_pairs(&pairs).unwrap();
+        assert!(cookie.contains("SESSDATA=secret"));
+        assert!(cookie.contains("bili_jct=csrf"));
+        assert!(!cookie.contains("noise="));
+    }
+
+    #[test]
+    fn cookie_exchange_urls_are_restricted_to_bilibili_https() {
+        for raw in [
+            "https://passport.bilibili.com/x/passport-login/web/crossDomain",
+            "https://passport.biligame.com/x/passport-login/web/crossDomain",
+            "https://www.bilibili.com/",
+            "https://bilibili.com/",
+        ] {
+            assert!(is_allowed_bilibili_url(&Url::parse(raw).unwrap()), "{raw}");
+        }
+        for raw in [
+            "http://passport.bilibili.com/x",
+            "https://passport.bilibili.com.evil.test/x",
+            "https://user@passport.bilibili.com/x",
+            "https://passport.bilibili.com:8443/x",
+            "https://evil.biligame.com/x",
+            "https://passport.biligame.com.evil.test/x",
+        ] {
+            assert!(!is_allowed_bilibili_url(&Url::parse(raw).unwrap()), "{raw}");
+        }
+    }
+
+    #[test]
+    fn qrcode_keys_are_bounded_and_header_safe() {
+        assert!(valid_qrcode_key("abc_DEF-123"));
+        assert!(!valid_qrcode_key(""));
+        assert!(!valid_qrcode_key("contains space"));
+        assert!(!valid_qrcode_key(&"a".repeat(257)));
+    }
+
+    #[test]
+    fn cookie_pair_serialization_rejects_delimiter_injection() {
+        let pairs = vec![("SESSDATA".to_owned(), "secret; injected=1".to_owned())];
+        assert!(credential_from_pairs(&pairs).is_err());
+    }
+
+    #[test]
+    fn ticket_exchange_cookies_may_target_bilibili_from_biligame_host() {
+        use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
+
+        let url =
+            Url::parse("https://passport.biligame.com/x/passport-login/web/crossDomain?ticket=abc")
+                .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static(
+                "SESSDATA=secret; Path=/; Domain=.bilibili.com; HttpOnly; Secure",
+            ),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("bili_jct=csrf; Path=/; Domain=.bilibili.com; Secure"),
+        );
+        let mut jar = CookieJar::default();
+        jar.store_trusted(&url, &headers);
+        let pairs = jar.cookie_pairs(KEEP_COOKIE_NAMES);
+        assert!(has_sessdata(&pairs));
+        let cookie = credential_from_pairs(&pairs).unwrap();
+        assert!(cookie.contains("SESSDATA=secret"));
+        assert!(cookie.contains("bili_jct=csrf"));
+    }
+
+    #[test]
+    fn qr_session_debug_redacts_login_url_and_key() {
+        let session = QrLoginSession {
+            client: api_client(None).unwrap(),
+            url: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=8b4e2c7f9d3a41e6&from="
+                .into(),
+            qrcode_key: "8b4e2c7f9d3a41e6".into(),
+        };
+        let debug = format!("{session:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("8b4e2c7f9d3a41e6"));
+        assert!(!debug.contains("passport.bilibili.com"));
+        assert!(!debug.contains("h5-app/passport/login/scan"));
+    }
+
+    #[test]
+    fn qr_payload_contains_login_url() {
+        let session = QrLoginSession {
+            client: api_client(None).unwrap(),
+            url: "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=abc".into(),
+            qrcode_key: "abc".into(),
+        };
+        assert!(matches!(
+            session.payload(),
+            QrPayload::Url(url) if url == "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=abc"
+        ));
     }
 }

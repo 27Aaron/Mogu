@@ -158,3 +158,21 @@ async fn downloads_live_bilibili_dash_with_merge() {
         assert!(!name.ends_with(".m4s") && !name.ends_with(".m4a"), "{name}");
     }
 }
+
+#[tokio::test]
+#[ignore = "requires network access to bilibili.com"]
+async fn starts_live_bilibili_qr_login() {
+    use prism::platforms::bilibili::login::{QrPollStatus, poll_web_qr_login, start_web_qr_login};
+
+    let session = start_web_qr_login()
+        .await
+        .expect("QR login session should start");
+    assert!(matches!(
+        session.payload(),
+        prism::auth::QrPayload::Url(url) if url.starts_with("https://")
+    ));
+    let status = poll_web_qr_login(&session)
+        .await
+        .expect("first QR poll should succeed");
+    assert!(matches!(status, QrPollStatus::WaitingScan));
+}

@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use prism::auth::QrPayload;
 use prism::config::{ConfigStore, PlatformConfig, ProxyTarget, load_default_for, normalize_cookie};
 use prism::download::{self, Progress as DownloadProgress};
-use prism::platforms::wechat_channels;
+use prism::platforms::{bilibili, wechat_channels};
 use prism::{DownloadOptions, Error, PlatformId, Prism, Result, platforms::ParseRequest};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
@@ -41,7 +42,7 @@ enum Commands {
 
 #[derive(Args)]
 struct LoginArgs {
-    /// 平台 ID（当前支持 wechat_channels）
+    /// 平台 ID（支持 bilibili、wechat_channels）
     #[arg(default_value = "wechat_channels")]
     platform: String,
     /// 登录代理，默认读取平台解析代理
@@ -263,31 +264,40 @@ fn parse_platform_arg(raw: &str) -> Result<PlatformId> {
 
 async fn run_login(args: LoginArgs) -> Result<()> {
     let id = parse_platform_arg(&args.platform)?;
-    if id != PlatformId::WechatChannels {
-        return Err(cfg_err(format!(
-            "平台 {} 暂不支持扫码登录\n当前支持: wechat_channels",
-            id.as_str()
-        )));
-    }
     let cfg = load_default_for(Some(id))?;
     let proxy = args.proxy.or(cfg.parse_proxy);
-    eprintln!("正在获取微信扫码登录二维码...");
-    let session = wechat_channels::login::start_web_qr_login_with_proxy(proxy.as_deref()).await?;
-    print_yuanbao_qr(&session);
-    eprintln!("请使用微信扫描上方二维码，并在手机上确认登录（约 3 分钟内有效）");
-    let cookie = match wechat_channels::login::wait_web_qr_login(
-        &session,
-        Duration::from_secs(1),
-        Duration::from_secs(180),
-    )
-    .await
-    {
-        Ok(cookie) => normalize_cookie(&cookie),
-        Err(Error::LoginRequired) => {
-            eprintln!("扫码登录未完成（二维码已过期、被取消或账号未绑定元宝），请重新运行。");
-            return Err(Error::LoginRequired);
+    let cookie = match id {
+        PlatformId::WechatChannels => {
+            eprintln!("正在获取微信扫码登录二维码...");
+            let session =
+                wechat_channels::login::start_web_qr_login_with_proxy(proxy.as_deref()).await?;
+            print_qr_payload(&session.payload(), Some(session.qrcode_url().as_str()));
+            eprintln!("请使用微信扫描上方二维码，并在手机上确认登录（约 3 分钟内有效）");
+            await_login(wechat_channels::login::wait_web_qr_login(
+                &session,
+                Duration::from_secs(1),
+                Duration::from_secs(180),
+            ))
+            .await?
         }
-        Err(error) => return Err(error),
+        PlatformId::Bilibili => {
+            eprintln!("正在获取哔哩哔哩扫码登录二维码...");
+            let session = bilibili::login::start_web_qr_login_with_proxy(proxy.as_deref()).await?;
+            print_qr_payload(&session.payload(), None);
+            eprintln!("请使用哔哩哔哩客户端扫描上方二维码并确认登录（约 3 分钟内有效）");
+            await_login(bilibili::login::wait_web_qr_login(
+                &session,
+                Duration::from_secs(1),
+                Duration::from_secs(180),
+            ))
+            .await?
+        }
+        _ => {
+            return Err(cfg_err(format!(
+                "平台 {} 暂不支持扫码登录\n当前支持: bilibili、wechat_channels",
+                id.as_str()
+            )));
+        }
     };
     let store = ConfigStore::open_default()?;
     store.set_cookie(id, &cookie)?;
@@ -297,6 +307,18 @@ async fn run_login(args: LoginArgs) -> Result<()> {
     );
     Ok(())
 }
+
+async fn await_login(fut: impl std::future::Future<Output = Result<String>>) -> Result<String> {
+    match fut.await {
+        Ok(cookie) => Ok(normalize_cookie(&cookie)),
+        Err(Error::LoginRequired) => {
+            eprintln!("扫码登录未完成（二维码已过期、已取消或登录校验失败），请重新运行。");
+            Err(Error::LoginRequired)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn resolve_input(input: &[String], proxy: Option<String>, ck: Option<String>) -> Result<Resolved> {
     let (p, url) = Prism::new().resolve_url(&input.join(" "))?;
     let cfg = load_default_for(Some(p.id()))?;
@@ -590,24 +612,51 @@ impl DownloadProgress for CliProgress {
     }
 }
 
-fn print_yuanbao_qr(session: &wechat_channels::login::QrLoginSession) {
-    match render_terminal_qr_jpeg(session.qrcode_image()) {
+fn print_qr_payload(payload: &QrPayload, fallback_url: Option<&str>) {
+    let rendered = match payload {
+        QrPayload::Url(url) => render_terminal_qr(url),
+        QrPayload::Jpeg(bytes) => render_terminal_qr_jpeg(bytes),
+    };
+    match rendered {
         Some(art) => {
             println!();
             if std::io::stdout().is_terminal() {
-                println!("\x1b[30;47m{art}\x1b[0m");
+                let colored = art
+                    .lines()
+                    .map(|line| format!("\x1b[30;47m{line}\x1b[0m"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                println!("{colored}");
             } else {
                 println!("{art}");
             }
             println!();
         }
         None => {
-            eprintln!(
-                "终端二维码渲染失败，可尝试打开图片链接扫码: {}",
-                session.qrcode_url()
-            );
+            let url = fallback_url.or(match payload {
+                QrPayload::Url(url) => Some(url.as_str()),
+                _ => None,
+            });
+            if let Some(url) = url {
+                eprintln!("终端二维码渲染失败，可尝试手动打开以下地址: {url}");
+            } else {
+                eprintln!("终端二维码渲染失败，请重新运行登录命令。");
+            }
         }
     }
+}
+
+fn render_terminal_qr(url: &str) -> Option<String> {
+    use qrcode::QrCode;
+    use qrcode::render::unicode::Dense1x2;
+
+    let code = QrCode::new(url.as_bytes()).ok()?;
+    Some(
+        code.render::<Dense1x2>()
+            .dark_color(Dense1x2::Dark)
+            .light_color(Dense1x2::Light)
+            .build(),
+    )
 }
 
 fn render_terminal_qr_jpeg(image: &[u8]) -> Option<String> {
@@ -770,5 +819,15 @@ mod qr_tests {
     fn rejects_non_qr_grid_dimensions() {
         let pixels = vec![0; 40 * 40];
         assert!(render_terminal_qr_luma(&pixels, 40, 40).is_none());
+    }
+
+    #[test]
+    fn renders_url_qr() {
+        let art = render_terminal_qr(
+            "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=abc",
+        )
+        .unwrap();
+        assert!(art.lines().count() > 10);
+        assert!(art.contains('█') || art.contains('▀') || art.contains('▄'));
     }
 }

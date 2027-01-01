@@ -10,9 +10,25 @@
 - `https://b23.tv/{code}`、`https://bili2233.cn/{code}`（短链，会跟随重定向）
 - 直接输入 BV 号（如 `BV1R6NFzXE1H`）或分享文案
 
+## Cookie / 扫码登录
+
+推荐使用终端扫码登录，自动把 Cookie 保存到 `prism.db`：
+
+```bash
+prism login bilibili
+```
+
+也可以手动粘贴 Cookie（输入不回显）：
+
+```bash
+prism set cookie bilibili
+```
+
+或解析时临时传入：`prism parse --cookie "SESSDATA=...; bili_jct=..." <链接>`。
+
 ## 流程
 
-代码集中在 `mod.rs`，对外导出 `link` / `api` / `parse` 三个子模块：
+代码集中在 `mod.rs`，对外导出 `link` / `api` / `parse` / `login` 子模块：
 
 1. `link`：解析 BV / av / 动态 / 音频 / 短链，并实现 av ↔ BV 转换
 2. `api`：
@@ -28,6 +44,12 @@
    - 图文：解析新版 `modules` 段落（文本 + 图片 + Live Photo），兼容旧版 `module_dynamic`
    - 音乐：取 `cdns[0]` 主地址，其余作为备用地址
    - 媒体域名白名单：`*.bilivideo.com`、`*.bilivideo.cn`、`*.hdslb.com`、`*.biliimg.com`、`*.akamaized.net`
+
+4. `login`：终端二维码登录（`prism login bilibili`）
+   - `GET https://passport.bilibili.com/x/passport-login/web/qrcode/generate` 获取二维码 URL 与 `qrcode_key`，在终端本地渲染二维码
+   - 轮询 `qrcode/poll`：86101 未扫码、86090 已扫码待确认、86038 已过期
+   - 确认后跟随 `data.url`（可能是 `passport.biligame.com/.../crossDomain?ticket=...`）并从 `Set-Cookie` 响应头、旧版 query 中收集 `SESSDATA`、`bili_jct`、`DedeUserID` 等 Cookie
+   - 限制请求/跳转目标为 `*.bilibili.com` 与 `passport.biligame.com` 的 HTTPS 地址，最多 8 跳
 
 ## 下载
 
@@ -48,5 +70,6 @@
 
 ```bash
 cargo test --test bilibili_parse
+cargo run -- login bilibili
 cargo test --test bilibili_live -- --ignored
 ```
