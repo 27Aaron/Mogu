@@ -12,12 +12,14 @@
 
 ## 流程
 
-1. `link.rs`：从分享文案提取链接，校验域名和状态路径，统一规范化为 `https://x.com/{user}/status/{id}`
-2. `api.rs`：请求 X 公开 GraphQL 接口 `TweetResultByRestId`
+代码集中在 `mod.rs`，对外导出 `link` / `api` / `parse` 三个子模块：
+
+1. `link`：从分享文案提取链接，校验域名和状态路径，统一规范化为 `https://x.com/{user}/status/{id}`
+2. `api`：请求 X 公开 GraphQL 接口 `TweetResultByRestId`
    - 普通公开推文**不需要登录**，直接带网页端公开 Bearer Token 请求
    - 可选 Cookie：保存的 Cookie 中带 `ct0` 时会附加 `x-csrf-token`
-   - Bearer / 查询 ID 在 `constants.rs`，可用 `PRISM_TWITTER_BEARER`、`PRISM_TWITTER_QUERY_ID` 覆盖
-3. `parse.rs`：解析为统一的 `Post` / `MediaItem`
+   - 默认 Bearer / 查询 ID 定义在 `mod.rs`，可用 `PRISM_TWITTER_BEARER`、`PRISM_TWITTER_QUERY_ID` 覆盖
+3. `parse`：解析为统一的 `Post` / `MediaItem`
    - 正文：优先 `note_tweet` 长文，否则 `legacy.full_text`；去掉媒体 `t.co` 链接并展开普通短链
    - 媒体：优先 `extended_entities.media`（回退 `entities.media`）
      - `photo` → 图片，原图 `?name=orig`，缩略图 `?name=small`

@@ -11,11 +11,13 @@
 
 ## 流程
 
-1. `link.rs`：从分享文案提取链接并规范化为 `Status` / `Tv` / `Short`
-2. `api.rs`：自动获取匿名访客 Cookie（`genvisitor` → `incarnate`），请求：
+代码集中在 `mod.rs`，对外导出 `link` / `api` / `parse` 三个子模块：
+
+1. `link`：从分享文案提取链接并规范化为 `Status` / `Tv` / `Short`
+2. `api`：自动获取匿名访客 Cookie（`genvisitor` → `incarnate`），请求：
    - 图文/视频：`GET https://weibo.com/ajax/statuses/show?id={id}&isGetLongText=true`
    - 微博 TV：`POST https://weibo.com/tv/api/component`
-3. `parse.rs`：解析响应为统一的 `Post` / `MediaItem`
+3. `parse`：解析响应为统一的 `Post` / `MediaItem`
    - 图文：`pic_infos`（按 `pic_ids` 顺序），支持 pic / gif / livephoto
    - 混合：`mix_media_info.items`
    - 视频：`page_info.media_info.playback_list`，`mp4_hd_url` / `mp4_sd_url` 作为备用链接
