@@ -1,6 +1,7 @@
 pub mod bilibili;
 pub mod douyin;
 pub mod twitter;
+pub mod wechat_channels;
 pub mod weibo;
 
 use std::sync::Arc;
@@ -76,7 +77,7 @@ macro_rules! impl_platform {
 pub(crate) use impl_platform;
 
 pub struct PlatformRegistry {
-    platforms: [Arc<dyn Platform>; 4],
+    platforms: [Arc<dyn Platform>; 5],
 }
 
 fn hint(host: &str) -> Option<PlatformId> {
@@ -91,6 +92,7 @@ fn hint(host: &str) -> Option<PlatformId> {
         (b'm', b'n', _) => Some(PlatformId::Douyin),
         (b'm', b'x' | b'r', _) => Some(PlatformId::Twitter),
         (b'm', b'o', _) | (b'n', _, b'o') => Some(PlatformId::Weibo),
+        (b'm', b'q', b'.') => Some(PlatformId::WechatChannels),
         _ => None,
     }
 }
@@ -103,6 +105,7 @@ impl PlatformRegistry {
                 Arc::new(douyin::DouyinPlatform::new()),
                 Arc::new(twitter::TwitterPlatform::new()),
                 Arc::new(weibo::WeiboPlatform::new()),
+                Arc::new(wechat_channels::WechatChannelsPlatform::new()),
             ],
         }
     }
@@ -119,6 +122,7 @@ impl PlatformRegistry {
                     PlatformId::Douyin => douyin::valid_parts(a, p, q),
                     PlatformId::Twitter => twitter::valid_parts(a, p),
                     PlatformId::Weibo => weibo::valid_parts(a, p, q),
+                    PlatformId::WechatChannels => wechat_channels::valid_parts(a, p, q),
                 })
             } else {
                 self.match_candidate(slice, sch).ok().map(|(p, _)| p.id())
@@ -163,6 +167,9 @@ impl PlatformRegistry {
                 .map(douyin::DouyinRef::into_url),
             PlatformId::Twitter => twitter::normalize(&url).ok().map(|t| t.url),
             PlatformId::Weibo => weibo::normalize(&url).ok().map(weibo::WeiboRef::into_url),
+            PlatformId::WechatChannels => wechat_channels::normalize(&url)
+                .ok()
+                .map(wechat_channels::WechatChannelsRef::into_url),
         };
         canon
             .map(|u| (Arc::clone(&self.platforms[id.index()]), u))

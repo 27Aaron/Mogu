@@ -1,0 +1,11 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "playable_url": "https://channels.weixin.qq.com/finder-preview/pages/feed?token=tok%2Babc%3D&eid=export%2Ftest-eid",
+    "wx_export_id": "export/test-eid",
+    "desc": "元宝返回的标题",
+    "author": "元宝作者",
+    "cover_url": "https://finder.video.qq.com/251/20304/stodownload?encfilekey=meta-cover"
+  }
+}

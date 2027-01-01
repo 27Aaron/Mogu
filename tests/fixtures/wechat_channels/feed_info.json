@@ -1,0 +1,26 @@
+{
+  "data": {
+    "authorInfo": {
+      "nickname": "肯德基"
+    },
+    "feedInfo": {
+      "description": "第一行标题\n第二行说明",
+      "coverUrl": "https://finder.video.qq.com/251/20304/stodownload?encfilekey=cover",
+      "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=video&token=v2",
+      "h264VideoInfo": {
+        "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=h264&token=v1"
+      },
+      "h265VideoInfo": {
+        "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?encfilekey=h265&token=v3"
+      }
+    },
+    "errMsg": {
+      "type": 0
+    },
+    "sceneInfo": {
+      "dynamicExportId": "export/test-eid"
+    }
+  },
+  "errCode": 0,
+  "errMsg": ""
+}

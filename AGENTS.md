@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Prism 是一个 Rust（2024 edition，MSRV `1.100`）编写的社交媒体链接解析与媒体下载库及 CLI（支持 Bilibili、Douyin、Twitter/X、Weibo）。本文档仅记录本仓库的硬约束、架构约定与易踩坑点。
+Prism 是一个 Rust（2024 edition，MSRV `1.100`）编写的社交媒体链接解析与媒体下载库及 CLI（支持 Bilibili、Douyin、Twitter/X、Weibo、微信视频号）。本文档仅记录本仓库的硬约束、架构约定与易踩坑点。
 
 ## 目录结构
 

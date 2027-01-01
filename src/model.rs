@@ -9,17 +9,24 @@ pub enum PlatformId {
     Douyin,
     Twitter,
     Weibo,
+    WechatChannels,
 }
 impl PlatformId {
-    pub const ALL: [Self; 4] = [Self::Bilibili, Self::Douyin, Self::Twitter, Self::Weibo];
+    pub const ALL: [Self; 5] = [
+        Self::Bilibili,
+        Self::Douyin,
+        Self::Twitter,
+        Self::Weibo,
+        Self::WechatChannels,
+    ];
     pub(crate) const fn index(self) -> usize {
         self as usize
     }
     pub const fn as_str(self) -> &'static str {
-        ["bilibili", "douyin", "twitter", "weibo"][self as usize]
+        ["bilibili", "douyin", "twitter", "weibo", "wechat_channels"][self as usize]
     }
     pub const fn display_name(self) -> &'static str {
-        ["哔哩哔哩", "抖音", "推特", "微博"][self as usize]
+        ["哔哩哔哩", "抖音", "推特", "微博", "微信视频号"][self as usize]
     }
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL

@@ -22,7 +22,7 @@ pub enum ProxyTarget {
     All,
 }
 
-type Rows = Arc<[PlatformConfig; 4]>;
+type Rows = Arc<[PlatformConfig; PlatformId::ALL.len()]>;
 type Stamp = (u64, Option<SystemTime>);
 
 fn cache() -> &'static RwLock<Vec<(PathBuf, Stamp, Rows)>> {
@@ -143,8 +143,8 @@ impl ConfigStore {
     }
 }
 
-fn read_all(conn: &Connection) -> Result<[PlatformConfig; 4]> {
-    let mut rows: [PlatformConfig; 4] = Default::default();
+fn read_all(conn: &Connection) -> Result<[PlatformConfig; PlatformId::ALL.len()]> {
+    let mut rows: [PlatformConfig; PlatformId::ALL.len()] = Default::default();
     let sql = "SELECT platform, parse_proxy, download_proxy, cookie FROM platform_config";
     let mut stmt = match conn.prepare(sql) {
         Ok(s) => s,
