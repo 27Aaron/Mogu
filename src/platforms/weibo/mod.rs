@@ -1,24 +1,21 @@
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
+use std::sync::Arc;
 
-use reqwest::{
-    Client, RequestBuilder, StatusCode,
-    header::{LOCATION, SET_COOKIE},
-};
+use reqwest::header::{LOCATION, SET_COOKIE};
+use reqwest::{Client, RequestBuilder};
 use tokio::sync::RwLock;
 use url::Url;
 
-use crate::{
-    cookie::normalized_opt,
-    error::{Error, Result},
-    http::{
-        HTML_ACCEPT, MAX_API_BYTES, api_client, map_network_error, map_status, read_limited,
-        with_headers,
-    },
-    json::Json,
-    model::{MediaItem, PlatformId, Post, dedupe_media},
-    platforms::{ParseRequest, impl_platform},
-    url as u,
+use crate::cookie::normalized_opt;
+use crate::error::{Error, Result};
+use crate::http::{
+    HTML_ACCEPT, MAX_API_BYTES, api_client, map_network_error, map_status, read_limited,
+    with_headers,
 };
+use crate::json::{Json, pick};
+use crate::model::{MediaItem, PlatformId, Post, dedupe_media};
+use crate::platforms::{ParseRequest, impl_platform};
+use crate::url as u;
 
 const FP: &str = r#"{"os":"1","browser":"Chrome140,0,0,0","fonts":"undefined","screenInfo":"1920*1080*24","plugins":""}"#;
 const VISITOR_URL: &str = "https://passport.weibo.com/visitor/visitor";
@@ -37,11 +34,6 @@ pub mod parse {
 #[derive(Debug, Default)]
 pub struct WeiboPlatform {
     visitor: Arc<RwLock<Option<String>>>,
-}
-impl WeiboPlatform {
-    pub fn new() -> Self {
-        Self::default()
-    }
 }
 impl_platform!(
     WeiboPlatform,
@@ -83,7 +75,6 @@ pub fn extract(input: &str) -> Result<Url> {
     u::extract_with(input, normalize, WeiboRef::into_url)
 }
 
-#[inline]
 fn parse_parts<'a>(host: &str, path: &'a str, query: &'a str) -> Option<(u8, &'a str)> {
     if host.eq_ignore_ascii_case("video.weibo.com") {
         return (path == "/show")
@@ -105,22 +96,21 @@ fn parse_parts<'a>(host: &str, path: &'a str, query: &'a str) -> Option<(u8, &'a
     if host.eq_ignore_ascii_case("m.weibo.cn") {
         return matches!((a, b, c), (Some("status" | "detail" | "statuses"), Some(id), None) if valid_id(id)).then(|| (b's', b.unwrap()));
     }
-    if u::host_matches(host, "weibo.com www.weibo.com weibo.cn www.weibo.cn", "") {
-        return match (a, b, c) {
-            (Some("detail" | "status"), Some(id), None) if valid_id(id) => Some((b's', id)),
-            (Some("tv"), Some("show"), Some(oid)) if valid_oid(oid) => Some((b't', oid)),
-            (Some(uid), Some(id), None)
-                if !uid.is_empty() && uid.bytes().all(|x| x.is_ascii_digit()) && valid_id(id) =>
-            {
-                Some((b's', id))
-            }
-            _ => None,
-        };
+    if !u::host_matches(host, "weibo.com www.weibo.com weibo.cn www.weibo.cn", "") {
+        return None;
     }
-    None
+    match (a, b, c) {
+        (Some("detail" | "status"), Some(id), None) if valid_id(id) => Some((b's', id)),
+        (Some("tv"), Some("show"), Some(oid)) if valid_oid(oid) => Some((b't', oid)),
+        (Some(u), Some(id), None)
+            if !u.is_empty() && u.bytes().all(|x| x.is_ascii_digit()) && valid_id(id) =>
+        {
+            Some((b's', id))
+        }
+        _ => None,
+    }
 }
 
-#[inline]
 pub(crate) fn valid_parts(h: &str, p: &str, q: &str) -> bool {
     parse_parts(h, p, q).is_some()
 }
@@ -167,94 +157,67 @@ impl WeiboAuth {
             visitor,
         }
     }
-
     pub async fn fetch_status(&self, c: &Client, id: &str) -> Result<Vec<u8>> {
         let u = format!("https://weibo.com/ajax/statuses/show?id={id}&isGetLongText=true");
-        self.send(c, |ck| {
-            with_headers(
-                c.get(&u),
-                &[("accept", JSON_ACCEPT), ("referer", "https://weibo.com/")],
-                Some(ck),
-            )
-        })
-        .await
+        let h = [("accept", JSON_ACCEPT), ("referer", "https://weibo.com/")];
+        self.send(c, |ck| with_headers(c.get(&u), &h, Some(ck)))
+            .await
     }
-
     pub async fn fetch_tv(&self, c: &Client, oid: &str) -> Result<Vec<u8>> {
-        let u = Url::parse_with_params(
-            "https://weibo.com/tv/api/component",
-            [("page", format!("/tv/show/{oid}"))],
-        )
-        .map_err(|_| Error::UpstreamChanged)?;
+        let enc: String =
+            url::form_urlencoded::byte_serialize(format!("/tv/show/{oid}").as_bytes()).collect();
+        let u = format!("https://weibo.com/tv/api/component?page={enc}");
         let body = url::form_urlencoded::Serializer::new(String::new())
             .append_pair(
                 "data",
                 &format!(r#"{{"Component_Play_Playinfo":{{"oid":"{oid}"}}}}"#),
             )
             .finish();
+        let h = [
+            ("accept", JSON_ACCEPT),
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("referer", "https://weibo.com/tv/home"),
+        ];
         self.send(c, |ck| {
-            with_headers(
-                c.post(u.clone()),
-                &[
-                    ("accept", JSON_ACCEPT),
-                    ("content-type", "application/x-www-form-urlencoded"),
-                    ("referer", "https://weibo.com/tv/home"),
-                ],
-                Some(ck),
-            )
-            .body(body.clone())
+            with_headers(c.post(&u), &h, Some(ck)).body(body.clone())
         })
         .await
     }
-
     async fn send(&self, c: &Client, build: impl Fn(&str) -> RequestBuilder) -> Result<Vec<u8>> {
-        let (mut refreshed, mut ck) = (
-            false,
-            match &self.user_cookie {
-                Some(v) => v.clone(),
-                None => self.visitor(c, false).await?,
-            },
-        );
+        let mut refreshed = false;
+        let mut ck = match &self.user_cookie {
+            Some(v) => v.clone(),
+            None => self.visitor(c, false).await?,
+        };
         loop {
             let resp = build(&ck).send().await.map_err(map_network_error)?;
-            if resp.status().is_redirection() {
-                let need_v = resp
+            let err = if resp.status().is_redirection() {
+                let loc = resp
                     .headers()
                     .get(LOCATION)
                     .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .contains("passport.weibo.com");
-                if need_v && !refreshed {
-                    ck = self.visitor(c, true).await?;
-                    refreshed = true;
-                    continue;
+                    .unwrap_or("");
+                if !loc.contains("passport.weibo.com") {
+                    return Err(Error::UpstreamChanged);
                 }
-                return Err(if need_v {
-                    Error::LoginRequired
-                } else {
-                    Error::UpstreamChanged
-                });
-            }
-            map_status(resp.status(), false)?;
-            let bytes = read_limited(resp, MAX_API_BYTES).await?;
-            let err = match Json::parse_object(&bytes) {
-                Some(j) if j.get("ok").as_i64() == Some(-100) => Some(Error::LoginRequired),
-                None if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') => {
-                    Some(Error::UpstreamChanged)
+                Error::LoginRequired
+            } else {
+                map_status(resp.status(), false)?;
+                let bytes = read_limited(resp, MAX_API_BYTES).await?;
+                match Json::parse_object(&bytes) {
+                    Some(j) if j.get("ok").as_i64() == Some(-100) => Error::LoginRequired,
+                    None if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') => {
+                        Error::UpstreamChanged
+                    }
+                    _ => return Ok(bytes),
                 }
-                _ => None,
             };
-            match err {
-                None => return Ok(bytes),
-                Some(_) if !refreshed => {
-                    ck = self.visitor(c, true).await?;
-                    refreshed = true;
-                }
-                Some(e) => return Err(e),
+            if refreshed {
+                return Err(err);
             }
+            (ck, refreshed) = (self.visitor(c, true).await?, true);
         }
     }
-
     async fn visitor(&self, c: &Client, force: bool) -> Result<String> {
         if !force && let Some(v) = self.visitor.read().await.clone() {
             return Ok(v);
@@ -280,14 +243,12 @@ pub async fn expand_short(c: &Client, mut cur: Url) -> Result<WeiboRef> {
                 .and_then(|v| v.to_str().ok())
                 .ok_or(Error::UpstreamChanged)?;
             match normalize(&cur.join(loc).map_err(|_| Error::UpstreamChanged)?) {
-                Ok(WeiboRef::Short { url }) => {
-                    cur = url;
-                    continue;
-                }
+                Ok(WeiboRef::Short { url }) => cur = url,
                 Ok(t) => return Ok(t),
                 Err(Error::UnsupportedUrl(_)) => return Err(Error::UpstreamChanged),
                 Err(e) => return Err(e),
             }
+            continue;
         }
         map_status(resp.status(), false)?;
         return match normalize(&cur)? {
@@ -298,45 +259,58 @@ pub async fn expand_short(c: &Client, mut cur: Url) -> Result<WeiboRef> {
     Err(Error::UpstreamChanged)
 }
 
+async fn visitor_send(req: RequestBuilder, err_lbl: &str) -> Result<reqwest::Response> {
+    let r = req
+        .send()
+        .await
+        .map_err(|e| Error::Network(format!("{err_lbl}: {}", e.without_url())))?;
+    match r.status().as_u16() {
+        200..=299 => Ok(r),
+        403 | 418 | 429 => Err(Error::RateLimited),
+        n => Err(Error::Network(format!("访客服务返回 HTTP {n}"))),
+    }
+}
+
 async fn fetch_visitor_cookie(c: &Client) -> Result<String> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("cb", "gen_callback")
         .append_pair("fp", FP)
         .finish();
-    let resp = with_headers(
-        c.post("https://passport.weibo.com/visitor/genvisitor"),
-        &[
-            ("accept", "*/*"),
-            ("content-type", "application/x-www-form-urlencoded"),
-            ("referer", VISITOR_URL),
-        ],
-        None,
+    let h1 = [
+        ("accept", "*/*"),
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("referer", VISITOR_URL),
+    ];
+    let r1 = visitor_send(
+        with_headers(
+            c.post("https://passport.weibo.com/visitor/genvisitor"),
+            &h1,
+            None,
+        )
+        .body(body),
+        "获取微博访客标识失败",
     )
-    .body(body)
-    .send()
-    .await
-    .map_err(|e| Error::Network(format!("获取微博访客标识失败: {}", e.without_url())))?;
-    visitor_status(resp.status())?;
-    let tid = jsonp_obj(&read_limited(resp, 64 * 1024).await?)?
+    .await?;
+    let tid = jsonp_obj(&read_limited(r1, 65536).await?)?
         .get("data")
         .get("tid")
         .non_empty()
         .ok_or(Error::UpstreamChanged)?;
     let enc_t: String = url::form_urlencoded::byte_serialize(tid.as_bytes()).collect();
-    let url = format!(
+    let u2 = format!(
         "{VISITOR_URL}?a=incarnate&t={enc_t}&w=2&c=095&gc=&cb=cross_domain&from=weibo&_rand=0.123"
     );
-    let resp = with_headers(
-        c.get(&url),
-        &[("accept", "*/*"), ("referer", VISITOR_URL)],
-        None,
+    let r2 = visitor_send(
+        with_headers(
+            c.get(&u2),
+            &[("accept", "*/*"), ("referer", VISITOR_URL)],
+            None,
+        ),
+        "获取微博访客 Cookie 失败",
     )
-    .send()
-    .await
-    .map_err(|e| Error::Network(format!("获取微博访客 Cookie 失败: {}", e.without_url())))?;
-    visitor_status(resp.status())?;
+    .await?;
     let (mut sub, mut subp) = (None, None);
-    for h in resp.headers().get_all(SET_COOKIE) {
+    for h in r2.headers().get_all(SET_COOKIE) {
         if let Ok(s) = h.to_str()
             && let Some((k, v)) = s.split(';').next().and_then(|p| p.split_once('='))
         {
@@ -347,8 +321,8 @@ async fn fetch_visitor_cookie(c: &Client) -> Result<String> {
             }
         }
     }
-    let bytes = read_limited(resp, 64 * 1024).await?;
-    let [ds, dp] = jsonp_obj(&bytes)?.get("data").pick("sub subp");
+    let bytes = read_limited(r2, 65536).await?;
+    let [ds, dp] = pick!(jsonp_obj(&bytes)?.get("data"), "sub subp");
     match (
         sub.filter(|s| !s.is_empty()).or_else(|| ds.non_empty()),
         subp.filter(|s| !s.is_empty()).or_else(|| dp.non_empty()),
@@ -359,26 +333,18 @@ async fn fetch_visitor_cookie(c: &Client) -> Result<String> {
 }
 
 fn jsonp_obj(raw: &[u8]) -> Result<Json<'_>> {
-    let (s, e) = (
-        raw.iter()
-            .position(|&b| b == b'(')
-            .ok_or(Error::UpstreamChanged)?,
-        raw.iter()
-            .rposition(|&b| b == b')')
-            .ok_or(Error::UpstreamChanged)?,
-    );
+    let s = raw
+        .iter()
+        .position(|&b| b == b'(')
+        .ok_or(Error::UpstreamChanged)?;
+    let e = raw
+        .iter()
+        .rposition(|&b| b == b')')
+        .ok_or(Error::UpstreamChanged)?;
     (e > s)
         .then(|| Json::parse_object(&raw[s + 1..e]))
         .flatten()
         .ok_or(Error::UpstreamChanged)
-}
-
-fn visitor_status(s: StatusCode) -> Result<()> {
-    match s.as_u16() {
-        200..=299 => Ok(()),
-        403 | 418 | 429 => Err(Error::RateLimited),
-        n => Err(Error::Network(format!("访客服务返回 HTTP {n}"))),
-    }
 }
 
 pub fn is_reviewed_media_host(h: &str) -> bool {
@@ -388,11 +354,19 @@ pub fn is_reviewed_media_host(h: &str) -> bool {
         "sinaimg.cn weibocdn.com",
     )
 }
+fn norm_m(r: &str, base: &Url) -> Option<String> {
+    u::normalize_media_url(r, base, is_reviewed_media_host)
+}
+fn murl(j: Json<'_>, base: &Url) -> Option<String> {
+    j.media(base, is_reviewed_media_host)
+}
 
 pub fn parse_status(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
     let st = Json::parse_object(payload).ok_or(Error::UpstreamChanged)?;
-    let [ok, ec, msg, traw, text, user, mix, pids, pics, page, rt] =
-        st.pick("ok error_code message text_raw text user mix_media_info pic_ids pic_infos page_info retweeted_status");
+    let [ok, ec, msg, traw, text, user, mix, pids, pics, page, rt] = pick!(
+        st,
+        "ok error_code message text_raw text user mix_media_info pic_ids pic_infos page_info retweeted_status"
+    );
     let (ok_n, err_n) = (ok.as_i64(), ec.as_i64());
     if ok_n == Some(-100) {
         return Err(Error::LoginRequired);
@@ -404,44 +378,58 @@ pub fn parse_status(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
     if ok_n == Some(0) || err_n == Some(20101) || nf {
         return Err(Error::NotFound);
     }
-    let has_m = mix.get("items").first().is_some()
-        || pics.fields().next().is_some()
-        || page.str("object_type").as_deref() == Some("video");
+    let [p_short, p_ot, p_pic, p_info] = if page.is_obj() {
+        pick!(page, "short_url object_type page_pic media_info")
+    } else {
+        [Json::NONE; 4]
+    };
     if ok_n.is_none()
         && err_n.is_none()
         && !traw.is_some()
         && !text.is_some()
-        && !has_m
         && !rt.is_obj()
+        && !mix.get("items").first().is_some()
+        && pics.fields_raw().next().is_none()
+        && p_ot.as_str().as_deref() != Some("video")
     {
         return Err(Error::UpstreamChanged);
     }
-    let mut content = clean_text(traw.as_str().as_deref(), text.as_str().as_deref(), page);
+    let mut content = clean_text(traw.as_str().as_deref(), text.as_str().as_deref(), p_short);
     let mut media = Vec::new();
-    collect_media([mix, pids, pics, page, rt], raw_url, 0, &mut media)?;
+    collect_media(
+        [mix, pids, pics, rt],
+        [p_ot, p_pic, p_info],
+        raw_url,
+        0,
+        &mut media,
+    )?;
     dedupe_media(&mut media);
     if content.is_empty() && rt.is_obj() {
-        let [rtr, rtx, rpg] = rt.pick("text_raw text page_info");
-        content = clean_text(rtr.as_str().as_deref(), rtx.as_str().as_deref(), rpg);
+        let [rtr, rtx, rpg] = pick!(rt, "text_raw text page_info");
+        content = clean_text(
+            rtr.as_str().as_deref(),
+            rtx.as_str().as_deref(),
+            rpg.get("short_url"),
+        );
     }
     if media.is_empty() && content.is_empty() {
         return Err(Error::MediaUnavailable);
     }
-    let author = user.get("screen_name").non_empty();
     Ok(Post::build(
         PlatformId::Weibo,
         id.into(),
         content,
         raw_url.to_string(),
-        author,
+        user.get("screen_name").non_empty(),
         media,
     ))
 }
 
 pub fn parse_tv(payload: &[u8], raw_url: &Url, oid: &str) -> Result<Post> {
-    let [code, data] = Json::parse_object(payload)
-        .ok_or(Error::UpstreamChanged)?
-        .pick("code data");
+    let [code, data] = pick!(
+        Json::parse_object(payload).ok_or(Error::UpstreamChanged)?,
+        "code data"
+    );
     if !code.is_some() {
         return Err(Error::UpstreamChanged);
     }
@@ -455,34 +443,22 @@ pub fn parse_tv(payload: &[u8], raw_url: &Url, oid: &str) -> Result<Post> {
         .obj()
         .ok_or(Error::NotFound)?;
     let [raw_urls, cover, text, dur, nick, author] =
-        play.pick("urls cover_image text duration_time nickname author");
+        pick!(play, "urls cover_image text duration_time nickname author");
     let mut urls: Vec<(u32, String)> = Vec::new();
     for (lbl, val) in raw_urls.fields() {
         if let Some(raw) = val.as_str()
-            && let Some(u) = u::normalize_media_url(&raw, raw_url, is_reviewed_media_host)
+            && let Some(u) = norm_m(&raw, raw_url)
             && !urls.iter().any(|(_, e)| *e == u)
         {
             urls.push((quality_score(&lbl, &raw), u));
         }
     }
-    urls.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
-    if urls.is_empty() {
-        return Err(Error::MediaUnavailable);
-    }
-    let (_, primary) = urls.remove(0);
+    let (primary, baks) = u::rank_urls(urls).ok_or(Error::MediaUnavailable)?;
     let content = text
         .as_str()
         .map(|t| u::strip_html_fragment(&t).trim().to_owned())
         .unwrap_or_default();
-    let baks = urls.into_iter().map(|(_, u)| u).collect();
-    let item = MediaItem::video(
-        primary,
-        cover.media(raw_url, is_reviewed_media_host),
-        0,
-        0,
-        dur.as_f64(),
-        baks,
-    );
+    let item = MediaItem::video(primary, murl(cover, raw_url), 0, 0, dur.as_f64(), baks);
     Ok(Post::build(
         PlatformId::Weibo,
         oid.into(),
@@ -493,13 +469,13 @@ pub fn parse_tv(payload: &[u8], raw_url: &Url, oid: &str) -> Result<Post> {
     ))
 }
 
-fn clean_text(raw: Option<&str>, html: Option<&str>, page: Json<'_>) -> String {
+fn clean_text(raw: Option<&str>, html: Option<&str>, short: Json<'_>) -> String {
     let base: Cow<'_, str> = raw
         .map(Cow::Borrowed)
         .or_else(|| html.map(|h| Cow::Owned(u::strip_html_fragment(h))))
         .unwrap_or_default();
     let norm = u::normalize_newlines(&base);
-    if let Some(s) = page.str("short_url").filter(|s| !s.is_empty())
+    if let Some(s) = short.as_str().filter(|s| !s.is_empty())
         && norm.contains(s.as_ref())
     {
         return norm.replace(s.as_ref(), "").trim().to_owned();
@@ -508,7 +484,8 @@ fn clean_text(raw: Option<&str>, html: Option<&str>, page: Json<'_>) -> String {
 }
 
 fn collect_media(
-    [mix, pids, pinfos, page, rt]: [Json<'_>; 5],
+    [mix, pids, pinfos, rt]: [Json<'_>; 4],
+    [p_ot, p_pic, p_info]: [Json<'_>; 3],
     base: &Url,
     depth: usize,
     out: &mut Vec<MediaItem>,
@@ -519,12 +496,13 @@ fn collect_media(
     let items = mix.get("items");
     if items.first().is_some() {
         for item in items.elems() {
-            let [ik, data] = item.pick("type data");
+            let [ik, data] = pick!(item, "type data");
             let d = data.obj().ok_or(Error::UpstreamChanged)?;
-            let [dk, ot] = d.pick("type object_type");
+            let [dk, ot] = pick!(d, "type object_type");
             let kind = ik.or(dk).or(ot).as_str().unwrap_or(Cow::Borrowed("pic"));
             if kind.eq_ignore_ascii_case("video") {
-                if let Some(m) = page_video_media(d, base) {
+                let [pp, mi] = pick!(d, "page_pic media_info");
+                if let Some(m) = page_video_media(pp, mi, base) {
                     out.push(m);
                 }
             } else {
@@ -533,9 +511,8 @@ fn collect_media(
         }
         return Ok(());
     }
-    let entries: Vec<_> = pinfos.fields().collect();
+    let mut entries: Vec<_> = pinfos.fields_raw().collect();
     if !entries.is_empty() {
-        let mut seen = vec![false; entries.len()];
         let mut emit = |info: Json<'_>| {
             push_pic_media(
                 info.str("type").as_deref().unwrap_or("pic"),
@@ -546,31 +523,31 @@ fn collect_media(
             )
         };
         for id in pids.elems().filter_map(Json::as_str) {
-            if let Some((i, (_, info))) = entries.iter().enumerate().find(|(_, (k, _))| *k == id)
-                && !seen[i]
+            if let Some((_, slot)) = entries
+                .iter_mut()
+                .find(|(k, v)| v.is_some() && k.as_ref() == id.as_bytes())
             {
-                seen[i] = true;
-                emit(*info)?;
+                emit(std::mem::replace(slot, Json::NONE))?;
             }
         }
-        for (i, (_, info)) in entries.iter().enumerate() {
-            if !seen[i] {
-                emit(*info)?;
+        for (_, info) in entries {
+            if info.is_some() {
+                emit(info)?;
             }
         }
         return Ok(());
     }
-    if page.str("object_type").as_deref() == Some("video") {
-        if let Some(m) = page_video_media(page, base) {
+    if p_ot.as_str().as_deref() == Some("video") {
+        if let Some(m) = page_video_media(p_pic, p_info, base) {
             out.push(m);
         }
     } else if rt.is_obj() {
-        collect_media(
-            rt.pick("mix_media_info pic_ids pic_infos page_info retweeted_status"),
-            base,
-            depth + 1,
-            out,
-        )?;
+        let [m, pi, p, pg, r] = pick!(
+            rt,
+            "mix_media_info pic_ids pic_infos page_info retweeted_status"
+        );
+        let [ot, pp, mi] = pick!(pg, "object_type page_pic media_info");
+        collect_media([m, pi, p, r], [ot, pp, mi], base, depth + 1, out)?;
     }
     Ok(())
 }
@@ -582,12 +559,12 @@ fn push_pic_media(
     out: &mut Vec<MediaItem>,
     strict: bool,
 ) -> Result<()> {
-    let [lg, th, vid] = obj.pick("largest thumbnail video");
-    let [lg_url, w, h] = lg.pick("url width height");
+    let [lg, th, vid] = pick!(obj, "largest thumbnail video");
+    let [lg_url, w, h] = pick!(lg, "url width height");
     let th_url = th.get("url");
     let (lg_u, th_u, w, h) = (
-        lg_url.media(base, is_reviewed_media_host),
-        th_url.media(base, is_reviewed_media_host),
+        murl(lg_url, base),
+        murl(th_url, base),
         w.u32_or0(),
         h.u32_or0(),
     );
@@ -599,7 +576,7 @@ fn push_pic_media(
     if (live || gif || (strict && is_v))
         && let Some(rv) = vid.as_str().filter(|s| !s.trim().is_empty())
     {
-        if let Some(vu) = u::normalize_media_url(&rv, base, is_reviewed_media_host) {
+        if let Some(vu) = norm_m(&rv, base) {
             let cov = th_u.clone().or_else(|| lg_u.clone());
             out.push(if live && let Some(img) = lg_u.or(th_u) {
                 MediaItem::live_photo(img, vu, cov, w, h)
@@ -630,18 +607,13 @@ fn push_pic_media(
     }
 }
 
-fn page_video_media(page: Json<'_>, base: &Url) -> Option<MediaItem> {
-    let [page_pic, info] = page.pick("page_pic media_info");
-    let [list, hd, sd, def_dur] = info.pick("playback_list mp4_hd_url mp4_sd_url duration");
+fn page_video_media(page_pic: Json<'_>, info: Json<'_>, base: &Url) -> Option<MediaItem> {
+    let [list, hd, sd, def_dur] = pick!(info, "playback_list mp4_hd_url mp4_sd_url duration");
     let def_dur = def_dur.as_f64();
     let mut cands: Vec<(String, u32, u32, Option<f64>, u64)> = Vec::new();
     for pb in list.elems() {
-        let [url, w, h, dur, br] = pb
-            .get("play_info")
-            .pick("url width height duration bitrate");
-        let Some(u) = url.media(base, is_reviewed_media_host) else {
-            continue;
-        };
+        let [url, w, h, dur, br] = pick!(pb.get("play_info"), "url width height duration bitrate");
+        let Some(u) = murl(url, base) else { continue };
         let br = br.as_u64();
         if br.is_none() && find_ci(u.split('?').next().unwrap_or(&u), ".mp4").is_none() {
             continue;
@@ -650,10 +622,7 @@ fn page_video_media(page: Json<'_>, base: &Url) -> Option<MediaItem> {
             cands.push((u, w.u32_or0(), h.u32_or0(), dur.as_f64(), br.unwrap_or(0)));
         }
     }
-    for u in [hd, sd]
-        .into_iter()
-        .filter_map(|x| x.media(base, is_reviewed_media_host))
-    {
+    for u in [hd, sd].into_iter().filter_map(|x| murl(x, base)) {
         if !cands.iter().any(|(e, ..)| *e == u) {
             cands.push((u, 0, 0, def_dur, 0));
         }
@@ -666,7 +635,7 @@ fn page_video_media(page: Json<'_>, base: &Url) -> Option<MediaItem> {
     let thumb = page_pic
         .as_scalar_str()
         .or_else(|| page_pic.str("url"))
-        .and_then(|r| u::normalize_media_url(&r, base, is_reviewed_media_host));
+        .and_then(|r| norm_m(&r, base));
     Some(MediaItem::video(
         primary,
         thumb,
@@ -696,18 +665,14 @@ fn quality_score(label: &str, url: &str) -> u32 {
     }
     if let Some(pos) = find_ci(url, "label=") {
         let v = &url[pos + 6..];
-        if let Some(s) = fnum(v).or_else(|| {
-            tag(
-                v,
-                &[
-                    ("uhd", 2160),
-                    ("4k", 2160),
-                    ("1080", 1080),
-                    ("720", 720),
-                    ("hd", 480),
-                ],
-            )
-        }) {
+        let t = [
+            ("uhd", 2160),
+            ("4k", 2160),
+            ("1080", 1080),
+            ("720", 720),
+            ("hd", 480),
+        ];
+        if let Some(s) = fnum(v).or_else(|| tag(v, &t)) {
             return s;
         }
     }
@@ -733,17 +698,8 @@ fn find_ci(h: &str, n: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn weibo_helpers_and_links() {
-        for h in
-            "wx1.sinaimg.cn f.video.weibocdn.com g.us.sinaimg.cn video.weibo.com".split_whitespace()
-        {
-            assert!(is_reviewed_media_host(h));
-        }
-        for h in ["evil.example.com", "sinaimg.cn.evil.test"] {
-            assert!(!is_reviewed_media_host(h));
-        }
         assert_eq!(
             u::strip_html_fragment("<a href=\"//s.weibo.com\">#话题#</a> A &amp; B"),
             "#话题# A & B"
@@ -751,19 +707,19 @@ mod tests {
         let j = jsonp_obj(br#"cb({"retcode":20000000,"data":{"tid":"abc"}});"#).unwrap();
         assert_eq!(j.get("data").str("tid").as_deref(), Some("abc"));
         let base = Url::parse("https://weibo.com/detail/RxXcJu4Fb").unwrap();
-        let nm = |s| u::normalize_media_url(s, &base, is_reviewed_media_host);
         assert_eq!(
-            nm("//wx1.sinaimg.cn/large/a.jpg#frag").as_deref(),
+            norm_m("//wx1.sinaimg.cn/large/a.jpg#frag", &base).as_deref(),
             Some("https://wx1.sinaimg.cn/large/a.jpg")
         );
         assert_eq!(
-            nm("http://f.video.weibocdn.com/v.mp4").as_deref(),
+            norm_m("http://f.video.weibocdn.com/v.mp4", &base).as_deref(),
             Some("https://f.video.weibocdn.com/v.mp4")
         );
         assert!(
-            nm("https://evil.example.com/a.jpg").is_none() && nm("javascript:alert(1)").is_none()
+            norm_m("https://evil.example.com/a.jpg", &base).is_none()
+                && norm_m("javascript:alert(1)", &base).is_none()
         );
-        let cases = "\
+        let ok = "\
 看看这个 https://weibo.com/2247657845/RxXcJu4Fb 。=>https://weibo.com/detail/RxXcJu4Fb
 https://m.weibo.cn/status/5380924097167769=>https://weibo.com/detail/5380924097167769
 https://weibo.com/tv/show/1034:5380919452958736=>https://weibo.com/tv/show/1034:5380919452958736
@@ -772,12 +728,15 @@ https://weibo.com/2247657845/RxXcJu4Fb?from=page_100505&wvr=6&mod=weibotime=>htt
 https://m.weibo.cn/status/RxXcJu4Fb?jumpfrom=weibocom&from=10C4193010=>https://weibo.com/detail/RxXcJu4Fb
 https://mapp.api.weibo.cn/fx/abc123?from=1=>https://mapp.api.weibo.cn/fx/abc123
 http://weibo.com/detail/RxXcJu4Fb=>https://weibo.com/detail/RxXcJu4Fb";
-        for l in cases.lines() {
-            let (a, b) = l.split_once("=>").unwrap();
-            assert_eq!(extract(a).unwrap().as_str(), b, "{a}");
-        }
-        for bad in "https://evilweibo.com/detail/5380924097167769 https://weibo.com.evil.test/detail/5380924097167769 https://weibo.com/u/1234567890 https://weibo.com/ttarticle/p/show?id=2309405312350592041114 https://example.com/detail/5380924097167769".split_whitespace() {
-            assert!(extract(bad).is_err(), "{bad}");
-        }
+        let bad = "https://evilweibo.com/detail/5380924097167769 https://weibo.com.evil.test/detail/5380924097167769 https://weibo.com/u/1234567890 https://weibo.com/ttarticle/p/show?id=2309405312350592041114 https://example.com/detail/5380924097167769";
+        let gh = "wx1.sinaimg.cn f.video.weibocdn.com g.us.sinaimg.cn video.weibo.com";
+        u::check_links(
+            extract,
+            is_reviewed_media_host,
+            gh,
+            "evil.example.com sinaimg.cn.evil.test",
+            ok,
+            bad,
+        );
     }
 }

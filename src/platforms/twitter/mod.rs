@@ -3,15 +3,13 @@ use std::borrow::Cow;
 use reqwest::Client;
 use url::Url;
 
-use crate::{
-    cookie::{cookie_value, normalized_opt},
-    error::{Error, Result},
-    http::{api_client, send_limited, with_headers},
-    json::{Json, find_bytes_anchored},
-    model::{MediaItem, PlatformId, Post, dedupe_media},
-    platforms::{ParseRequest, impl_platform},
-    url as u,
-};
+use crate::cookie::{cookie_value, normalized_opt};
+use crate::error::{Error, Result};
+use crate::http::{api_client, send_limited, with_headers};
+use crate::json::{Json, find_bytes_anchored, pick};
+use crate::model::{MediaItem, PlatformId, Post, dedupe_media};
+use crate::platforms::{ParseRequest, impl_platform};
+use crate::url as u;
 
 const HOSTS: &str = "x.com www.x.com mobile.x.com m.x.com twitter.com www.twitter.com mobile.twitter.com m.twitter.com fixupx.com www.fixupx.com fxtwitter.com www.fxtwitter.com vxtwitter.com www.vxtwitter.com";
 const BEARER: &str = "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
@@ -31,11 +29,6 @@ pub mod parse {
 
 #[derive(Debug, Default)]
 pub struct TwitterPlatform;
-impl TwitterPlatform {
-    pub fn new() -> Self {
-        Self
-    }
-}
 impl_platform!(
     TwitterPlatform,
     PlatformId::Twitter,
@@ -46,11 +39,8 @@ impl_platform!(
 
 async fn resolve_tw(_: &TwitterPlatform, url: Url, req: &ParseRequest) -> Result<Post> {
     let t = normalize(&url)?;
-    parse_tweet(
-        &fetch_tweet(&api_client(req.proxy.clone())?, &t.id, req.cookie.clone()).await?,
-        &t.url,
-        &t.id,
-    )
+    let raw = fetch_tweet(&api_client(req.proxy.clone())?, &t.id, req.cookie.clone()).await?;
+    parse_tweet(&raw, &t.url, &t.id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,33 +106,28 @@ pub async fn fetch_tweet(c: &Client, id: &str, ck: Option<String>) -> Result<Vec
     let vars = format!(
         r#"{{"tweetId":"{id}","withCommunity":false,"includePromotedContent":false,"withVoice":false}}"#
     );
-    let url = Url::parse_with_params(
-        &format!("https://api.twitter.com/graphql/{qid}/TweetResultByRestId"),
-        [
-            ("variables", vars.as_str()),
-            ("features", FEATURES),
-            ("fieldToggles", FIELD_TOGGLES),
-        ],
-    )
-    .map_err(|_| Error::UpstreamChanged)?;
+    let base = format!("https://api.twitter.com/graphql/{qid}/TweetResultByRestId");
+    let params = [
+        ("variables", vars.as_str()),
+        ("features", FEATURES),
+        ("fieldToggles", FIELD_TOGGLES),
+    ];
+    let url = Url::parse_with_params(&base, params).map_err(|_| Error::UpstreamChanged)?;
     let bearer = match env("PRISM_TWITTER_BEARER") {
         Some(v) if v.starts_with("Bearer ") => v,
         Some(v) => format!("Bearer {v}"),
         None => BEARER.into(),
     };
     let ck = normalized_opt(ck.as_deref());
-    let mut r = with_headers(
-        c.get(url),
-        &[
-            ("accept", "*/*"),
-            ("accept-language", "zh-CN,zh;q=0.9"),
-            ("authorization", &bearer),
-            ("content-type", "application/json"),
-            ("x-twitter-active-user", "yes"),
-            ("x-twitter-client-language", "zh-cn"),
-        ],
-        ck.as_deref(),
-    );
+    let h = [
+        ("accept", "*/*"),
+        ("accept-language", "zh-CN,zh;q=0.9"),
+        ("authorization", &bearer),
+        ("content-type", "application/json"),
+        ("x-twitter-active-user", "yes"),
+        ("x-twitter-client-language", "zh-cn"),
+    ];
+    let mut r = with_headers(c.get(url), &h, ck.as_deref());
     if let Some(csrf) = ck.as_deref().and_then(|c| cookie_value(c, "ct0")) {
         r = r.header("x-csrf-token", csrf);
     }
@@ -152,10 +137,13 @@ pub async fn fetch_tweet(c: &Client, id: &str, ck: Option<String>) -> Result<Vec
 pub fn is_reviewed_media_host(h: &str) -> bool {
     u::host_matches(h, "pbs.twimg.com video.twimg.com", "")
 }
+fn norm_m(r: &str, base: &Url) -> Option<String> {
+    u::normalize_media_url(r, base, is_reviewed_media_host)
+}
 
 pub fn parse_tweet(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
     let root = Json::parse_object(payload).ok_or(Error::UpstreamChanged)?;
-    if find_bytes_anchored(payload, b"\"errors\"", 4).is_some() {
+    if find_bytes_anchored(payload, b"\"errors\"", 2).is_some() {
         let err = root.get("errors").first();
         if err.is_some() {
             let msg = err.str("message").unwrap_or_default();
@@ -175,14 +163,17 @@ pub fn parse_tweet(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
     if !res.is_obj() {
         return Err(Error::NotFound);
     }
-    let [tn, reason, inner, rl, rid, rn, rc, rrt, rqt] = res.pick("__typename reason tweet legacy rest_id note_tweet core retweeted_status_result quoted_status_result");
+    let [tn, reason, inner, rl, rid, rn, rc, rrt, rqt] = pick!(
+        res,
+        "__typename reason tweet legacy rest_id note_tweet core retweeted_status_result quoted_status_result"
+    );
     if tn.as_str().as_deref() == Some("TweetTombstone") {
         return Err(Error::ContentUnavailable(
             "该推文受限制，需要登录或保存 Cookie 后查看".into(),
         ));
     }
     let [tl, tid, tnote, tc] = if inner.is_obj() {
-        inner.pick("legacy rest_id note_tweet core")
+        pick!(inner, "legacy rest_id note_tweet core")
     } else {
         [rl, rid, rn, rc]
     };
@@ -198,31 +189,45 @@ pub fn parse_tweet(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
             None => Error::UpstreamChanged,
         });
     };
-    let [ft, tt, ents, ext, lrt, lqt] = leg.pick(
-        "full_text text entities extended_entities retweeted_status_result quoted_status_result",
+    let [ft, tt, ents, ext, lrt, lqt] = pick!(
+        leg,
+        "full_text text entities extended_entities retweeted_status_result quoted_status_result"
     );
-    let [nt, ne] = tnote
-        .or(rn)
-        .get("note_tweet_results")
-        .get("result")
-        .pick("text entity_set");
+    let [nt, ne] = pick!(
+        tnote.or(rn).get("note_tweet_results").get("result"),
+        "text entity_set"
+    );
     let full = nt
         .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| ft.as_str())
         .or_else(|| tt.as_str())
         .unwrap_or_default();
-    let marr = [ext, ents, ne]
-        .into_iter()
-        .map(|c| c.get("media"))
-        .find(|a| a.first().is_some())
-        .unwrap_or(Json::NONE);
-    let content = clean_text(&full, marr, ents, ne);
+    let (mut text, ext_m) = (Cow::Borrowed(full.as_ref()), ext.get("media"));
+    let (marr, url_arrs) = if ext_m.first().is_some() {
+        (ext_m, None)
+    } else {
+        let ([em, eu], [nm, nu]) = (pick!(ents, "media urls"), pick!(ne, "media urls"));
+        let m = if em.first().is_some() {
+            em
+        } else if nm.first().is_some() {
+            nm
+        } else {
+            Json::NONE
+        };
+        (m, Some([eu, nu]))
+    };
     let mut media = if marr.is_some() {
-        collect_media(marr, raw_url)?
+        collect_media(marr, raw_url, Some(&mut text))?
     } else {
         Vec::new()
     };
+    let url_arrs = if !text.contains("://") {
+        [Json::NONE, Json::NONE]
+    } else {
+        url_arrs.unwrap_or_else(|| [ents.get("urls"), ne.get("urls")])
+    };
+    let content = finish_text(text, url_arrs);
     if media.is_empty() {
         for cand in [lrt, rrt, lqt, rqt]
             .into_iter()
@@ -239,13 +244,11 @@ pub fn parse_tweet(payload: &[u8], raw_url: &Url, id: &str) -> Result<Post> {
     if content.is_empty() && media.is_empty() {
         return Err(Error::MediaUnavailable);
     }
-    let (id, author) = (
-        tid.non_empty().unwrap_or_else(|| id.to_owned()),
-        extract_author(tc).or_else(|| extract_author(rc)),
-    );
+    let tid = tid.non_empty().unwrap_or_else(|| id.to_owned());
+    let author = extract_author(tc).or_else(|| extract_author(rc));
     Ok(Post::build(
         PlatformId::Twitter,
-        id,
+        tid,
         content,
         raw_url.to_string(),
         author,
@@ -260,14 +263,16 @@ fn fallback_media(res: Json<'_>, base: &Url, depth: usize) -> Result<Vec<MediaIt
     let Some(leg) = res.get("tweet").obj().unwrap_or(res).get("legacy").obj() else {
         return Ok(Vec::new());
     };
-    let [ext, ent, rt, qt] =
-        leg.pick("extended_entities entities retweeted_status_result quoted_status_result");
+    let [ext, ent, rt, qt] = pick!(
+        leg,
+        "extended_entities entities retweeted_status_result quoted_status_result"
+    );
     if let Some(a) = [ext, ent]
         .into_iter()
         .map(|c| c.get("media"))
         .find(|a| a.first().is_some())
     {
-        let m = collect_media(a, base)?;
+        let m = collect_media(a, base, None)?;
         if !m.is_empty() {
             return Ok(m);
         }
@@ -280,11 +285,22 @@ fn fallback_media(res: Json<'_>, base: &Url, depth: usize) -> Result<Vec<MediaIt
     }
 }
 
-fn collect_media(arr: Json<'_>, base: &Url) -> Result<Vec<MediaItem>> {
+fn collect_media(
+    arr: Json<'_>,
+    base: &Url,
+    mut text: Option<&mut Cow<'_, str>>,
+) -> Result<Vec<MediaItem>> {
     let mut out = Vec::new();
     for item in arr.elems() {
-        let [kind, raw, info, vi] = item.pick("type media_url_https original_info video_info");
-        let [w, h] = info.pick("width height");
+        let [kind, su, raw, info, vi] =
+            pick!(item, "type url media_url_https original_info video_info");
+        if let Some(t) = text.as_deref_mut()
+            && let Some(u) = su.as_str().filter(|s| !s.is_empty())
+            && t.contains(u.as_ref())
+        {
+            *t = Cow::Owned(t.replace(u.as_ref(), ""));
+        }
+        let [w, h] = pick!(info, "width height");
         let (w, h, rm) = (
             w.u32_or0(),
             h.u32_or0(),
@@ -293,20 +309,20 @@ fn collect_media(arr: Json<'_>, base: &Url) -> Result<Vec<MediaItem>> {
         match kind.as_str().as_deref().unwrap_or("") {
             "photo" => {
                 let raw = rm.ok_or(Error::UpstreamChanged)?;
-                if let Some(u) = sized_media_url(&raw, base, "orig") {
+                if let Some(n) = norm_m(&raw, base) {
                     out.push(MediaItem::image(
-                        u,
-                        sized_media_url(&raw, base, "small"),
+                        with_size_param(&n, "orig"),
+                        Some(with_size_param(&n, "small")),
                         w,
                         h,
                     ));
                 }
             }
             k @ ("video" | "animated_gif") => {
-                let [vars, dur_ms] = vi
-                    .obj()
-                    .ok_or(Error::UpstreamChanged)?
-                    .pick("variants duration_millis");
+                let [vars, dur_ms] = pick!(
+                    vi.obj().ok_or(Error::UpstreamChanged)?,
+                    "variants duration_millis"
+                );
                 let Some((p, baks)) = select_mp4(vars, base) else {
                     continue;
                 };
@@ -334,26 +350,20 @@ fn collect_media(arr: Json<'_>, base: &Url) -> Result<Vec<MediaItem>> {
 fn select_mp4(variants: Json<'_>, base: &Url) -> Option<(String, Vec<String>)> {
     let mut mp4s: Vec<(u64, String)> = Vec::new();
     for v in variants.elems() {
-        let [raw, ct, br, br2] = v.pick("url content_type bitrate bit_rate");
+        let [raw, ct, br, br2] = pick!(v, "url content_type bitrate bit_rate");
         let Some(raw) = raw.as_str() else { continue };
         let ct = ct.as_str().unwrap_or_default();
         if !(ct.eq_ignore_ascii_case("video/mp4") || (ct.is_empty() && raw.contains(".mp4"))) {
             continue;
         }
-        let Some(u) = u::normalize_media_url(&raw, base, is_reviewed_media_host) else {
-            continue;
-        };
-        if !mp4s.iter().any(|(_, e)| *e == u) {
+        if let Some(u) = norm_m(&raw, base)
+            && !mp4s.iter().any(|(_, e)| *e == u)
+        {
             mp4s.push((br.or(br2).as_u64().unwrap_or(0), u));
         }
     }
-    if mp4s.is_empty() {
-        return None;
-    }
     if mp4s.iter().any(|(br, _)| *br > 0) {
-        mp4s.sort_by_key(|v| std::cmp::Reverse(v.0));
-        let (_, p) = mp4s.remove(0);
-        Some((p, mp4s.into_iter().map(|(_, u)| u).collect()))
+        u::rank_urls(mp4s)
     } else {
         let (_, p) = mp4s.pop()?;
         Some((p, mp4s.into_iter().rev().map(|(_, u)| u).collect()))
@@ -361,11 +371,10 @@ fn select_mp4(variants: Json<'_>, base: &Url) -> Option<(String, Vec<String>)> {
 }
 
 fn extract_author(core: Json<'_>) -> Option<String> {
-    let [n, h] = core
-        .get("user_results")
-        .get("result")
-        .get("legacy")
-        .pick("name screen_name");
+    let [n, h] = pick!(
+        core.get("user_results").get("result").get("legacy"),
+        "name screen_name"
+    );
     match (
         n.as_str().filter(|s| !s.is_empty()),
         h.as_str().filter(|s| !s.is_empty()),
@@ -377,18 +386,10 @@ fn extract_author(core: Json<'_>) -> Option<String> {
     }
 }
 
-fn clean_text(full: &str, media: Json<'_>, leg: Json<'_>, note: Json<'_>) -> String {
-    let mut text = Cow::Borrowed(full);
-    for m in media.elems() {
-        if let Some(u) = m.str("url").filter(|s| !s.is_empty())
-            && text.contains(u.as_ref())
-        {
-            text = Cow::Owned(text.replace(u.as_ref(), ""));
-        }
-    }
-    for ents in [leg, note] {
-        for e in ents.get("urls").elems() {
-            let [s, exp, disp] = e.pick("url expanded_url display_url");
+fn finish_text(mut text: Cow<'_, str>, url_arrs: [Json<'_>; 2]) -> String {
+    for arr in url_arrs {
+        for e in arr.elems() {
+            let [s, exp, disp] = pick!(e, "url expanded_url display_url");
             if let Some(s) = s.as_str()
                 && let Some(exp) = exp.or(disp).as_str()
                 && exp != s
@@ -403,12 +404,9 @@ fn clean_text(full: &str, media: Json<'_>, leg: Json<'_>, note: Json<'_>) -> Str
         .to_owned()
 }
 
-fn sized_media_url(raw: &str, base: &Url, size: &str) -> Option<String> {
-    let mut s = u::normalize_media_url(raw, base, is_reviewed_media_host)?;
+fn with_size_param(s: &str, size: &str) -> String {
     let Some(q) = s.find('?') else {
-        s.push_str("?name=");
-        s.push_str(size);
-        return Some(s);
+        return [s, "?name=", size].concat();
     };
     let mut out = String::with_capacity(s.len() + size.len() + 6);
     out.push_str(&s[..=q]);
@@ -421,7 +419,11 @@ fn sized_media_url(raw: &str, base: &Url, size: &str) -> Option<String> {
     }
     out.push_str("name=");
     out.push_str(size);
-    Some(out)
+    out
+}
+
+fn sized_media_url(raw: &str, base: &Url, size: &str) -> Option<String> {
+    Some(with_size_param(&norm_m(raw, base)?, size))
 }
 
 #[cfg(test)]
@@ -430,58 +432,51 @@ mod tests {
 
     #[test]
     fn twitter_helpers_and_links() {
-        assert!(
-            is_reviewed_media_host("pbs.twimg.com") && is_reviewed_media_host("video.twimg.com")
-        );
-        assert!(
-            !is_reviewed_media_host("pbs.twimg.com.evil.test")
-                && !is_reviewed_media_host("evil.example.com")
-        );
         let base = Url::parse("https://x.com/NASA/status/2138009661886365950").unwrap();
+        let sz = |u, s| sized_media_url(u, &base, s);
         assert_eq!(
-            sized_media_url("https://pbs.twimg.com/media/a.jpg", &base, "orig").as_deref(),
+            sz("https://pbs.twimg.com/media/a.jpg", "orig").as_deref(),
             Some("https://pbs.twimg.com/media/a.jpg?name=orig")
         );
         assert_eq!(
-            sized_media_url(
+            sz(
                 "https://pbs.twimg.com/media/a.jpg?format=jpg&name=big",
-                &base,
                 "small"
             )
             .as_deref(),
             Some("https://pbs.twimg.com/media/a.jpg?format=jpg&name=small")
         );
-        assert!(sized_media_url("https://evil.example.com/a.jpg", &base, "orig").is_none());
+        assert!(sz("https://evil.example.com/a.jpg", "orig").is_none());
         let m = Json::parse_object(br#"{"m":[{"url":"https://t.co/media"}]}"#)
             .unwrap()
             .get("m");
         let e = Json::parse_object(
             br#"{"urls":[{"url":"https://t.co/abc","expanded_url":"https://example.com/a"}]}"#,
         )
-        .unwrap();
+        .unwrap()
+        .get("urls");
+        let mut txt = Cow::Borrowed("Hello &amp; https://t.co/abc https://t.co/media");
+        let _ = collect_media(m, &base, Some(&mut txt));
         assert_eq!(
-            clean_text(
-                "Hello &amp; https://t.co/abc https://t.co/media",
-                m,
-                e,
-                Json::NONE
-            ),
+            finish_text(txt, [e, Json::NONE]),
             "Hello & https://example.com/a"
         );
         let exp = "https://x.com/NASA/status/2138009661886365950";
         for u in "https://x.com/NASA/status/2138009661886365950 https://twitter.com/NASA/status/2138009661886365950 https://mobile.twitter.com/NASA/status/2138009661886365950 https://fixupx.com/NASA/status/2138009661886365950 https://fxtwitter.com/NASA/status/2138009661886365950 https://vxtwitter.com/NASA/status/2138009661886365950 https://x.com/NASA/status/2138009661886365950/photo/1 https://x.com/NASA/status/2138009661886365950?s=20&t=tracking http://twitter.com/NASA/status/2138009661886365950".split_whitespace() {
             assert_eq!(extract(u).unwrap().as_str(), exp, "{u}");
         }
-        let cases = "\
+        let ok = "\
 https://x.com/i/status/2138009661886365950=>https://x.com/i/status/2138009661886365950
 https://x.com/i/web/status/2138009661886365950=>https://x.com/i/status/2138009661886365950
 看看这个 https://x.com/NASA/status/2137866262650687852。=>https://x.com/NASA/status/2137866262650687852";
-        for l in cases.lines() {
-            let (a, b) = l.split_once("=>").unwrap();
-            assert_eq!(extract(a).unwrap().as_str(), b, "{a}");
-        }
-        for bad in "https://evilx.com/NASA/status/2138009661886365950 https://x.com.evil.test/NASA/status/2138009661886365950 https://example.com/NASA/status/2138009661886365950 https://x.com/NASA https://x.com/NASA/status/not-a-number https://x.com/i/article/1234567890".split_whitespace() {
-            assert!(extract(bad).is_err(), "{bad}");
-        }
+        let bad = "https://evilx.com/NASA/status/2138009661886365950 https://x.com.evil.test/NASA/status/2138009661886365950 https://example.com/NASA/status/2138009661886365950 https://x.com/NASA https://x.com/NASA/status/not-a-number https://x.com/i/article/1234567890";
+        u::check_links(
+            extract,
+            is_reviewed_media_host,
+            "pbs.twimg.com video.twimg.com",
+            "pbs.twimg.com.evil.test evil.example.com",
+            ok,
+            bad,
+        );
     }
 }

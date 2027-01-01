@@ -3,15 +3,15 @@ use std::{borrow::Cow, sync::OnceLock};
 use reqwest::{Client, RequestBuilder};
 use url::Url;
 
-use crate::{
-    cookie::normalized_opt,
-    error::{Error, Result},
-    http::{HTML_ACCEPT, MAX_API_BYTES, api_client, follow_redirects, read_limited, with_headers},
-    json::{Json, find_bytes_anchored},
-    model::{MediaItem, MediaKind, PlatformId, Post, dedupe_media},
-    platforms::{ParseRequest, impl_platform},
-    url as u,
+use crate::cookie::normalized_opt;
+use crate::error::{Error, Result};
+use crate::http::{
+    HTML_ACCEPT, MAX_API_BYTES, api_client, follow_redirects, read_limited, with_headers,
 };
+use crate::json::{Json, find_bytes_anchored, pick};
+use crate::model::{MediaItem, MediaKind, PlatformId, Post, dedupe_media};
+use crate::platforms::{ParseRequest, impl_platform};
+use crate::url as u;
 
 const HOSTS: &str =
     "douyin.com www.douyin.com m.douyin.com iesdouyin.com www.iesdouyin.com v.douyin.com";
@@ -31,11 +31,6 @@ pub mod parse {
 
 #[derive(Debug, Default)]
 pub struct DouyinPlatform;
-impl DouyinPlatform {
-    pub fn new() -> Self {
-        Self
-    }
-}
 impl_platform!(
     DouyinPlatform,
     PlatformId::Douyin,
@@ -197,16 +192,13 @@ pub async fn fetch_share_page(c: &Client, t: &DouyinRef, ck: Option<String>) -> 
 }
 
 fn share_req(c: &Client, url: Url, ck: Option<&str>) -> RequestBuilder {
-    with_headers(
-        c.get(url),
-        &[
-            ("accept", HTML_ACCEPT),
-            ("accept-language", "zh-CN,zh;q=0.9"),
-            ("referer", "https://www.iesdouyin.com/"),
-            ("user-agent", MOBILE_UA),
-        ],
-        ck,
-    )
+    let h = [
+        ("accept", HTML_ACCEPT),
+        ("accept-language", "zh-CN,zh;q=0.9"),
+        ("referer", "https://www.iesdouyin.com/"),
+        ("user-agent", MOBILE_UA),
+    ];
+    with_headers(c.get(url), &h, ck)
 }
 
 pub fn is_reviewed_media_host(h: &str) -> bool {
@@ -223,7 +215,7 @@ fn base_url() -> &'static Url {
 
 pub fn parse_share_page(html: &str, id: &str) -> Result<Post> {
     let b = html.as_bytes();
-    let start = find_bytes_anchored(b, b"window._ROUTER_DATA", 6).ok_or(Error::UpstreamChanged)?;
+    let start = find_bytes_anchored(b, b"window._ROUTER_DATA", 7).ok_or(Error::UpstreamChanged)?;
     let rest = &b[start + 19..];
     let brace = rest
         .iter()
@@ -232,23 +224,22 @@ pub fn parse_share_page(html: &str, id: &str) -> Result<Post> {
     let ld = Json::from_object_prefix(&rest[brace..])
         .ok_or(Error::UpstreamChanged)?
         .get("loaderData");
-    let [filters, items, status_code] = find_video_info(ld.0)
-        .ok_or(Error::UpstreamChanged)?
-        .pick("filter_list item_list status_code");
+    let page = find_video_info(ld.0).ok_or(Error::UpstreamChanged)?;
+    let [filters, items, status_code] = pick!(page, "filter_list item_list status_code");
     let f = filters.first();
     if f.is_some() {
-        let parts: Vec<_> = f
-            .pick::<5>("filter_reason detail_msg notice reason msg")
+        let parts: Vec<_> = pick!(f, "filter_reason detail_msg notice reason msg")
             .into_iter()
             .filter_map(Json::as_str)
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect();
-        return Err(Error::ContentUnavailable(if parts.is_empty() {
+        let m = if parts.is_empty() {
             "作品不可用".into()
         } else {
             parts.join(": ")
-        }));
+        };
+        return Err(Error::ContentUnavailable(m));
     }
     let Some(item) = items.first().obj() else {
         let code = status_code.as_i64().unwrap_or(0);
@@ -259,10 +250,8 @@ pub fn parse_share_page(html: &str, id: &str) -> Result<Post> {
         });
     };
     let [desc, author, aweme_id, imgs, post_info, video] =
-        item.pick("desc author aweme_id images image_post_info video");
-    let content = u::normalize_newlines(&desc.as_str().unwrap_or_default())
-        .trim()
-        .to_owned();
+        pick!(item, "desc author aweme_id images image_post_info video");
+    let content = u::clean_lines(&desc.as_str().unwrap_or_default());
     let aid = aweme_id.non_empty().unwrap_or_else(|| id.to_owned());
     let mut media = if imgs.first().is_some() {
         parse_images(imgs, false)
@@ -280,18 +269,14 @@ pub fn parse_share_page(html: &str, id: &str) -> Result<Post> {
     if media.is_empty() {
         return Err(Error::MediaUnavailable);
     }
-    let sec = if media
+    let is_note = media
         .iter()
-        .any(|m| matches!(m.kind, MediaKind::Image | MediaKind::LivePhoto))
-    {
-        "note"
-    } else {
-        "video"
-    };
-    let (raw, nick) = (
-        format!("https://www.douyin.com/{sec}/{aid}"),
-        author.get("nickname").non_empty(),
+        .any(|m| matches!(m.kind, MediaKind::Image | MediaKind::LivePhoto));
+    let raw = format!(
+        "https://www.douyin.com/{}/{aid}",
+        if is_note { "note" } else { "video" }
     );
+    let nick = author.get("nickname").non_empty();
     Ok(Post::build(
         PlatformId::Douyin,
         aid,
@@ -321,12 +306,12 @@ fn find_video_info(b: &[u8]) -> Option<Json<'_>> {
         None
     };
     let mut base = 0;
-    for chunk in b.as_chunks::<32>().0 {
-        let mut hit = false;
+    for chunk in b.as_chunks::<64>().0 {
+        let mut hit = 0u8;
         for &c in chunk {
-            hit |= (c == b'R') | (c == b'<');
+            hit |= ((c == b'R') | (c == b'<')) as u8;
         }
-        if hit {
+        if hit != 0 {
             for (k, &c) in chunk.iter().enumerate() {
                 if (c == b'R' || c == b'<')
                     && let Some(res) = check(base + k)
@@ -335,7 +320,7 @@ fn find_video_info(b: &[u8]) -> Option<Json<'_>> {
                 }
             }
         }
-        base += 32;
+        base += 64;
     }
     (base..b.len()).find_map(check).flatten()
 }
@@ -343,19 +328,20 @@ fn find_video_info(b: &[u8]) -> Option<Json<'_>> {
 fn parse_images(imgs: Json<'_>, unwrap: bool) -> Vec<MediaItem> {
     let (base, mut out) = (base_url(), Vec::new());
     for img in imgs.elems() {
-        let [disp, vid] = img.pick("display_image video");
-        let [ulist, w, h] = (if unwrap { disp.or(img) } else { img }).pick("url_list width height");
+        let [disp, vid] = pick!(img, "display_image video");
+        let [ulist, w, h] = pick!(
+            if unwrap { disp.or(img) } else { img },
+            "url_list width height"
+        );
         let mut urls = norm_list(ulist, base);
         let Some(primary) = urls.pop() else { continue };
         let (w, h) = (w.u32_or0(), h.u32_or0());
         let mut m = if let Some(vm) = vid.obj().and_then(video_media) {
-            let mut lp = MediaItem::live_photo(
-                primary,
-                vm.url,
-                vm.thumb_url,
+            let (mw, mh) = (
                 if w > 0 { w } else { vm.width },
                 if h > 0 { h } else { vm.height },
             );
+            let mut lp = MediaItem::live_photo(primary, vm.url, vm.thumb_url, mw, mh);
             lp.duration = vm.duration;
             lp
         } else {
@@ -370,13 +356,21 @@ fn parse_images(imgs: Json<'_>, unwrap: bool) -> Vec<MediaItem> {
 fn video_media(video: Json<'_>) -> Option<MediaItem> {
     let base = base_url();
     let [play_addr, bit_rate, cover, w, h, dur] =
-        video.pick("play_addr bit_rate cover width height duration");
+        pick!(video, "play_addr bit_rate cover width height duration");
     let mut urls = Vec::with_capacity(8);
     if let Some(vid) = extract_video_id(play_addr, bit_rate) {
+        let enc: Cow<'_, str> = if vid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            vid
+        } else {
+            Cow::Owned(url::form_urlencoded::byte_serialize(vid.as_bytes()).collect())
+        };
         for r in ["default", "1080p", "720p", "540p", "480p"] {
-            push_uniq(&mut urls, build_play_url(PLAY_API, &vid, r));
+            u::push_uniq(&mut urls, build_play_url(PLAY_API, &enc, r));
         }
-        push_uniq(&mut urls, build_play_url(PLAY_FALLBACK_API, &vid, "1080p"));
+        u::push_uniq(&mut urls, build_play_url(PLAY_FALLBACK_API, &enc, "1080p"));
     }
     let mut push_addr = |addr: Json<'_>| {
         for raw in addr.get("url_list").elems().filter_map(Json::as_str) {
@@ -384,21 +378,20 @@ fn video_media(video: Json<'_>) -> Option<MediaItem> {
                 && !raw.contains("aweme.snssdk.com")
                 && let Some(u) = u::normalize_media_url(&raw, base, is_reviewed_media_host)
             {
-                push_uniq(&mut urls, u);
+                u::push_uniq(&mut urls, u);
             }
         }
     };
     push_addr(play_addr);
-    for b in bit_rate.elems() {
-        push_addr(b.get("play_addr"));
-    }
+    bit_rate.elems().for_each(|b| push_addr(b.get("play_addr")));
     if urls.is_empty() {
         return None;
     }
     let dur = dur.as_u64().filter(|&d| d > 0).map(|d| d as f64 / 1000.0);
+    let cov = norm_list(cover.get("url_list"), base).pop();
     Some(MediaItem::video(
         urls.remove(0),
-        norm_list(cover.get("url_list"), base).pop(),
+        cov,
         w.u32_or0(),
         h.u32_or0(),
         dur,
@@ -407,7 +400,7 @@ fn video_media(video: Json<'_>) -> Option<MediaItem> {
 }
 
 fn extract_video_id<'a>(play_addr: Json<'a>, bit_rate: Json<'a>) -> Option<Cow<'a, str>> {
-    let [uri, list] = play_addr.pick("uri url_list");
+    let [uri, list] = pick!(play_addr, "uri url_list");
     if let Some(u) = uri.as_str().filter(|s| !s.is_empty()) {
         return Some(u);
     }
@@ -425,25 +418,18 @@ fn extract_video_id<'a>(play_addr: Json<'a>, bit_rate: Json<'a>) -> Option<Cow<'
         .find_map(|b| b.get("play_addr").str("uri").filter(|s| !s.is_empty()))
 }
 
-fn build_play_url(ep: &str, vid: &str, ratio: &str) -> String {
-    let enc: String = url::form_urlencoded::byte_serialize(vid.as_bytes()).collect();
-    format!("{ep}?video_id={enc}&ratio={ratio}&line=0")
+fn build_play_url(ep: &str, enc_vid: &str, ratio: &str) -> String {
+    [ep, "?video_id=", enc_vid, "&ratio=", ratio, "&line=0"].concat()
 }
 
 fn norm_list(list: Json<'_>, base: &Url) -> Vec<String> {
     let mut out = Vec::new();
     for raw in list.elems().filter_map(Json::as_str) {
         if let Some(u) = u::normalize_media_url(&raw, base, is_reviewed_media_host) {
-            push_uniq(&mut out, u);
+            u::push_uniq(&mut out, u);
         }
     }
     out
-}
-
-fn push_uniq(urls: &mut Vec<String>, u: String) {
-    if !urls.contains(&u) {
-        urls.push(u);
-    }
 }
 
 #[cfg(test)]
@@ -452,14 +438,6 @@ mod tests {
 
     #[test]
     fn douyin_helpers_and_links() {
-        for h in "p26-sign.douyinpic.com v95-bjb-se-yz-cold.douyinvod.com api.amemv.com"
-            .split_whitespace()
-        {
-            assert!(is_reviewed_media_host(h));
-        }
-        for h in ["api.amemv.com.evil.test", "evil.example.com"] {
-            assert!(!is_reviewed_media_host(h));
-        }
         assert_eq!(
             build_play_url(PLAY_API, "v0d00fg10000d6nstvvog65v8tcarnug", "1080p"),
             "https://api.amemv.com/aweme/v1/play/?video_id=v0d00fg10000d6nstvvog65v8tcarnug&ratio=1080p&line=0"
@@ -470,7 +448,7 @@ mod tests {
             Some("https://p26-sign.douyinpic.com/a.jpg")
         );
         assert!(nm("https://evil.example.com/a.jpg").is_none());
-        let cases = "\
+        let ok = "\
 https://www.douyin.com/video/7615533976798727464=>https://www.douyin.com/video/7615533976798727464
 https://www.douyin.com/note/7573703172079212729=>https://www.douyin.com/note/7573703172079212729
 https://www.iesdouyin.com/share/video/7615533976798727464/=>https://www.douyin.com/video/7615533976798727464
@@ -481,12 +459,15 @@ https://v.douyin.com/iABC123/=>https://v.douyin.com/iABC123/
 http://www.douyin.com/video/7615533976798727464=>https://www.douyin.com/video/7615533976798727464
 看看这个 https://www.douyin.com/video/7615533976798727464，不错=>https://www.douyin.com/video/7615533976798727464
 口令 https://v.douyin.com/iABC123/ 复制打开=>https://v.douyin.com/iABC123/";
-        for l in cases.lines() {
-            let (a, b) = l.split_once("=>").unwrap();
-            assert_eq!(extract(a).unwrap().as_str(), b, "{a}");
-        }
-        for bad in "https://evil-douyin.com/video/7615533976798727464 https://www.douyin.com.evil.test/video/7615533976798727464 https://www.douyin.com/share/user/MS4wLjABAAAA https://www.douyin.com/qishui/share/video/7615533976798727464 https://www.douyin.com/user/abc https://www.douyin.com/video/not-a-number https://v.douyin.com/".split_whitespace() {
-            assert!(extract(bad).is_err(), "{bad}");
-        }
+        let bad = "https://evil-douyin.com/video/7615533976798727464 https://www.douyin.com.evil.test/video/7615533976798727464 https://www.douyin.com/share/user/MS4wLjABAAAA https://www.douyin.com/qishui/share/video/7615533976798727464 https://www.douyin.com/user/abc https://www.douyin.com/video/not-a-number https://v.douyin.com/";
+        let gh = "p26-sign.douyinpic.com v95-bjb-se-yz-cold.douyinvod.com api.amemv.com";
+        u::check_links(
+            extract,
+            is_reviewed_media_host,
+            gh,
+            "api.amemv.com.evil.test evil.example.com",
+            ok,
+            bad,
+        );
     }
 }

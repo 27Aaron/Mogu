@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fmt};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -100,12 +100,12 @@ impl MediaItem {
             url,
             video_url: None,
             audio_url: None,
-            audio_backup_urls: Vec::new(),
+            audio_backup_urls: vec![],
             thumb_url,
             width,
             height,
             duration: None,
-            backup_urls: Vec::new(),
+            backup_urls: vec![],
         }
     }
     pub fn image(u: String, th: Option<String>, w: u32, h: u32) -> Self {
@@ -119,12 +119,12 @@ impl MediaItem {
         th: Option<String>,
         w: u32,
         h: u32,
-        d: Option<f64>,
-        b: Vec<String>,
+        duration: Option<f64>,
+        backup_urls: Vec<String>,
     ) -> Self {
         Self {
-            duration: d,
-            backup_urls: b,
+            duration,
+            backup_urls,
             ..Self::base(MediaKind::Video, u, th, w, h)
         }
     }
@@ -134,10 +134,15 @@ impl MediaItem {
             ..Self::base(MediaKind::LivePhoto, i, th, w, h)
         }
     }
-    pub fn audio(u: String, th: Option<String>, d: Option<f64>, b: Vec<String>) -> Self {
+    pub fn audio(
+        u: String,
+        th: Option<String>,
+        duration: Option<f64>,
+        backup_urls: Vec<String>,
+    ) -> Self {
         Self {
-            duration: d,
-            backup_urls: b,
+            duration,
+            backup_urls,
             ..Self::base(MediaKind::Audio, u, th, 0, 0)
         }
     }
@@ -161,15 +166,16 @@ pub struct Post {
 }
 
 impl Post {
-    pub(crate) fn build(
+    pub(crate) fn with_title(
         platform: PlatformId,
         id: String,
+        title: String,
         content: String,
         raw_url: String,
         author: Option<String>,
         media: Vec<MediaItem>,
     ) -> Self {
-        let (kind, title) = (classify_media(&media), crate::url::first_line(&content));
+        let kind = classify_media(&media);
         Self {
             platform,
             id,
@@ -180,6 +186,17 @@ impl Post {
             author,
             media,
         }
+    }
+    pub(crate) fn build(
+        platform: PlatformId,
+        id: String,
+        content: String,
+        raw_url: String,
+        author: Option<String>,
+        media: Vec<MediaItem>,
+    ) -> Self {
+        let title = crate::url::first_line(&content);
+        Self::with_title(platform, id, title, content, raw_url, author, media)
     }
 
     pub fn name(&self) -> String {
@@ -208,10 +225,17 @@ pub(crate) fn classify_media(m: &[MediaItem]) -> PostKind {
 }
 
 pub(crate) fn dedupe_media(media: &mut Vec<MediaItem>) {
-    if media.len() > 1 {
-        let mut seen = HashSet::with_capacity(media.len());
-        media.retain(|m| seen.insert((m.url.clone(), m.video_url.clone())));
+    let mut w = 0;
+    for r in 0..media.len() {
+        if !media[..w]
+            .iter()
+            .any(|x| x.url == media[r].url && x.video_url == media[r].video_url)
+        {
+            media.swap(w, r);
+            w += 1;
+        }
     }
+    media.truncate(w);
 }
 
 fn slugify(input: &str, max: usize) -> Option<String> {
@@ -246,8 +270,10 @@ mod tests {
     #[test]
     fn slugify_and_post_name() {
         assert_eq!(slugify("第一行 标题!!", 50).as_deref(), Some("第一行-标题"));
-        assert_eq!(slugify("/..\\  ", 50), None);
-        assert_eq!(slugify("abcdef", 3).as_deref(), Some("abc"));
+        assert_eq!(
+            (slugify("/..\\  ", 50), slugify("abcdef", 3).as_deref()),
+            (None, Some("abc"))
+        );
         let p = Post::build(
             PlatformId::Weibo,
             "ABC123".into(),

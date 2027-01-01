@@ -1,19 +1,14 @@
-use std::{
-    collections::HashMap,
-    io::{IsTerminal, Read},
-    path::PathBuf,
-    process::ExitCode,
-    sync::{Arc, Mutex},
-};
+use std::collections::HashMap;
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use prism::{
-    DownloadOptions, Error, PlatformId, Prism, Result,
-    config::{ConfigStore, PlatformConfig, ProxyTarget, load_default_for, normalize_cookie},
-    download::{self, Progress as DownloadProgress},
-    platforms::ParseRequest,
-};
+use prism::config::{ConfigStore, PlatformConfig, ProxyTarget, load_default_for, normalize_cookie};
+use prism::download::{self, Progress as DownloadProgress};
+use prism::{DownloadOptions, Error, PlatformId, Prism, Result, platforms::ParseRequest};
 use serde_json::json;
 use unicode_width::UnicodeWidthStr;
 
@@ -155,6 +150,10 @@ enum ProxyTargetArg {
     All,
 }
 
+fn cfg_err(m: impl Into<String>) -> Error {
+    Error::Config(m.into())
+}
+
 fn main() -> ExitCode {
     let mut raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.is_empty() {
@@ -163,10 +162,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let first = raw[0].as_str();
-    let known = "parse p download d dl platforms ls set help"
-        .split(' ')
-        .any(|c| c == first);
-    if !known && !first.starts_with('-') {
+    if !first.starts_with('-')
+        && !"parse p download d dl platforms ls set help"
+            .split(' ')
+            .any(|c| c == first)
+    {
         raw.insert(0, "parse".into());
     }
     let cli = match Cli::try_parse_from(std::iter::once("prism".into()).chain(raw)) {
@@ -177,9 +177,34 @@ fn main() -> ExitCode {
         }
     };
     let res = match cli.command {
-        Commands::Platforms(o) => run_platforms(o),
+        Commands::Platforms(out) => {
+            let infos = Prism::new().platforms();
+            let d: Vec<_> = infos.iter().map(|i| json!({"id": i.id.as_str(), "name": i.name, "supported_types": i.supported_types})).collect();
+            out.emit(&d).map(|ok| {
+                if !ok {
+                    let rows: Vec<_> = infos
+                        .iter()
+                        .map(|i| {
+                            vec![
+                                i.id.as_str().into(),
+                                i.name.into(),
+                                i.supported_types.join("、"),
+                            ]
+                        })
+                        .collect();
+                    print_table(&["平台", "名称", "支持类型"], &rows, false);
+                }
+            })
+        }
         Commands::Set(c) => run_set(c),
-        Commands::Parse(a) => run_async(run_parse(a)),
+        Commands::Parse(a) => run_async(async {
+            let (p, url, req, _) = resolve_input(&a.input, a.proxy, a.cookie)?;
+            let post = p.resolve(url, &req).await?;
+            if !a.output.emit(&post)? {
+                print_post(&post);
+            }
+            Ok(())
+        }),
         Commands::Download(a) => run_async(run_download(a)),
     };
     if let Err(e) = res {
@@ -201,7 +226,7 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> 
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|e| Error::Config(format!("无法初始化运行时: {e}")))?
+        .map_err(|e| cfg_err(format!("无法初始化运行时: {e}")))?
         .block_on(fut)
 }
 
@@ -223,15 +248,6 @@ fn resolve_input(input: &[String], proxy: Option<String>, ck: Option<String>) ->
         cookie,
     };
     Ok((p, url, req, cfg))
-}
-
-async fn run_parse(args: ParseArgs) -> Result<()> {
-    let (p, url, req, _) = resolve_input(&args.input, args.proxy, args.cookie)?;
-    let post = p.resolve(url, &req).await?;
-    if !args.output.emit(&post)? {
-        print_post(&post);
-    }
-    Ok(())
 }
 
 async fn run_download(args: DownloadArgs) -> Result<()> {
@@ -273,31 +289,17 @@ async fn run_download(args: DownloadArgs) -> Result<()> {
     Ok(())
 }
 
-fn run_platforms(output: OutputArgs) -> Result<()> {
-    let infos = Prism::new().platforms();
-    let d: Vec<_> = infos
-        .iter()
-        .map(|i| json!({"id": i.id.as_str(), "name": i.name, "supported_types": i.supported_types}))
-        .collect();
-    if !output.emit(&d)? {
-        let rows: Vec<_> = infos
-            .iter()
-            .map(|i| {
-                vec![
-                    i.id.as_str().into(),
-                    i.name.into(),
-                    i.supported_types.join("、"),
-                ]
-            })
-            .collect();
-        print_table(&["平台", "名称", "支持类型"], &rows, false);
-    }
-    Ok(())
-}
-
 fn run_set(command: SetCommand) -> Result<()> {
     let store = ConfigStore::open_default()?;
     let cj = |p: PlatformId, c: &PlatformConfig| json!({"id": p.as_str(), "name": p.display_name(), "parse_proxy": c.parse_proxy, "download_proxy": c.download_proxy, "cookie": c.cookie.is_some()});
+    let parse_p = |raw: &str| {
+        PlatformId::parse(raw).ok_or_else(|| {
+            let a = PlatformId::ALL.map(PlatformId::as_str).join("、");
+            cfg_err(format!(
+                "未知平台: {raw}\n可用平台: {a}\n查看全部平台: prism platforms"
+            ))
+        })
+    };
     match command {
         SetCommand::List(out) => {
             let rows = store.rows(&PlatformId::ALL)?;
@@ -324,7 +326,7 @@ fn run_set(command: SetCommand) -> Result<()> {
             }
         }
         SetCommand::Show { platform, output } => {
-            let p = parse_platform(&platform)?;
+            let p = parse_p(&platform)?;
             let c = store.get(p)?;
             if !output.emit(&cj(p, &c))? {
                 let (pp, dp) = (
@@ -345,7 +347,7 @@ fn run_set(command: SetCommand) -> Result<()> {
             target,
             clear,
         } => {
-            let p = parse_platform(&platform)?;
+            let p = parse_p(&platform)?;
             let (t, lbl) = match target {
                 ProxyTargetArg::Parse => (ProxyTarget::Parse, "解析代理"),
                 ProxyTargetArg::Download => (ProxyTarget::Download, "下载代理"),
@@ -353,9 +355,8 @@ fn run_set(command: SetCommand) -> Result<()> {
             };
             if clear {
                 if proxy.is_some() {
-                    return Err(Error::Config(
-                        "清除代理时不需要填写代理地址。\n示例: prism set proxy weibo --clear"
-                            .into(),
+                    return Err(cfg_err(
+                        "清除代理时不需要填写代理地址。\n示例: prism set proxy weibo --clear",
                     ));
                 }
                 if store.clear_proxy(p, t)? {
@@ -370,15 +371,13 @@ fn run_set(command: SetCommand) -> Result<()> {
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| {
-                    Error::Config(
-                        "缺少代理地址。\n示例: prism set proxy weibo http://127.0.0.1:7890".into(),
-                    )
+                    cfg_err("缺少代理地址。\n示例: prism set proxy weibo http://127.0.0.1:7890")
                 })?;
             store.set_proxy(p, px, t)?;
             println!("已设置 {} 的{lbl}。\n代理地址: {px}", p.as_str());
         }
         SetCommand::Cookie { platform, clear } => {
-            let p = parse_platform(&platform)?;
+            let p = parse_p(&platform)?;
             if clear {
                 if store.clear_cookie(p)? {
                     println!("已清除 {} Cookie。", p.as_str());
@@ -396,10 +395,10 @@ fn run_set(command: SetCommand) -> Result<()> {
                 let mut b = String::new();
                 std::io::stdin().read_to_string(&mut b).map(|_| b)
             }
-            .map_err(|e| Error::Config(format!("读取 Cookie 失败: {e}")))?;
+            .map_err(|e| cfg_err(format!("读取 Cookie 失败: {e}")))?;
             let ck = normalize_cookie(&raw);
             if ck.is_empty() {
-                return Err(Error::Config("Cookie 不能为空".into()));
+                return Err(cfg_err("Cookie 不能为空"));
             }
             store.set_cookie(p, &ck)?;
             println!(
@@ -409,15 +408,6 @@ fn run_set(command: SetCommand) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn parse_platform(raw: &str) -> Result<PlatformId> {
-    PlatformId::parse(raw).ok_or_else(|| {
-        let a = PlatformId::ALL.map(PlatformId::as_str).join("、");
-        Error::Config(format!(
-            "未知平台: {raw}\n可用平台: {a}\n查看全部平台: prism platforms"
-        ))
-    })
 }
 
 fn print_table(headers: &[&str], rows: &[Vec<String>], pad_last: bool) {
@@ -452,9 +442,8 @@ fn print_table(headers: &[&str], rows: &[Vec<String>], pad_last: bool) {
         })
         .collect();
     line(&mut sep.iter().map(String::as_str));
-    for r in rows {
-        line(&mut r.iter().map(String::as_str));
-    }
+    rows.iter()
+        .for_each(|r| line(&mut r.iter().map(String::as_str)));
 }
 
 fn print_post(post: &prism::Post) {

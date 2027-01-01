@@ -1,8 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::{OnceLock, RwLock},
-    time::Duration,
-};
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
+use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue as Hv, LOCATION};
 use reqwest::{Client, Proxy, RequestBuilder, Response, StatusCode, redirect::Policy};
@@ -83,22 +81,22 @@ pub fn download_client(
     allow: impl Fn(&str) -> bool + Send + Sync + 'static,
 ) -> Result<Client> {
     let mut h = HeaderMap::new();
-    for (k, v) in [("accept", "*/*"), ("accept-encoding", "identity")] {
-        h.insert(HeaderName::from_static(k), Hv::from_static(v));
-    }
-    let mut add = |k, v: &str, m: &str| -> Result<()> {
-        h.insert(
-            HeaderName::from_static(k),
-            Hv::from_str(v).map_err(|_| Error::Config(m.into()))?,
-        );
-        Ok(())
-    };
-    add("user-agent", &id.user_agent, "无效的 User-Agent")?;
-    if let Some(o) = &id.origin {
-        add("origin", o, "无效的 Origin 请求头")?;
-    }
-    if let Some(r) = &id.referer {
-        add("referer", r, "无效的 Referer 请求头")?;
+    let hdrs = [
+        ("accept", Some("*/*"), ""),
+        ("accept-encoding", Some("identity"), ""),
+        (
+            "user-agent",
+            Some(id.user_agent.as_str()),
+            "无效的 User-Agent",
+        ),
+        ("origin", id.origin.as_deref(), "无效的 Origin 请求头"),
+        ("referer", id.referer.as_deref(), "无效的 Referer 请求头"),
+    ];
+    for (k, val, msg) in hdrs {
+        if let Some(v) = val {
+            let hv = Hv::from_str(v).map_err(|_| Error::Config(msg.into()))?;
+            h.insert(HeaderName::from_static(k), hv);
+        }
     }
     let pol = Policy::custom(move |a| {
         if a.previous().len() >= 5 {
@@ -123,9 +121,10 @@ pub(crate) fn with_headers(
         r = r.header(k, v);
     }
     if let Some(c) = ck {
-        r = r.header("cookie", c);
+        r.header("cookie", c)
+    } else {
+        r
     }
-    r
 }
 
 pub(crate) async fn send_limited(r: RequestBuilder, unauth_login: bool) -> Result<Vec<u8>> {
@@ -160,12 +159,11 @@ pub(crate) fn map_status(s: StatusCode, unauth_login: bool) -> Result<()> {
 }
 
 pub(crate) fn map_network_error(e: reqwest::Error) -> Error {
-    let m = if e.is_timeout() {
+    Error::Network(if e.is_timeout() {
         "请求超时".into()
     } else {
         e.without_url().to_string()
-    };
-    Error::Network(m)
+    })
 }
 
 pub(crate) async fn follow_redirects(
@@ -177,10 +175,12 @@ pub(crate) async fn follow_redirects(
     for _ in 0..=max_hops {
         let resp = build(cur.clone()).send().await.map_err(map_network_error)?;
         if resp.status().is_redirection() {
-            let loc = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok());
-            let mut next = cur
-                .join(loc.ok_or(Error::UpstreamChanged)?)
-                .map_err(|_| Error::UpstreamChanged)?;
+            let loc = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or(Error::UpstreamChanged)?;
+            let mut next = cur.join(loc).map_err(|_| Error::UpstreamChanged)?;
             if !next.host_str().is_some_and(allow) {
                 return Err(Error::UpstreamChanged);
             }

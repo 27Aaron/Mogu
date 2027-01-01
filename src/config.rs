@@ -1,8 +1,6 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
-    time::SystemTime,
-};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::SystemTime;
 
 use rusqlite::{Connection, params};
 
@@ -17,7 +15,6 @@ pub struct PlatformConfig {
     pub download_proxy: Option<String>,
     pub cookie: Option<String>,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyTarget {
     Parse,
@@ -32,7 +29,6 @@ fn cache() -> &'static RwLock<Vec<(PathBuf, Stamp, Rows)>> {
     static C: OnceLock<RwLock<Vec<(PathBuf, Stamp, Rows)>>> = OnceLock::new();
     C.get_or_init(|| RwLock::new(Vec::new()))
 }
-
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.len(), m.modified().ok()))
@@ -47,16 +43,15 @@ impl ConfigStore {
     pub fn open_default() -> Result<Self> {
         Self::open(&default_db_path())
     }
-
     pub fn open(path: &Path) -> Result<Self> {
         let cur = stamp(path);
         if let Some(st) = &cur
             && let Ok(g) = cache().read()
-            && let Some((_, _, rows)) = g.iter().find(|(p, s, _)| p == path && s == st)
+            && let Some((_, _, r)) = g.iter().find(|(p, s, _)| p == path && s == st)
         {
             return Ok(Self {
                 path: path.into(),
-                rows: RwLock::new(Arc::clone(rows)),
+                rows: RwLock::new(Arc::clone(r)),
             });
         }
         let conn = Connection::open(path)?;
@@ -77,7 +72,6 @@ impl ConfigStore {
             rows: RwLock::new(rows),
         })
     }
-
     pub fn get(&self, p: PlatformId) -> Result<PlatformConfig> {
         Ok(self
             .rows
@@ -85,12 +79,10 @@ impl ConfigStore {
             .map(|r| r[p.index()].clone())
             .unwrap_or_default())
     }
-
     pub fn rows(&self, ps: &[PlatformId]) -> Result<Vec<(PlatformId, PlatformConfig)>> {
         let g = self.rows.read().unwrap_or_else(|e| e.into_inner());
         Ok(ps.iter().map(|&p| (p, g[p.index()].clone())).collect())
     }
-
     pub fn set_proxy(&self, p: PlatformId, proxy: &str, t: ProxyTarget) -> Result<()> {
         let v = Some(proxy.trim().to_owned());
         self.save(p, |c| {
@@ -101,29 +93,25 @@ impl ConfigStore {
                 c.download_proxy = v;
             }
             true
-        })
-        .map(|_| ())
+        })?;
+        Ok(())
     }
-
     pub fn clear_proxy(&self, p: PlatformId, t: ProxyTarget) -> Result<bool> {
         self.save(p, |c| {
             (t != ProxyTarget::Download && c.parse_proxy.take().is_some())
                 | (t != ProxyTarget::Parse && c.download_proxy.take().is_some())
         })
     }
-
     pub fn set_cookie(&self, p: PlatformId, ck: &str) -> Result<()> {
         self.save(p, |c| {
             c.cookie = Some(ck.to_owned());
             true
-        })
-        .map(|_| ())
+        })?;
+        Ok(())
     }
-
     pub fn clear_cookie(&self, p: PlatformId) -> Result<bool> {
         self.save(p, |c| c.cookie.take().is_some())
     }
-
     fn save(&self, id: PlatformId, f: impl FnOnce(&mut PlatformConfig) -> bool) -> Result<bool> {
         let conn = Connection::open(&self.path)?;
         let mut rows = read_all(&conn)?;
@@ -163,7 +151,7 @@ fn read_all(conn: &Connection) -> Result<[PlatformConfig; 4]> {
         Err(e) if no_table(&e) => return Ok(rows),
         Err(e) => return Err(e.into()),
     };
-    let iter = stmt.query_map([], |r| {
+    for item in stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
             PlatformConfig {
@@ -172,8 +160,7 @@ fn read_all(conn: &Connection) -> Result<[PlatformConfig; 4]> {
                 cookie: r.get(3)?,
             },
         ))
-    })?;
-    for item in iter {
+    })? {
         let (name, cfg) = item?;
         if let Some(id) = PlatformId::parse(&name) {
             rows[id.index()] = cfg;
@@ -193,28 +180,20 @@ fn put_cache(path: &Path, rows: &Rows) {
         g.push((path.into(), st, Arc::clone(rows)));
     }
 }
-
 pub fn default_db_path() -> PathBuf {
     std::env::var_os("PRISM_DB")
         .map(PathBuf::from)
         .unwrap_or_else(|| "prism.db".into())
 }
-
 pub fn load_default_for(platform: Option<PlatformId>) -> Result<PlatformConfig> {
-    let (Some(p), path) = (platform, default_db_path()) else {
-        return Ok(PlatformConfig::default());
-    };
-    if path.exists() {
-        ConfigStore::open(&path)?.get(p)
-    } else {
-        Ok(PlatformConfig::default())
+    match (platform, default_db_path()) {
+        (Some(p), path) if path.exists() => ConfigStore::open(&path)?.get(p),
+        _ => Ok(PlatformConfig::default()),
     }
 }
-
 fn no_table(e: &rusqlite::Error) -> bool {
     matches!(e, rusqlite::Error::SqliteFailure(_, Some(m)) if m.contains("no such table"))
 }
-
 pub fn normalize_cookie(raw: &str) -> String {
     crate::cookie::normalize_cookie(raw)
 }
@@ -222,7 +201,6 @@ pub fn normalize_cookie(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn stores_and_clears_platform_settings() {
         let dir = tempfile::tempdir().unwrap();
@@ -235,12 +213,20 @@ mod tests {
             .unwrap();
         s.set_cookie(wb, "SUB=abc").unwrap();
         let c = s.get(wb).unwrap();
-        assert_eq!(c.parse_proxy.as_deref(), Some("http://127.0.0.1:7890"));
-        assert_eq!(c.download_proxy.as_deref(), Some("http://127.0.0.1:7891"));
-        assert_eq!(c.cookie.as_deref(), Some("SUB=abc"));
+        assert_eq!(
+            (
+                c.parse_proxy.as_deref(),
+                c.download_proxy.as_deref(),
+                c.cookie.as_deref()
+            ),
+            (
+                Some("http://127.0.0.1:7890"),
+                Some("http://127.0.0.1:7891"),
+                Some("SUB=abc")
+            )
+        );
         assert!(s.clear_proxy(wb, ProxyTarget::Parse).unwrap());
-        assert!(s.clear_cookie(wb).unwrap());
-        assert!(s.clear_proxy(wb, ProxyTarget::All).unwrap());
+        assert!(s.clear_cookie(wb).unwrap() && s.clear_proxy(wb, ProxyTarget::All).unwrap());
         assert_eq!(s.get(wb).unwrap(), PlatformConfig::default());
     }
 }

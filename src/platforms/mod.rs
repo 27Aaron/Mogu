@@ -4,7 +4,6 @@ pub mod twitter;
 pub mod weibo;
 
 use std::sync::Arc;
-
 use url::Url;
 
 use crate::{
@@ -19,7 +18,6 @@ pub struct ParseRequest {
     pub proxy: Option<String>,
     pub cookie: Option<String>,
 }
-
 #[derive(Debug, Clone)]
 pub struct PlatformInfo {
     pub id: PlatformId,
@@ -40,6 +38,11 @@ pub trait Platform: Send + Sync {
 
 macro_rules! impl_platform {
     ($ty:ty, $id:expr, $types:expr, $site:expr, $resolve:expr) => {
+        impl $ty {
+            pub fn new() -> Self {
+                Self::default()
+            }
+        }
         #[async_trait::async_trait]
         impl crate::platforms::Platform for $ty {
             fn id(&self) -> crate::model::PlatformId {
@@ -76,18 +79,14 @@ pub struct PlatformRegistry {
     platforms: [Arc<dyn Platform>; 4],
 }
 
-#[inline]
 fn hint(host: &str) -> Option<PlatformId> {
     let b = host.as_bytes();
     let n = b.len();
     if n < 5 {
         return None;
     }
-    match (
-        b[n - 1].to_ascii_lowercase(),
-        b[n - 5].to_ascii_lowercase(),
-        b[n - 4].to_ascii_lowercase(),
-    ) {
+    let lc = |k: usize| b[n - k].to_ascii_lowercase();
+    match (lc(1), lc(5), lc(4)) {
         (b'm', b'i', _) | (b'n', _, b'3') | (b'v', _, _) => Some(PlatformId::Bilibili),
         (b'm', b'n', _) => Some(PlatformId::Douyin),
         (b'm', b'x' | b'r', _) => Some(PlatformId::Twitter),
@@ -107,7 +106,6 @@ impl PlatformRegistry {
             ],
         }
     }
-
     pub fn detect(&self, input: &str) -> Option<PlatformId> {
         let (mut had, mut found) = (false, None);
         u::scan_url_candidates(input, |slice, sch| {
@@ -115,7 +113,7 @@ impl PlatformRegistry {
             let (a, p, q) = u::split_candidate(slice, sch);
             let clean =
                 !a.is_empty() && !a.ends_with('.') && !a.bytes().any(|b| b"@:[".contains(&b));
-            let id = if clean {
+            found = if clean {
                 hint(a).filter(|id| match id {
                     PlatformId::Bilibili => bilibili::valid_parts(a, p),
                     PlatformId::Douyin => douyin::valid_parts(a, p, q),
@@ -125,12 +123,10 @@ impl PlatformRegistry {
             } else {
                 self.match_candidate(slice, sch).ok().map(|(p, _)| p.id())
             };
-            found = id;
             found.is_none()
         });
         found.or_else(|| (!had && bilibili::has_bare_bvid(input)).then_some(PlatformId::Bilibili))
     }
-
     pub fn find(&self, input: &str) -> Result<(Arc<dyn Platform>, Url)> {
         let (mut had, mut found) = (false, None);
         u::scan_url_candidates(input, |s, sch| {
@@ -138,26 +134,25 @@ impl PlatformRegistry {
             found = self.match_candidate(s, sch).ok();
             found.is_none()
         });
+        let bare = || {
+            (!had)
+                .then(|| bilibili::extract_bare_bvid_url(input))
+                .flatten()
+        };
         found
-            .or_else(|| {
-                (!had)
-                    .then(|| bilibili::extract_bare_bvid_url(input))
-                    .flatten()
-                    .map(|u| (Arc::clone(&self.platforms[0]), u))
-            })
+            .or_else(|| bare().map(|u| (Arc::clone(&self.platforms[0]), u)))
             .ok_or_else(|| u::unsupported_preview(input))
     }
-
     #[cold]
     fn match_candidate(&self, slice: &str, sch: bool) -> Result<(Arc<dyn Platform>, Url)> {
         let err = || u::unsupported_preview(slice);
-        let host = u::split_candidate(slice, sch)
+        let h = u::split_candidate(slice, sch)
             .0
             .split(':')
             .next()
             .unwrap_or("")
             .trim_end_matches('.');
-        let id = hint(host).ok_or_else(err)?;
+        let id = hint(h).ok_or_else(err)?;
         let url = u::parse_candidate_url(slice, sch).ok_or_else(err)?;
         let canon = match id {
             PlatformId::Bilibili => bilibili::normalize(&url)
@@ -173,11 +168,9 @@ impl PlatformRegistry {
             .map(|u| (Arc::clone(&self.platforms[id.index()]), u))
             .ok_or_else(err)
     }
-
     pub fn by_id(&self, id: PlatformId) -> Option<Arc<dyn Platform>> {
         Some(Arc::clone(&self.platforms[id.index()]))
     }
-
     pub fn infos(&self) -> Vec<PlatformInfo> {
         let mk = |p: &Arc<dyn Platform>| PlatformInfo {
             id: p.id(),

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-
 use url::Url;
 
 use crate::error::{Error, Result};
@@ -10,22 +9,25 @@ pub fn extract_url_candidates(input: &str) -> Vec<String> {
         out.push(if sch {
             s.to_owned()
         } else {
-            format!("https://{s}")
+            ["https://", s].concat()
         });
         true
     });
     out
 }
 
+#[inline]
 pub(crate) fn scan_url_candidates<'a>(
     input: &'a str,
     mut visit: impl FnMut(&'a str, bool) -> bool,
 ) {
     let (b, mut i) = (input.as_bytes(), 0);
     while i < b.len() {
-        if !b[i].is_ascii_alphanumeric() && b[i] != b'-' {
+        while i < b.len() && !(b[i].is_ascii_alphanumeric() || b[i] == b'-') {
             i += 1;
-            continue;
+        }
+        if i >= b.len() {
+            break;
         }
         let r = &b[i..];
         let slen = if r.len() >= 8 && r[..8].eq_ignore_ascii_case(b"https://") {
@@ -35,54 +37,53 @@ pub(crate) fn scan_url_candidates<'a>(
         } else {
             0
         };
-        let (end, ok) = if slen > 0 {
-            (scan_end(input, i + slen), true)
-        } else {
-            let (mut j, mut dots, mut ls) = (i, 0, i);
-            while j < b.len() {
-                if b[j].is_ascii_alphanumeric() || b[j] == b'-' {
-                    j += 1;
-                } else if b[j] == b'.' && j > ls {
-                    dots += 1;
-                    j += 1;
-                    ls = j;
-                } else {
-                    break;
-                }
+        if slen > 0 {
+            let end = scan_end(input, i + slen);
+            let c = trim_punct(&input[i..end]);
+            if c.len() > slen && !visit(c, true) {
+                return;
             }
-            let he = if j == ls && j > i { j - 1 } else { j };
-            let valid = dots > 0
-                && b[i..he].iter().rposition(|&c| c == b'.').is_some_and(|d| {
-                    he - (i + d + 1) >= 2 && b[i + d + 1..he].iter().all(u8::is_ascii_alphabetic)
-                });
-            if !valid {
-                i = j.max(i + 1);
-                continue;
-            }
-            (
-                if b.get(he) == Some(&b'/') {
-                    scan_end(input, he + 1)
-                } else {
-                    he
-                },
-                false,
-            )
-        };
-        let c = trim_punct(&input[i..end]);
-        if c.len() > slen && !visit(c, ok) {
-            return;
+            i = end;
+            continue;
         }
-        i = end;
+        let (mut j, mut dots, mut ls) = (i, 0, i);
+        while j < b.len() {
+            if b[j].is_ascii_alphanumeric() || b[j] == b'-' {
+                j += 1;
+            } else if b[j] == b'.' && j > ls {
+                (dots, j, ls) = (dots + 1, j + 1, j + 1);
+            } else {
+                break;
+            }
+        }
+        let he = if j == ls && j > i { j - 1 } else { j };
+        if dots > 0
+            && let Some(d) = b[i..he].iter().rposition(|&c| c == b'.')
+            && he - (i + d + 1) >= 2
+            && b[i + d + 1..he].iter().all(u8::is_ascii_alphabetic)
+        {
+            let end = if b.get(he) == Some(&b'/') {
+                scan_end(input, he + 1)
+            } else {
+                he
+            };
+            let c = trim_punct(&input[i..end]);
+            if !c.is_empty() && !visit(c, false) {
+                return;
+            }
+            i = end;
+            continue;
+        }
+        i = j.max(i + 1);
     }
 }
 
-#[inline]
 fn scan_end(input: &str, mut i: usize) -> usize {
     let b = input.as_bytes();
     while i < b.len() {
         let c = b[i];
         if c < 0x80 {
-            if c <= 0x20 || b"<>\"'`".contains(&c) {
+            if matches!(c, 0..=0x20 | b'<' | b'>' | b'"' | b'\'' | b'`') {
                 return i;
             }
             i += 1;
@@ -101,32 +102,30 @@ fn scan_end(input: &str, mut i: usize) -> usize {
     b.len()
 }
 
-#[inline]
 fn trim_punct(mut s: &str) -> &str {
     while let Some(&last) = s.as_bytes().last() {
-        let n = if last < 0x80 && b".,;:!?)]}>".contains(&last) {
-            1
+        if matches!(
+            last,
+            b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'}' | b'>'
+        ) {
+            s = &s[..s.len() - 1];
         } else if last >= 0x80
             && let Some(ch) = s.chars().next_back()
             && "，。；：！？）】》」』”’".contains(ch)
         {
-            ch.len_utf8()
+            s = &s[..s.len() - ch.len_utf8()];
         } else {
             break;
-        };
-        s = &s[..s.len() - n];
+        }
     }
     s
 }
 
-#[inline]
 pub(crate) fn split_candidate(slice: &str, has_scheme: bool) -> (&str, &str, &str) {
-    let k = if !has_scheme {
-        0
-    } else if matches!(slice.as_bytes().get(4), Some(b's' | b'S')) {
-        8
-    } else {
-        7
+    let k = match (has_scheme, slice.as_bytes().get(4)) {
+        (false, _) => 0,
+        (true, Some(b's' | b'S')) => 8,
+        (true, _) => 7,
     };
     let rest = slice.get(k..).unwrap_or("");
     let nf = rest.split('#').next().unwrap_or(rest);
@@ -139,7 +138,7 @@ pub(crate) fn parse_candidate_url(s: &str, sch: bool) -> Option<Url> {
     if sch {
         Url::parse(s).ok()
     } else {
-        Url::parse(&format!("https://{s}")).ok()
+        Url::parse(&["https://", s].concat()).ok()
     }
 }
 
@@ -167,26 +166,64 @@ pub(crate) fn validate_http_url(url: &Url) -> Result<&str> {
         && url.username().is_empty()
         && url.password().is_none()
         && !url.port().is_some_and(|p| p != 443);
-    ok.then(|| {
-        url.host_str()
-            .filter(|h| !h.is_empty() && !h.ends_with('.'))
-    })
-    .flatten()
-    .ok_or_else(|| Error::UnsupportedUrl(url.to_string()))
+    let h = ok
+        .then(|| {
+            url.host_str()
+                .filter(|h| !h.is_empty() && !h.ends_with('.'))
+        })
+        .flatten();
+    h.ok_or_else(|| Error::UnsupportedUrl(url.to_string()))
 }
 
-#[inline]
 pub(crate) fn host_matches(host: &str, exact: &str, suffixes: &str) -> bool {
     let h = host.trim_end_matches('.');
-    exact
-        .split_ascii_whitespace()
-        .any(|e| h.eq_ignore_ascii_case(e))
-        || suffixes.split_ascii_whitespace().any(|s| {
-            h.eq_ignore_ascii_case(s)
-                || (h.len() > s.len()
-                    && h.as_bytes()[h.len() - s.len() - 1] == b'.'
-                    && h[h.len() - s.len()..].eq_ignore_ascii_case(s))
-        })
+    let eq = |s: &str| h.eq_ignore_ascii_case(s);
+    let sfx = |s: &str| {
+        eq(s)
+            || (h.len() > s.len()
+                && h.as_bytes()[h.len() - s.len() - 1] == b'.'
+                && h[h.len() - s.len()..].eq_ignore_ascii_case(s))
+    };
+    (!exact.is_empty() && exact.split(' ').any(eq))
+        || (!suffixes.is_empty() && suffixes.split(' ').any(sfx))
+}
+
+fn fast_media_parts(raw: &str) -> Option<(bool, &str, &str)> {
+    if raw.len() > 4096 {
+        return None;
+    }
+    let (is_https, rest) = if let Some(r) = raw.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (
+            false,
+            raw.strip_prefix("http://")
+                .or_else(|| raw.strip_prefix("//"))?,
+        )
+    };
+    let (h, a) = rest.split_once('/')?;
+    let ok_h = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-';
+    if h.is_empty() || h.ends_with('.') || !h.bytes().all(ok_h) {
+        return None;
+    }
+    let mut prev = b'/';
+    for b in a.bytes() {
+        if matches!(b, 0..=0x20 | 0x7F.. | b'#' | b'\\' | b'<' | b'>' | b'"' | b'`')
+            || (prev == b'/' && b == b'.')
+        {
+            return None;
+        }
+        prev = b;
+    }
+    Some((is_https, h, rest))
+}
+
+pub(crate) fn is_valid_media_url(raw: &str, base: &Url, allow: fn(&str) -> bool) -> bool {
+    let raw = raw.trim();
+    fast_media_parts(raw).map_or_else(
+        || normalize_media_url(raw, base, allow).is_some(),
+        |(_, h, _)| allow(h),
+    )
 }
 
 pub(crate) fn normalize_media_url(
@@ -198,18 +235,14 @@ pub(crate) fn normalize_media_url(
     if raw.is_empty() || raw.len() > 4096 {
         return None;
     }
-    if let Some(rest) = raw.strip_prefix("https://")
-        && let Some((h, a)) = rest.find('/').map(|i| (&rest[..i], &rest[i..]))
-        && !h.is_empty()
-        && !h.ends_with('.')
-        && h.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
-        && !a.contains('#')
-        && !a.contains("/.")
-        && a.bytes()
-            .all(|b| (0x21..=0x7E).contains(&b) && !b"\\<>\"`".contains(&b))
-    {
-        return allow(h).then(|| raw.to_owned());
+    if let Some((is_https, h, rest)) = fast_media_parts(raw) {
+        return allow(h).then(|| {
+            if is_https {
+                raw.to_owned()
+            } else {
+                ["https://", rest].concat()
+            }
+        });
     }
     let ci = |p: &str| {
         raw.get(..p.len())
@@ -219,7 +252,7 @@ pub(crate) fn normalize_media_url(
         return None;
     }
     let mut u = if raw.starts_with("//") {
-        Url::parse(&format!("https:{raw}")).ok()?
+        Url::parse(&["https:", raw].concat()).ok()?
     } else if ci("http://") || ci("https://") {
         Url::parse(raw).ok()?
     } else {
@@ -258,6 +291,21 @@ pub(crate) fn valid_short_code(c: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+pub(crate) fn push_uniq(urls: &mut Vec<String>, u: String) {
+    if !urls.contains(&u) {
+        urls.push(u);
+    }
+}
+
+pub(crate) fn rank_urls<K: Ord>(mut v: Vec<(K, String)>) -> Option<(String, Vec<String>)> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    let (_, p) = v.remove(0);
+    Some((p, v.into_iter().map(|(_, u)| u).collect()))
+}
+
 pub(crate) fn first_line(text: &str) -> String {
     let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty()) else {
         return String::new();
@@ -286,26 +334,30 @@ pub(crate) fn normalize_newlines(t: &str) -> Cow<'_, str> {
         Cow::Borrowed(t)
     }
 }
+pub(crate) fn clean_lines(t: &str) -> String {
+    normalize_newlines(t).trim().to_owned()
+}
 
 pub(crate) fn decode_html_entities(input: &str) -> Cow<'_, str> {
     if !input.as_bytes().contains(&b'&') {
         return Cow::Borrowed(input);
     }
+    const ENT: [(&str, &str); 7] = [
+        ("&amp;", "&"),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&#x27;", "'"),
+        ("&nbsp;", " "),
+    ];
     let (mut out, mut rest) = (String::with_capacity(input.len()), input);
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         rest = &rest[pos..];
-        let hit = [
-            ("&amp;", "&"),
-            ("&lt;", "<"),
-            ("&gt;", ">"),
-            ("&quot;", "\""),
-            ("&#39;", "'"),
-            ("&#x27;", "'"),
-            ("&nbsp;", " "),
-        ]
-        .into_iter()
-        .find_map(|(e, r)| rest.strip_prefix(e).map(|t| (r, t)));
+        let hit = ENT
+            .into_iter()
+            .find_map(|(e, r)| rest.strip_prefix(e).map(|t| (r, t)));
         let (r, t) = hit.unwrap_or(("&", &rest[1..]));
         out.push_str(r);
         rest = t;
@@ -331,12 +383,30 @@ pub(crate) fn strip_html_fragment(raw: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn check_links(
+    ex: fn(&str) -> Result<Url>,
+    ok_h: fn(&str) -> bool,
+    gh: &str,
+    bh: &str,
+    ok: &str,
+    bad: &str,
+) {
+    gh.split_whitespace().for_each(|h| assert!(ok_h(h), "{h}"));
+    bh.split_whitespace().for_each(|h| assert!(!ok_h(h), "{h}"));
+    for l in ok.lines() {
+        let (a, b) = l.split_once("=>").unwrap();
+        assert_eq!(ex(a).unwrap().as_str(), b, "{a}");
+    }
+    bad.split_whitespace()
+        .for_each(|b| assert!(ex(b).is_err(), "{b}"));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn extracts_and_trims_candidates() {
-        for (i, o) in [
+        let cs = [
             (
                 "看看这个 https://weibo.com/detail/5380924097167769，不错",
                 "https://weibo.com/detail/5380924097167769",
@@ -349,8 +419,8 @@ mod tests {
                 "https://m.weibo.cn/status/RxXcJu4Fb)。",
                 "https://m.weibo.cn/status/RxXcJu4Fb",
             ),
-        ] {
-            assert_eq!(extract_url_candidates(i), [o]);
-        }
+        ];
+        cs.into_iter()
+            .for_each(|(i, o)| assert_eq!(extract_url_candidates(i), [o]));
     }
 }
